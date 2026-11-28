@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Linking, Pressable, Text, TextInput, View } from 'react-native';
 import { useRpc, type PluginClientContext, type PluginScreenProps } from '@getpaseo/plugin/client';
 import { attentionText, blockersList, blockersRead, failureGuidance, waitGuidance, type Blocker, type BlockerPage, type BlockerDetails } from '../shared/blockers';
+import { failureSchemaSourceUrl } from '../shared/compatibility';
 import { ObservationView, useObservationQuery } from './observation';
 import { formatLocalTime } from './time';
 
@@ -72,7 +73,7 @@ export function Blockers(props: Props) {
   const lookup = /^[1-9][0-9]*$/.test(issueText) && Number.isSafeInteger(Number(issueText));
   return <View style={{ gap: 12 }}>
     <Text style={text}>Recovery stays Orbi/operator-owned. Guidance and reported retry safety never authorize recovery. This screen only reads evidence.</Text>
-    <Text style={text} accessibilityRole="link" onPress={() => { void Linking.openURL('https://github.com/orbi-build/orbi/blob/fbafd09fe49a20299e96565f100633bca61ae2af/src/orbi/failure.py#L45').catch(() => undefined); }}>Failure schema source (pinned v1)</Text>
+    <Text style={text} accessibilityRole="link" onPress={() => { void Linking.openURL(failureSchemaSourceUrl).catch(() => undefined); }}>Failure schema source (pinned v1)</Text>
     <TextInput accessibilityLabel="Issue number to inspect" value={issueText} onChangeText={setIssueText} keyboardType="number-pad" style={{ ...text, borderColor: props.theme.colors.foreground, borderWidth: 1 }} />
     <Pressable accessibilityRole="button" accessibilityLabel="Inspect issue by number" disabled={!lookup} onPress={() => { if (lookup) select(Number(issueText)); }}><Text style={text}>Inspect issue</Text></Pressable>
     <ObservationView {...query} theme={props.theme} repair>{data => <View style={{ gap: 12 }}>
