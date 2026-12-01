@@ -134,8 +134,7 @@ export function Shell({ route, openScreen, ...props }: PluginScreenProps & {
   // and the service detail view, keeps today's position and suppression.
   const servicesList = route === 'services' && selectedService === null;
   const repositoryBlock = <View testID="orbi-catalog" style={{ gap: 8 }}>
-    {/* The Paseo header already names the host on Runs; repeating it there is noise. */}
-    {route !== 'fleet' && route !== 'services' && route !== 'runs' && <Text style={text}>Selected host: {props.host.label}</Text>}
+    {/* The Paseo header already names the host on every route; repeating it here is noise. */}
     {!connected && <Text style={text}>Selected host is offline. No other host will be used.</Text>}
     {!foreground && <Text style={text}>App is in the background. Catalog reads are paused.</Text>}
     {catalogWord !== 'Current' && <Text accessibilityLabel={`Catalog transport: ${catalogWord}`} style={text}>{`Catalog: ${catalogWord}`}</Text>}
