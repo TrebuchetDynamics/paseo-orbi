@@ -370,6 +370,8 @@ describe('package_and_registration', () => {
       expect(JSON.stringify(renderer.toJSON())).toContain(screen.id === 'fleet' ? 'Fleet — read-only' : screen.id === 'services' ? 'Service check off · activity unknown' : `${screen.title} · Demo (Example/project)`);
       expect(JSON.stringify(renderer.toJSON())).toContain('config_mismatch');
       const screenText = () => renderer.root.findAllByType('Text' as any).map(node => node.children.join('')).join('\n');
+      // No route repeats the host the Paseo header already names.
+      expect(screenText()).not.toContain('Selected host:');
       if (screen.id === 'fleet') {
         // Work first: persistent navigation, then real issue rows; no embedded
         // service inventory or technical-details disclosure.
@@ -425,6 +427,13 @@ describe('package_and_registration', () => {
       await act(async () => renderer.update(tree(client, React.createElement(screen.Component, light))));
       expect(renderer.root.findByType('ScrollView' as any).props.contentContainerStyle.padding).toBe(24);
       for (const text of renderer.root.findAllByType('Text' as any)) expect(text.props.style.color).toBe('#222');
+      if (screen.id === 'issues' || screen.id === 'blockers') {
+        // Dropping the repeated host line keeps the offline sentence on the two
+        // routes that used to carry it.
+        await act(async () => renderer.update(tree(client, React.createElement(screen.Component, { ...props, host: { id: 'host-b', label: 'Host B' }, params: { deploymentId: 'demo' } }))));
+        expect(screenText()).toContain('Selected host is offline. No other host will be used.');
+        expect(screenText()).not.toContain('Selected host:');
+      }
       await act(async () => renderer.root.findByProps({ accessibilityLabel: 'Open Work' }).props.onPress());
       expect(openScreen).toHaveBeenLastCalledWith({ screenId: 'fleet', params: { surface: 'work' } });
     }
