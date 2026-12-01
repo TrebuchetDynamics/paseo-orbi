@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
+import { latestEngineCommit } from '../shared/compatibility';
 import { readBytes } from './read-ports';
 
 const basePaths = ['docs/public-contracts.mdx', ...[
@@ -22,7 +23,7 @@ export const profiles = {
     paths: [...v0748Paths].sort(),
   },
   'orbi-0.7.65-release': {
-    commit: 'a37c005cd2ff1657715ea11426ea1d8bbf9d09b2', fingerprint: 'd1410b7b18ef41b838f9a1ec4aba4d807c6c0a8a8f348f37a358e8bea887040d',
+    commit: latestEngineCommit, fingerprint: 'd1410b7b18ef41b838f9a1ec4aba4d807c6c0a8a8f348f37a358e8bea887040d',
     paths: [...v0765Paths].sort(),
   },
 } as const;

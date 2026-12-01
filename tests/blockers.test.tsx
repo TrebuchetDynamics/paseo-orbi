@@ -3,6 +3,8 @@ import { failureGuidance, waitGuidance, attention, attentionText, BlockerDetails
 import guidance from './fixtures/blockers/guidance.json';
 import { Failure } from '../shared/issues';
 import { selectReports } from '../server/reports';
+import { profiles } from '../server/compatibility';
+import { latestEngineCommit } from '../shared/compatibility';
 import { formatLocalTime } from '../client/time';
 
 describe('Blockers', () => {
@@ -212,6 +214,7 @@ import './helpers/host';
 import { host } from './helpers/host';
 import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
+import { Linking } from 'react-native';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Shell } from '../client/shell';
 import { BlockerEvidence } from '../client/blockers';
@@ -241,6 +244,25 @@ function catalog() {
     { id: 'rejected', label: 'Rejected', repo: 'Other/rejected', adapter: 'unsupported', status: 'invalid_config', problems: [{ source: 'config', code: 'config_mismatch' }] },
   ] });
 }
+it('opens_failure_schema_dispositions_under_the_pinned_v1_label', async () => {
+  vi.useFakeTimers(); vi.setSystemTime(stamp); catalog();
+  host.readBlockers.mockResolvedValue(available({ repo, page: 1, hasNextPage: false, complete: true, records: [] }));
+  const openURL = vi.spyOn(Linking, 'openURL');
+  openURL.mockClear();
+  const { renderer } = await renderScreen();
+  const link = renderer.root.find(node => node.props.accessibilityRole === 'link' && node.props.children === 'Failure schema source (pinned v1)');
+  await act(async () => link.props.onPress());
+  expect(openURL).toHaveBeenCalledExactlyOnceWith('https://github.com/orbi-build/orbi/blob/a37c005cd2ff1657715ea11426ea1d8bbf9d09b2/src/orbi/failure.py#L321');
+});
+
+it('matches_the_failure_schema_commit_to_the_newest_supported_release', () => {
+  const newest = Object.entries(profiles)
+    .filter(([name]) => name.endsWith('-release'))
+    .sort(([a], [b]) => a.localeCompare(b, 'en', { numeric: true }))
+    .at(-1);
+  expect(latestEngineCommit).toBe(newest?.[1].commit);
+});
+
 it('renders_each_formal_guidance_with_provenance_and_no_recovery_controls', async () => {
   const openScreen = vi.fn();
   let renderer!: ReactTestRenderer;
