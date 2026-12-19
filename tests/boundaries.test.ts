@@ -271,7 +271,35 @@ describe('package_and_registration boundaries', () => {
     expect(read('server/config.ts')).toContain("const forbiddenPrograms = new Set(['systemctl', 'systemd-run', 'env', 'sudo', 'doas', 'pkexec', 'su']);");
   });
 
-  it('has no write, Orbi execution, Git, raw path RPC, or unconstrained command capability', () => {
+  it('allows only the four read-only Orbi argv forms through the bounded child runner', () => {
+    const cli = 'server/orbi-cli.ts', port = 'server/read-ports.ts';
+    const source = ts.createSourceFile(cli, read(cli), ts.ScriptTarget.Latest, true);
+    const returns: string[] = [];
+    function visit(node: ts.Node) {
+      if (ts.isReturnStatement(node)) returns.push(node.expression!.getText(source));
+      ts.forEachChild(node, visit);
+    }
+    const builder = source.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'argv');
+    visit(builder!);
+    expect(returns.filter(value => value !== 'null')).toEqual([
+      "['status', '--json']", "['config', '--json']", "['status', '--json', '--issue', String(issue)]", "['explain', String(issue), '--json']",
+    ]);
+    expect(read(cli)).toContain('if (!Number.isSafeInteger(issue) || issue < 1) return null;');
+    expect(read(cli)).toContain('const args = argv(command);');
+    expect(read(cli).match(/this\.execute\(.*\)/g)).toEqual(['this.execute(binary, args, deployment)']);
+    expect(read(port).match(/this\.operations\.run\(.*\)/g)).toEqual([
+      'this.operations.run(binary, args, 20000, { orbi })',
+      "this.operations.run(command, args, timeoutMs, { includeHttpError: operation.kind === 'gh-api-get' })",
+      "this.operations.run('systemctl', args, timeoutMs, { fixedLocale: true })",
+    ]);
+    expect(read(port).match(/\bspawn\s*\(/g)).toHaveLength(1);
+    expect(read(port)).toContain('spawn(command, args, { shell: false');
+    for (const file of modules) {
+      if (file !== port && file !== 'server/service-control.ts') expect(imports(file), file).not.toContain('node:child_process');
+    }
+  });
+
+  it('has no write, unapproved Orbi execution, Git, raw path RPC, or unconstrained command capability', () => {
     for (const file of ['index.server.ts', ...files('server')]) {
       const source = read(file);
       expect(source).not.toMatch(/\b(writeFile|appendFile|mkdir|unlink|rename|exec|execFile|spawnSync|execSync)\s*\(/);
@@ -280,7 +308,7 @@ describe('package_and_registration boundaries', () => {
       if (!['server/read-ports.ts', 'server/service-control.ts'].includes(file)) expect(source).not.toMatch(/\bspawn\s*\(/);
       expect(source).not.toMatch(/console\.(log|error|warn)|shell:\s*true/);
     }
-    expect(read('shared/common.ts')).not.toMatch(/configPath|engineSourcePath|repoDir|deployHome|trustedPublisherLogins/);
+    expect(read('shared/common.ts')).not.toMatch(/configPath|engineSourcePath|repoDir|deployHome|orbiCli|trustedPublisherLogins/);
     expect(read('.github/workflows/ci.yml')).toMatch(/22\.19\.0/);
     for (const command of ['npm ci --ignore-scripts', 'npm run typecheck', 'npm test -- tests/foundation.test.ts', 'npm run test:boundaries', 'npm test', 'npm pack --dry-run --ignore-scripts']) expect(read('.github/workflows/ci.yml')).toContain(command);
   });

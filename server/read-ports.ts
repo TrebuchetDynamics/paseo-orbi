@@ -1,15 +1,16 @@
 import { constants } from 'node:fs';
 import { lstat, realpath, stat, open, opendir } from 'node:fs/promises';
-import { isAbsolute, normalize, relative, resolve, sep } from 'node:path';
+import { dirname, isAbsolute, normalize, relative, resolve, sep } from 'node:path';
 import { spawn, type ChildProcess } from 'node:child_process';
-import type { ConfigRepository } from './config';
+import { OrbiCli, orbiFailure } from './orbi-cli';
+import type { ConfigRepository, ValidatedDeployment } from './config';
 import { artifactNames, type ArtifactMetadata } from '../shared/blockers';
 import type { WorkspaceShortcutStatus } from '../shared/workspace-shortcut';
 import { issueBrowseStates, validIssueLabel, type IssueBrowseState } from '../shared/issues';
 import { WorkspaceShortcutInspector } from './workspace-shortcut';
 
 export class ReadError extends Error {
-  constructor(public readonly code: 'unsafe_path' | 'read_failed' | 'read_limit' | 'disposed' | 'process_failed' | 'process_timeout' | 'process_limit') { super(code); }
+  constructor(public readonly code: 'unsafe_path' | 'read_failed' | 'read_limit' | 'disposed' | 'process_failed' | 'process_timeout' | 'process_limit' | 'rate_limited') { super(code); }
 }
 export const FILE_LIMIT = 256 * 1024;
 export function absolutePath(path: string): boolean {
@@ -96,22 +97,23 @@ export async function readBytes(root: string, path: string, signal?: AbortSignal
   return await boundedFile(root, path, false, signal) as Buffer;
 }
 // Shared bounded child execution for every fixed operation: no shell, stdin
-// ignored, at most two concurrent children, 10-second per-child ceiling and
+// ignored, at most two concurrent children, 10 seconds (20 for Orbi) and
 // 1 MiB combined stdout/stderr. Timeout and disposal kill each child's own
 // process group (helpers can inherit the output pipes), then reap the child.
 class ChildOperations {
   constructor(private readonly children: Map<ChildProcess, () => Promise<void>>) {}
-  async run(command: string, args: string[], timeoutMs: number, options: { includeHttpError?: boolean; fixedLocale?: boolean } = {}): Promise<string> {
-    if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 10000) throw new ReadError('unsafe_path');
+  async run(command: string, args: string[], timeoutMs: number, options: { includeHttpError?: boolean; fixedLocale?: boolean; orbi?: ValidatedDeployment } = {}): Promise<string> {
+    if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > (options.orbi ? 20000 : 10000)) throw new ReadError('unsafe_path');
     if (this.children.size >= 2) throw new ReadError('process_limit');
-    const env = options.fixedLocale ? { ...process.env, LC_ALL: 'C', LANG: 'C', SYSTEMD_COLORS: '0' } : process.env;
+    const env = options.orbi ? { PATH: process.env.PATH, HOME: process.env.HOME, ORBI_CONFIG: options.orbi.configPath }
+      : options.fixedLocale ? { ...process.env, LC_ALL: 'C', LANG: 'C', SYSTEMD_COLORS: '0' } : process.env;
     return new Promise((resolveResult, reject) => {
       let child: ChildProcess;
-      try { child = spawn(command, args, { shell: false, detached: true, stdio: ['ignore', 'pipe', 'pipe'], env }); }
+      try { child = spawn(command, args, { shell: false, detached: true, stdio: ['ignore', 'pipe', 'pipe'], env, cwd: options.orbi?.deployHome }); }
       catch { reject(new ReadError('process_failed')); return; }
       let failure: ReadError | undefined;
       let length = 0;
-      const output: Buffer[] = [];
+      const output: Buffer[] = [], stderr: Buffer[] = [];
       const stop = (code: ReadError['code']) => {
         failure ??= new ReadError(code);
         // Linux server: give each operation its own process group so helpers
@@ -128,6 +130,8 @@ class ChildOperations {
           if (failure) reject(failure);
           else {
             const text = Buffer.concat(output).toString('utf8');
+            const problem = options.orbi && orbiFailure(Buffer.concat(stderr).toString('utf8'));
+            if (problem) { reject(new ReadError(problem)); return; }
             // gh exits nonzero for HTTP errors, but --include still supplies the
             // bounded status/headers needed for safe typed backoff. Never return stderr.
             if (code !== 0 && !(options.includeHttpError && /^HTTP\//.test(text))) reject(new ReadError('process_failed'));
@@ -141,6 +145,7 @@ class ChildOperations {
         length += chunk.length;
         if (length > 1024 * 1024) stop('read_limit');
         else if (stdout && !failure) output.push(chunk);
+        else if (options.orbi && !failure) stderr.push(chunk);
       };
       child.stdout!.on('data', collect(true)); child.stderr!.on('data', collect(false));
     });
@@ -170,7 +175,19 @@ export class ReadPorts {
   // One shared presence/type observer: at most one in-flight shortcut inspection per
   // plugin instance, with its own 1000 ms budget and capacity hold.
   private readonly shortcuts = new WorkspaceShortcutInspector();
-  constructor(private readonly repository: ConfigRepository) {}
+  readonly orbi: OrbiCli;
+  constructor(private readonly repository: ConfigRepository) {
+    this.orbi = new OrbiCli(repository, async (binary, args, orbi) => {
+      try {
+        await boundedFile(dirname(binary), binary, true, this.lifetime.signal);
+        this.assertActive();
+        return await this.operations.run(binary, args, 20000, { orbi });
+      } catch (error) {
+        const code = error instanceof ReadError ? error.code : 'process_failed';
+        return { source: 'orbi', code: code === 'read_failed' || code === 'unsafe_path' ? 'process_failed' : code };
+      }
+    });
+  }
   clock() { return new Date(); }
   async read(id: string, selector: 'health') {
     this.assertActive();
