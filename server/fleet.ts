@@ -87,9 +87,9 @@ export async function readFleet(repository: ConfigRepository, ports: Pick<ReadPo
 const pathKeys = new Set(['repo_dir', 'deploy_home', 'workspace_root', 'config']);
 const maskPath = (value: string) => /^(?:[a-z]:)?[\\/]/i.test(value) ? 'set' : value;
 
-export async function readDeploymentConfig(repository: ConfigRepository, cli: ReadPorts['orbi'], id: string) {
+export async function readDeploymentConfig(repository: ConfigRepository, cli: ReadPorts['orbi'], id: string, manualRefresh = false) {
   const { repo } = repository.resolve(id);
-  const result = await cli.run(id, { kind: 'config' }, [1]);
+  const result = await cli.run(id, { kind: 'config' }, [1], { manualRefresh });
   if (!result.ok) throw new Error(result.problem.code);
   const rows = result.data.repositories;
   const matches = Array.isArray(rows) ? rows.filter(row => row?.repo === repo) : [];
@@ -102,8 +102,13 @@ export async function readDeploymentConfig(repository: ConfigRepository, cli: Re
       setting.host = setting.host.map(maskPath);
       setting.repository = setting.repository.map(maskPath);
     } else if (pathKeys.has(key)) setting.value = setting.value ? 'set' : 'unset';
-    else if (Array.isArray(setting.value)) setting.value = setting.value.map(maskPath);
-    else if (typeof setting.value === 'string') setting.value = maskPath(setting.value);
+    else if (Array.isArray(setting.value)) {
+      for (const [index, item] of setting.value.entries()) {
+        if (typeof item === 'string') setting.value[index] = maskPath(item);
+        else if (key === 'pi_extensions') item.source = maskPath(item.source);
+        else throw new Error('invalid_response');
+      }
+    } else if (typeof setting.value === 'string') setting.value = maskPath(setting.value);
   }
   return parsed.data;
 }

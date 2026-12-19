@@ -1,10 +1,10 @@
 import { useQuery } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { PluginClientContext, PluginScreenProps } from '@getpaseo/plugin/client';
 import { useRpc } from '@getpaseo/plugin/client';
 import { Text, View } from 'react-native';
-import { type DeploymentCatalog } from '../shared/common';
-import { deploymentsConfig, fleetRead, type FleetSnapshot } from '../shared/fleet';
+import { type DeploymentCatalog, Problem } from '../shared/common';
+import { deploymentsConfig, fleetRead, type FleetSnapshot, type SettingValue } from '../shared/fleet';
 import { ActionButton } from './action-button';
 import { ObservationView, useObservationQuery } from './observation';
 import { WorkspaceShortcut } from './workspace-shortcut';
@@ -79,8 +79,10 @@ function UnitDetail({ unit, style }: { unit: Unit; style: { color: string } }) {
 
 const configLifetime = 5 * 60_000;
 const primarySettings = ['dispatch_label', 'active_milestone', 'base_branch', 'max_concurrency'];
-function settingText(value: string | string[] | number | boolean | null) {
-  return Array.isArray(value) ? value.join(', ') || 'none' : String(value ?? 'unset');
+function settingText(value: SettingValue) {
+  if (!Array.isArray(value)) return String(value ?? 'unset');
+  return value.map(item => typeof item === 'string' ? item :
+    `${item.source} (${item.enabled ? 'enabled' : 'disabled'})`).join(', ') || 'none';
 }
 
 // Rich deployment detail is selection/expansion evidence only. The Overview
@@ -90,20 +92,29 @@ function DeploymentDetail({ entry, connected, foreground, ...props }: Props & {
 }) {
   const read = useRpc(fleetRead);
   const readConfig = useRpc(deploymentsConfig);
+  const manual = useRef(false);
   const config = useQuery({
     queryKey: ['paseo-orbi', props.host.id, entry.id, `deployments.config:${entry.repo}`],
-    queryFn: () => readConfig({ deploymentId: entry.id }), enabled: connected && foreground,
+    queryFn: () => readConfig({ deploymentId: entry.id, ...(manual.current && { manualRefresh: true }) }),
+    enabled: connected && foreground,
     staleTime: configLifetime, gcTime: configLifetime, retry: false,
     refetchOnWindowFocus: false, refetchOnReconnect: false,
   });
+  const configError = Problem.shape.code.safeParse(config.error?.message);
   const query = useObservationQuery<FleetSnapshot>({
     hostId: props.host.id, deploymentId: entry.id, selector: `fleet.read:${entry.repo}`, connected, foreground,
     read: () => read({ deploymentId: entry.id }),
   });
+  const refresh = async () => {
+    void query.refresh();
+    manual.current = true;
+    try { await config.refetch({ cancelRefetch: false }); }
+    finally { manual.current = false; }
+  };
   const text = { color: props.theme.colors.foreground };
   return <View testID={`orbi-deployment-${entry.id}`} style={{ gap: 8 }}>
     <ObservationView connected={connected} foreground={foreground} {...query}
-      refresh={() => { void query.refresh(); void config.refetch({ cancelRefetch: false }); }} theme={props.theme}>{data => {
+      refresh={refresh} theme={props.theme}>{data => {
       const grouped = slots(data.units);
       return <View style={{ gap: 8 }}>
         <Text style={text}>Profile: {data.profile}</Text>
@@ -129,7 +140,7 @@ function DeploymentDetail({ entry, connected, foreground, ...props }: Props & {
     }}</ObservationView>
     <Text style={text}>Effective Orbi settings</Text>
     {config.isFetching && <Text style={text}>Reading settings…</Text>}
-    {config.isError && <Text style={text}>Settings unavailable. Ask the operator to check orbi config, then Refresh.</Text>}
+    {config.isError && <Text style={text}>Settings unavailable{configError.success && ` (${configError.data})`}. Ask the operator to check orbi config, then Refresh.</Text>}
     {config.data && <View style={{ gap: 4 }}>
       <Text style={text}>{!connected || config.isError || config.isStale ? 'Stale · ' : ''}Settings read: {formatLocalTime(new Date(config.dataUpdatedAt).toISOString())}</Text>
       <Text style={text}>Repository policy: {config.data.policy.state}{config.data.policy.sha && ` (${config.data.policy.sha})`}{config.data.policy.reason && ` — ${config.data.policy.reason}`}</Text>

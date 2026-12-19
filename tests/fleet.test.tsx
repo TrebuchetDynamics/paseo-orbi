@@ -373,7 +373,8 @@ it('shows effective settings on open, reuses them for five minutes and refreshes
   const keys = { max_concurrency: { value: 1, source: 'host' }, dispatch_label: { value: 'ai-ready', source: 'default' },
     active_milestone: { value: null, source: 'default' }, base_branch: { value: 'main', source: 'repository' } };
   host.readConfig.mockClear().mockResolvedValueOnce({ policy: { state: 'absent' }, keys })
-    .mockResolvedValueOnce({ policy: { state: 'invalid', reason: 'unknown policy key' }, keys });
+    .mockResolvedValueOnce({ policy: { state: 'invalid', reason: 'unknown policy key' }, keys })
+    .mockRejectedValueOnce(new Error('unsupported_version'));
   const { text, renderer } = await renderFleet(fleetSnapshot([]));
   const press = async (accessibilityLabel: string) => {
     await act(async () => { renderer.root.findByProps({ testID: 'orbi-fleet' }).findByProps({ accessibilityLabel }).props.onPress(); }); await settle();
@@ -385,10 +386,12 @@ it('shows effective settings on open, reuses them for five minutes and refreshes
   await press('Show details for Demo');
   expect(host.readConfig.mock.calls).toEqual([[{ deploymentId: 'demo' }]]);
   await press('Refresh');
+  expect(host.readConfig).toHaveBeenLastCalledWith({ deploymentId: 'demo', manualRefresh: true });
   expect(text()).toContain('Repository policy: invalid'); expect(text()).toContain('unknown policy key');
   await press('Hide details for Demo');
   await act(async () => { await vi.advanceTimersByTimeAsync(300001); });
   await press('Show details for Demo');
   expect(host.readConfig).toHaveBeenCalledTimes(3);
-  expect(text()).toContain('Settings unavailable');
+  expect(host.readConfig).toHaveBeenLastCalledWith({ deploymentId: 'demo' });
+  expect(text()).toContain('Settings unavailable (unsupported_version)');
 });

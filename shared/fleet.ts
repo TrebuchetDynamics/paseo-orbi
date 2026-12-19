@@ -27,10 +27,13 @@ export const fleetRead = defineRpc({
   output: observationSchema(FleetSnapshot),
 });
 
+// Extension env is private to the Pi child. Strip it before projection.
+const extension = z.object({ source: z.string(), enabled: z.boolean() });
 const setting = z.object({
-  value: z.union([z.string(), z.number(), z.boolean(), z.null(), z.array(z.string())]),
+  value: z.union([z.string(), z.number(), z.boolean(), z.null(), z.array(z.string()), z.array(extension)]),
   source: z.enum(['repository', 'host', 'default']),
 });
+export type SettingValue = z.infer<typeof setting>['value'];
 export const DeploymentConfig = z.object({
   policy: z.object({ state: z.enum(['file', 'absent', 'read_failed', 'invalid']), sha: z.string().nullish(), reason: z.string().nullish() }),
   keys: z.record(z.string().regex(/^[a-z][a-z0-9_.]*$/), z.union([setting,
@@ -38,5 +41,5 @@ export const DeploymentConfig = z.object({
   ])),
 });
 export const deploymentsConfig = defineRpc({
-  name: 'deployments.config', input: z.object({ deploymentId: DeploymentId }).strict(), output: DeploymentConfig,
+  name: 'deployments.config', input: z.object({ deploymentId: DeploymentId, manualRefresh: z.boolean().optional() }).strict(), output: DeploymentConfig,
 });

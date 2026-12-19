@@ -91,6 +91,7 @@ it.each([['process_timeout', ''], ['read_limit', `process.stdout.write('x'.repea
 it.each([['invalid', 3], ['read_failed', 1]] as const)('reads only the authorized repository and masks config paths on %s', async (state, code) => {
   const policy = { state, reason: 'policy problem', sha: null };
   const keys = { repo_dir: { value: 'private', source: 'host' }, config: { value: null, source: 'default' },
+    pi_extensions: { value: [{ source: '/private/extension', enabled: true, env: { TOKEN: 'private' } }], source: 'host' },
     prompt: { value: '/private/prompt', source: 'default' }, context_files: { host: ['/private/file'], repository: ['README.md'] },
     max_concurrency: { value: 1, source: 'host' } };
   const document = { version: 1, config: '/private', repositories: [
@@ -98,6 +99,7 @@ it.each([['invalid', 3], ['read_failed', 1]] as const)('reads only the authorize
   const f = await setup(`console.log(JSON.stringify(${JSON.stringify(document)})); process.exitCode=${code}`);
   const result = await readDeploymentConfig(f.repo, f.cli, 'demo');
   expect(result).toEqual({ policy, keys: { repo_dir: { value: 'set', source: 'host' }, config: { value: 'unset', source: 'default' },
+    pi_extensions: { value: [{ source: 'set', enabled: true }], source: 'host' },
     prompt: { value: 'set', source: 'default' }, context_files: { host: ['set'], repository: ['README.md'] }, max_concurrency: keys.max_concurrency } });
   await expect(readDeploymentConfig(f.repo, f.cli, 'unknown')).rejects.toThrow('deployment_unavailable');
   expect((await f.calls()).map(c => c.args)).toEqual([['config', '--json']]);
