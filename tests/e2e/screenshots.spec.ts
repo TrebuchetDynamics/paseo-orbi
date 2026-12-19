@@ -17,7 +17,7 @@ for (const c of matrix) test(`screenshot ${c.id}`, async ({ page, browser, lease
   }
   const host = lease.hosts[0];
   await state(host, c.scenario === 'stale' ? 'available' : c.scenario);
-  await configure(host, c.scenario === 'rejected-profile' ? c.scenario : 'available');
+  await configure(host, c.scenario === 'mismatched-repo' ? c.scenario : 'available');
   await theme(page, host.url, c.theme);
   await navigate(page, c.view === 'catalog' ? 'fleet' : c.view);
   if (c.view !== 'catalog') await select(page, c.view);

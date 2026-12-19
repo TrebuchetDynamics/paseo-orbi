@@ -43,9 +43,9 @@ export async function openServices(page: Page, host: LeaseHost) {
 // Startup-only inventory authorization is separate from the authorized catalog:
 // removing/emptying the config never toggles inventory, and inventory never
 // grants repository detail.
-export async function configureHost(host: LeaseHost, kind: 'available' | 'norepo' | 'unsupported') {
+export async function configureHost(host: LeaseHost, kind: 'available' | 'norepo' | 'new-adapter') {
   await writeFile(host.data.authorization, JSON.stringify({ schema: 1, deployments: kind === 'norepo' ? []
-    : [{ ...(host.data.entry as Record<string, unknown>), ...(kind === 'unsupported' ? { adapter: 'unknown-source-profile' } : {}) }] }));
+    : [{ ...(host.data.entry as Record<string, unknown>), ...(kind === 'new-adapter' ? { adapter: 'next', engineSourcePath: undefined } : {}) }] }));
   await cli(host, 'reload', 'paseo-orbi');
 }
 

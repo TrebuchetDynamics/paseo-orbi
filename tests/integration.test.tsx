@@ -23,8 +23,6 @@ import { statusDocument } from './helpers/status';
 import { OrbiCli } from '../server/orbi-cli';
 import records from './fixtures/runs/records.json';
 import guidance from './fixtures/blockers/guidance.json';
-import pins from './fixtures/integration/source-profiles.json';
-import { fingerprint, profiles, type SourceProfile } from '../server/compatibility';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const cleanups: (() => unknown)[] = [];
@@ -249,7 +247,7 @@ it('four_views_read_only_journey', async () => {
   expect(host.readRun).toHaveBeenCalledTimes(detailCalls);
   await act(async () => renderer.update(tree('blockers'))); await settle();
   await press('Inspect blocker 4'); expect(text()).toContain('test.log: present'); expect(text()).toContain('complete report read');
-  // Selected deployment changes use the other supported profile, never shared data.
+  // Selected deployment changes use the other deployment, never shared data.
   const second = { ...props, params: { deploymentId: 'second' } };
   await act(async () => renderer.update(tree('blockers', second))); await settle();
   await press('Inspect blocker 4'); expect(text()).toContain('Other/repository'); expect(text()).toContain('keep_failed_worktrees: true');
@@ -458,12 +456,11 @@ it('service_details_lead_with_the_service_and_slot_status_before_setup', async (
 it('keeps another repository’s rejection and repair notice off an available service’s details', async () => {
   vi.stubEnv('PASEO_ORBI_HOST_INVENTORY', '1');
   // Mixed configured catalog: one available deployment whose units this host
-  // observed, plus one rejected deployment whose source profile no longer matches
-  // its pinned compatibility fingerprint. Both go through the real server gate.
+  // observed, plus one rejected deployment with invalid labels.
   const available = await fixture('release'), rejected = await fixture('installed');
   cleanups.push(available.cleanup, rejected.cleanup);
   await writeFile(rejected.configPath, rejected.toml.replace('Example/project', 'Other/repository').replace('unit_name = "demo"', 'unit_name = "second"'));
-  await writeFile(join(rejected.source, 'src/orbi/config.py'), '# changed unsupported source\n');
+  await writeFile(rejected.labelsPath, 'invalid');
   await available.save([available.entry, { ...rejected.entry, id: 'second', label: 'Second', repo: 'Other/repository' }]);
   vi.stubEnv('PASEO_ORBI_CONFIG', available.authorization);
   vi.spyOn(ReadPorts.prototype, 'hostInventory').mockResolvedValue(
@@ -492,10 +489,10 @@ it('keeps another repository’s rejection and repair notice off an available se
   const waitFor = async (condition: () => boolean) => { for (let n = 0; n < 200 && !condition(); n++) await act(async () => { await pause(5); await vi.advanceTimersByTimeAsync(5); }); };
   const press = async (label: string) => { await act(async () => renderer.root.findByProps({ accessibilityLabel: label }).props.onPress()); await flush(); };
   await waitFor(() => text().includes('Other/repository') && text().includes('orbi-demo'));
-  const repair = 'Ask the operator to repair the authorized configuration/source profile and reload this plugin.';
+  const repair = 'Ask the operator to repair the authorized configuration and reload this plugin.';
   // The list names the rejected repository, its problem and its repair guidance.
-  expect(text()).toContain('Second (Other/repository): unsupported_source_profile');
-  expect(text()).toContain('compatibility: unsupported_source_profile');
+  expect(text()).toContain('Second (Other/repository): invalid_config');
+  expect(text()).toContain('labels: config_mismatch');
   expect(text()).toContain(repair);
   await press('Details for Example/project');
   const details = text();
@@ -505,12 +502,12 @@ it('keeps another repository’s rejection and repair notice off an available se
   // ... while the unrelated repository's rejection, problem and instruction are absent.
   expect(details).not.toContain('Other/repository');
   expect(details).not.toContain('Second (');
-  expect(details).not.toContain('unsupported_source_profile');
+  expect(details).not.toContain('invalid_config');
   expect(details).not.toContain(repair);
   // Back on the list the same rejected entry and its guidance are still visible.
   await press('Back to services');
   expect(renderer.root.findByProps({ testID: 'orbi-services-heading' }).props.children).toBe('Services · Host A');
-  expect(text()).toContain('Second (Other/repository): unsupported_source_profile');
+  expect(text()).toContain('Second (Other/repository): invalid_config');
   expect(text()).toContain(repair);
 });
 
@@ -641,19 +638,15 @@ it('validated catalog enables bounded exact-repo issue reads while discovery-onl
   expect(hostInventory).toHaveBeenCalledTimes(4);
 });
 
-it.each(pins)('source_profile $fixture fails closed before telemetry', async pin => {
-  const f = await fixture(pin.fixture as NonNullable<Parameters<typeof fixture>[0]>); cleanups.push(f.cleanup);
-  const profile = pin.adapter as SourceProfile;
-  expect(profiles[profile].commit).toBe(pin.commit);
-  expect(await fingerprint(f.source, profile)).toBe(pin.fingerprint);
-  const mutated = { v0748: 'src/orbi/question.py', v0765: 'src/orbi/labels.toml' }[pin.fixture] ?? 'src/orbi/config.py';
-  await writeFile(join(f.source, mutated), '# changed unsupported source\n');
+it('missing labels refuse deployment reads before telemetry', async () => {
+  const f = await fixture(); cleanups.push(f.cleanup);
+  await rm(f.labelsPath);
   vi.stubEnv('PASEO_ORBI_CONFIG', f.authorization);
   const processPort = vi.spyOn(ReadPorts.prototype, 'process');
   const reads = vi.spyOn(OrbiCli.prototype, 'run');
   const handlers = new Map<string, (input: any) => Promise<any>>();
   cleanups.push(serverEntry({ handle: (c: any, h: any) => handlers.set(c.name, h) } as unknown as PluginServerContext));
-  expect((await handlers.get('deployments.list')!({})).entries[0].status).toBe('unsupported_source_profile');
+  expect((await handlers.get('deployments.list')!({})).entries[0].status).toBe('invalid_config');
   for (const [name, input] of [
     ['fleet.read', {}], ['issues.list', { page: 1 }], ['issues.get', { issue: 42 }],
     ['runs.list', {}], ['runs.read', { issue: 42, runId: '22222222' }],
@@ -665,6 +658,7 @@ it.each(pins)('source_profile $fixture fails closed before telemetry', async pin
 it.each(['v0748', 'v0765'] as const)('%s deployment answers every Work, Services, Issues, Runs and Blockers read', async profile => {
   vi.stubEnv('PASEO_ORBI_HOST_INVENTORY', '1');
   const f = await fixture(profile); cleanups.push(f.cleanup);
+  await writeFile(join(f.source, 'src/orbi/config.py'), '# different engine');
   vi.spyOn(OrbiCli.prototype, 'run').mockResolvedValue({ ok: true, data: statusDocument('Example/project', []) });
   vi.stubEnv('PASEO_ORBI_CONFIG', f.authorization);
   // Only the two external read ports are injected; configuration, hash gate and
@@ -700,7 +694,7 @@ it('artifact_contract', async () => {
   // node_modules or an old HEAD archive. New delivery files must be staged first.
   const tracked = execFileSync('timeout', ['10', 'git', 'ls-files', '-z'], { encoding: 'utf8' }).split('\0').filter(Boolean);
   const runtime = tracked.filter(path => /^(client|server|shared)\//.test(path));
-  for (const required of ['paseo-plugin.json', 'index.client.tsx', 'index.server.ts', 'OVERVIEW.md', 'package.json', 'package-lock.json', 'server/compatibility.ts']) expect(tracked).toContain(required);
+  for (const required of ['paseo-plugin.json', 'index.client.tsx', 'index.server.ts', 'OVERVIEW.md', 'package.json', 'package-lock.json', 'server/contract-facts.ts']) expect(tracked).toContain(required);
   expect(runtime.length).toBeGreaterThan(0);
   const root = await mkdtemp(join(tmpdir(), 'paseo-orbi-artifact-'));
   try {

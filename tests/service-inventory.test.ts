@@ -58,7 +58,7 @@ function stubPort(lists: { runtime?: string | Error; installed?: string | Error 
     },
   };
 }
-const reader = (lists: { runtime?: string | Error; installed?: string | Error } = { runtime, installed }, claims: () => readonly { id: string; unitName: string | null; status: 'available' | 'unsupported_source_profile' }[] = () => []) => {
+const reader = (lists: { runtime?: string | Error; installed?: string | Error } = { runtime, installed }, claims: () => readonly { id: string; unitName: string | null }[] = () => []) => {
   const stub = stubPort(lists);
   return { ...stub, read: createServiceInventory({ enabled: true, claims, port: stub.port }) };
 };
@@ -353,22 +353,22 @@ describe('host_service_inventory', () => {
     expect(stub.calls).toEqual(['runtime', 'installed']);
   });
 
-  it('associates only a unique exact validated prefix; unsupported profiles stay display-only', async () => {
+  it('associates only a unique exact validated prefix despite Python changes', async () => {
     const demo = await fixture(); cleanups.push(demo.cleanup);
     const core = await fixture(); cleanups.push(core.cleanup);
     await writeFile(core.configPath, core.toml.replace('Example/project', 'Other/repo').replace('unit_name = "demo"', 'unit_name = "core"'));
-    await writeFile(join(core.source, 'src/orbi/config.py'), '# changed unsupported source\n');
+    await writeFile(join(core.source, 'src/orbi/config.py'), '# changed source\n');
     await demo.save([demo.entry, { ...core.entry, id: 'core', label: 'Core', repo: 'Other/repo' }]);
     const repository = await ConfigRepository.load(demo.authorization);
-    expect(repository.catalog().entries.map(entry => entry.status)).toEqual(['available', 'unsupported_source_profile']);
-    expect(() => repository.resolve('core')).toThrow('deployment_unavailable');
+    expect(repository.catalog().entries.map(entry => entry.status)).toEqual(['available', 'available']);
+    expect(repository.resolve('core').id).toBe('core');
     const result = parse(await reader({ runtime, installed }, () => repository.unitClaims()).read({}));
     const group = (label: string) => result.groups.find(entry => entry.label === label)!;
     expect(group('orbi-demo')).toMatchObject({ association: 'matched', deploymentId: 'demo' });
     expect(group('orbi-demo').units.map(unit => unit.id)).toContain('orbi-demo@1.service');
-    const unsupported = parse(await reader({ runtime: 'orbi-core@1.service loaded active running Orbi\n', installed: 'orbi-core@.service enabled\n' }, () => repository.unitClaims()).read({}));
-    expect(unsupported.groups.find(entry => entry.label === 'orbi-core')).toMatchObject({ association: 'incompatible', deploymentId: null });
-    expect(unsupported.groups.find(entry => entry.label === 'orbi-core')?.units).toHaveLength(2);
+    const changed = parse(await reader({ runtime: 'orbi-core@1.service loaded active running Orbi\n', installed: 'orbi-core@.service enabled\n' }, () => repository.unitClaims()).read({}));
+    expect(changed.groups.find(entry => entry.label === 'orbi-core')).toMatchObject({ association: 'matched', deploymentId: 'core' });
+    expect(changed.groups.find(entry => entry.label === 'orbi-core')?.units).toHaveLength(2);
     expect(group('orbi')).toMatchObject({ association: 'unmatched', deploymentId: null });
   });
 
@@ -376,10 +376,10 @@ describe('host_service_inventory', () => {
     const demo = await fixture(); cleanups.push(demo.cleanup);
     const collision = await fixture(); cleanups.push(collision.cleanup);
     await writeFile(collision.configPath, collision.toml.replace('Example/project', 'Other/repo'));
-    await writeFile(join(collision.source, 'src/orbi/config.py'), '# changed unsupported source\n');
+    await writeFile(join(collision.source, 'src/orbi/config.py'), '# changed source\n');
     await demo.save([demo.entry, { ...collision.entry, id: 'collision', label: 'Collision', repo: 'Other/repo' }]);
     const repository = await ConfigRepository.load(demo.authorization);
-    expect(repository.catalog().entries.map(entry => entry.status)).toEqual(['available', 'unsupported_source_profile']);
+    expect(repository.catalog().entries.map(entry => entry.status)).toEqual(['available', 'available']);
     const result = parse(await reader({ runtime, installed }, () => repository.unitClaims()).read({}));
     expect(result.groups.find(entry => entry.label === 'orbi-demo')).toMatchObject({ association: 'ambiguous', deploymentId: null });
 

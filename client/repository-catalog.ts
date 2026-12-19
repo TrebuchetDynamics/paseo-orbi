@@ -6,7 +6,7 @@ import type { InventoryGroup } from '../shared/services';
 // gives a host's service families. The Services module renders these facts and
 // keeps no copy of the branch ladder or of the naming helpers.
 
-export type AssociationClassification = 'matched' | 'matched-unavailable' | 'incompatible' | 'ambiguous' | 'unmatched'
+export type AssociationClassification = 'matched' | 'matched-unavailable' | 'ambiguous' | 'unmatched'
   // A link that the catalog evidence cannot confirm: still unread, or a settled
   // read that failed or was invalid. Never a statement about the deployment.
   | 'pending' | 'unconfirmed';
@@ -65,11 +65,6 @@ export function associationOf(group: InventoryGroup, entry: CatalogEntry | null,
       detail: 'Associated deployment is not in the current authorized catalog. Repository detail stays unavailable until the operator restores authorization and reloads.',
     };
   }
-  if (group.association === 'incompatible') return {
-    classification: 'incompatible',
-    note: 'Source profile unsupported for repository detail.',
-    detail: 'A configured deployment claims this unit prefix, but its source profile is unsupported for repository detail. This compatibility limit does not mean the runner is broken.',
-  };
   if (group.association === 'ambiguous') return {
     classification: 'ambiguous',
     note: 'Multiple configured deployments claim this unit prefix.',

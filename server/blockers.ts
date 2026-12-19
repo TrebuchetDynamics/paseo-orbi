@@ -60,7 +60,7 @@ export class BlockersReader {
     for (const name of artifactNames) artifacts.push(exact
       ? await this.ports.statArtifact(id, issue, reports.selectedRunId!, name)
       : { name, status: 'unattributed', size: null, modifiedAt: null });
-    const data: BlockerDetails = { ...blocker, artifacts, retention: { profile: deployment.sourceProfile,
+    const data: BlockerDetails = { ...blocker, artifacts, retention: { profile: deployment.adapter,
       worktreeRetainHours: deployment.worktreeRetainHours, keepFailedWorktrees: deployment.keepFailedWorktrees } };
     return this.observe(key, data, detail.state === 'available', detail.problems, detail.lastSuccessfulAt ?? detail.observedAt);
   }

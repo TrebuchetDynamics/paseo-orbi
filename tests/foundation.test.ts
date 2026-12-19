@@ -1,11 +1,10 @@
 import { afterEach, describe, it, expect, vi } from 'vitest';
-import { writeFile, readFile, mkdir, symlink, chmod } from 'node:fs/promises';
+import { writeFile, mkdir, symlink, chmod } from 'node:fs/promises';
 import * as filesystem from 'node:fs/promises';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { ConfigRepository } from '../server/config';
 import { ReadPorts, readBytes, boundedFile, FILE_LIMIT } from '../server/read-ports';
-import { fingerprint, profiles } from '../server/compatibility';
 import { deploymentsList, DeploymentCatalog, observationSchema } from '../shared/common';
 import { servicesInventory } from '../shared/services';
 import { z } from 'zod';
@@ -38,7 +37,7 @@ describe('config_and_compatibility', () => {
     await expect(ports.status.read('unauthorized')).rejects.toThrow('deployment_unavailable');
     await expect(ports.process('unauthorized', { kind: 'systemctl-show', slot: 1, unit: 'service' })).rejects.toThrow('deployment_unavailable');
   });
-  it('unsupported_fingerprint_does_not_probe', async () => {
+  it('changed Python is available without probing source or telemetry', async () => {
     const f = await setup();
     await writeFile(join(f.source, 'src/orbi/config.py'), 'changed SECRET_CANARY');
     await mkdir(join(f.repoDir, '.orbi')); // A telemetry symlink must never be followed, even at startup.
@@ -47,31 +46,12 @@ describe('config_and_compatibility', () => {
     const stats = vi.spyOn(filesystem, 'stat');
     opened.mockClear(); stats.mockClear();
     const repository = await ConfigRepository.load(f.authorization);
-    expect(repository.catalog().entries[0].status).toBe('unsupported_source_profile');
-    const allowed = new Set([f.authorization, f.configPath, ...profiles['orbi-0.7.41-release'].paths.map(path => join(f.source, path))]);
+    expect(repository.catalog().entries[0].status).toBe('available');
+    const allowed = new Set([f.authorization, f.configPath, f.labelsPath]);
     for (const [path] of opened.mock.calls) expect(allowed.has(String(path))).toBe(true);
-    expect(stats.mock.calls.map(([path]) => path)).toEqual([f.repoDir, f.deployHome, f.source]);
-    const ports = new ReadPorts(repository); cleanups.push(() => ports.dispose());
-    await expect(ports.status.read('demo')).rejects.toThrow('deployment_unavailable');
+    expect(stats.mock.calls.map(([path]) => path)).toEqual([f.repoDir, f.deployHome]);
     expect(JSON.stringify(await rpc(f.authorization))).not.toMatch(/SECRET_CANARY|publisher-canary|configPath|engineSourcePath|repoDir|deployHome/);
   });
-  it.each(['release', 'installed', 'v0748', 'v0765'] as const)('tracked %s pinned bytes reproduce approved fingerprint', async profile => {
-    const f = await setup(profile);
-    expect(await fingerprint(f.source, f.entry.adapter as keyof typeof profiles)).toBe(profiles[f.entry.adapter as keyof typeof profiles].fingerprint);
-    expect((await rpc(f.authorization)).entries[0].status).toBe('available');
-    const deployment = (await ConfigRepository.load(f.authorization)).resolve('demo');
-    expect(deployment).toMatchObject({ capacity: 2, unitName: 'demo', sourceProfile: f.entry.adapter, repoDir: f.repoDir });
-  });
-  it('rejects any single changed v0.7.65 pinned file, including labels.toml', async () => {
-    const f = await setup('v0765');
-    for (const path of profiles['orbi-0.7.65-release'].paths) {
-      const file = join(f.source, path), original = await readFile(file);
-      await writeFile(file, '# changed pinned source\n');
-      expect((await rpc(f.authorization)).entries[0], path).toMatchObject({ status: 'unsupported_source_profile', problems: [{ source: 'compatibility', code: 'unsupported_source_profile' }] });
-      await writeFile(file, original);
-    }
-    expect((await rpc(f.authorization)).entries[0].status).toBe('available');
-  }, 60000);
   it('deployments.list reports missing and global-invalid configuration without private fields', async () => {
     expect(await rpc()).toEqual({ state: 'unconfigured', entries: [], problems: [] });
     const f = await setup();
@@ -117,30 +97,25 @@ describe('config_and_compatibility', () => {
     const f = await setup(); await writeFile(f.configPath, f.toml.replace(new RegExp(`^${field} = .*`, 'm'), replacement));
     expect((await rpc(f.authorization)).entries[0]).toMatchObject({ status: 'invalid_config', problems: [{ code: 'config_mismatch' }] });
   });
-  it('rejects escaping roots, source symlinks, unknown profiles and missing source files', async () => {
+  it('ignores legacy source paths and accepts new adapter names', async () => {
     const f = await setup();
-    const link = join(f.root, 'alias'); await symlink(f.source, link);
-    await f.save([{ ...f.entry, engineSourcePath: link }]);
-    expect((await rpc(f.authorization)).entries[0].problems[0].code).toBe('unsafe_path');
-    await f.save([{ ...f.entry, adapter: 'unknown' }]);
-    expect((await rpc(f.authorization)).entries[0].status).toBe('unsupported_source_profile');
-    const sourceFile = join(f.source, 'src/orbi/config.py');
-    const { unlink } = await import('node:fs/promises'); await unlink(sourceFile); await symlink(f.configPath, sourceFile);
-    await f.save(); expect((await rpc(f.authorization)).entries[0].status).toBe('unsupported_source_profile');
-    await unlink(sourceFile); expect((await rpc(f.authorization)).entries[0].status).toBe('unsupported_source_profile');
+    for (const engineSourcePath of [undefined, '/missing', '../unsafe']) {
+      await f.save([{ ...f.entry, engineSourcePath, adapter: 'next' }]);
+      expect((await rpc(f.authorization)).entries[0].status).toBe('available');
+    }
   });
   it('available startup reads only approved files; secrets and fixture bytes remain untouched', async () => {
     const f = await setup();
     await mkdir(join(f.repoDir, '.orbi')); await mkdir(join(f.repoDir, '.git'));
     const secretPaths = ['.orbi/env', '.orbi/providers.json', '.git/HEAD', '.orbi/runner.lock'].map(path => join(f.repoDir, path));
     for (const path of secretPaths) await writeFile(path, 'SECRET_CANARY');
-    const observed = [f.authorization, f.configPath, ...secretPaths, ...profiles['orbi-0.7.41-release'].paths.map(path => join(f.source, path))];
+    const observed = [f.authorization, f.configPath, ...secretPaths, f.labelsPath];
     const before = await Promise.all(observed.map(path => filesystem.readFile(path)));
     const opened = vi.spyOn(filesystem, 'open'); opened.mockClear();
     vi.stubEnv('CANARY_TOKEN', 'ENV_SECRET_CANARY');
     const catalog = await rpc(f.authorization);
     expect(catalog.entries[0].status).toBe('available');
-    const approved = new Set([f.authorization, f.configPath, ...profiles['orbi-0.7.41-release'].paths.map(path => join(f.source, path))]);
+    const approved = new Set([f.authorization, f.configPath, f.labelsPath]);
     expect(opened.mock.calls).toHaveLength(approved.size);
     for (const [path] of opened.mock.calls) expect(approved.has(String(path))).toBe(true);
     expect(JSON.stringify(catalog)).not.toMatch(/SECRET_CANARY|publisher-canary/);

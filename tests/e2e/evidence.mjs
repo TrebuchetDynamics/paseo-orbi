@@ -11,11 +11,11 @@ export const viewports = [{ width: 375, height: 667 }, { width: 768, height: 102
 export const matrix = [
   ...views.flatMap(view => themes.flatMap(theme => viewports.map(viewport => ({ view, theme, viewport, scenario: 'available' })))),
   ...views.flatMap(view => ['empty', 'partial', 'stale', 'unavailable'].map(scenario => ({ view, scenario, theme: 'dark', viewport: viewports[0] }))),
-  ...['unconfigured', 'rejected-profile'].map(scenario => ({ view: 'catalog', scenario, theme: 'light', viewport: viewports[2] })),
+  ...['unconfigured', 'mismatched-repo'].map(scenario => ({ view: 'catalog', scenario, theme: 'light', viewport: viewports[2] })),
 ].map(c => ({ ...c, id: `${c.view}-${c.scenario}-${c.theme}-${c.viewport.width}x${c.viewport.height}` }));
 export const functionalTitles = [
   ...views.flatMap(view => [`[smoke] ${view}: sidebar, deployment, actual detail, keyboard and narrow scrolling`, ...['empty', 'partial', 'unavailable', 'stale'].map(s => `${view}: ${s}, external repair and safe Refresh`)]),
-  'invalid and missing configuration, unknown source profile refuse telemetry',
+  'invalid, missing and mismatched configuration refuse telemetry',
   'refresh coalesces, polls at 30 seconds and selection-only detail ages at 60 seconds',
   'two hosts with identical labels/IDs: selected detail/page, late result, no fallback and disconnect/reconnect',
 ];
