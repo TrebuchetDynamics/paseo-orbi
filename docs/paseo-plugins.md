@@ -133,7 +133,11 @@ Sources: [hosts and lifecycle](https://paseo.sh/docs/plugins/reference.md#hosts-
 
 ## Compatibility cautions
 
-Do not copy an older example without checking the current contract. The table describes the upstream documentation review, not permission to adopt newer APIs in this pinned bootstrap. Source compatibility is separately checked against the two explicitly pinned Orbi subsets listed in the [operator guide](operator-guide.md#setup). Their shared version string is not a compatibility test. The gate hashes only a finite source subset and does not authenticate an entire engine. Unknown or modified subsets fail before telemetry. Never execute/import source, run Orbi status (it can fetch Git refs), or inspect env/provider/Git/lock files.
+Do not copy an older example without checking the current contract. The table describes the upstream documentation review, not permission to adopt newer APIs in this pinned bootstrap. Existing readers retain the [startup source checks](operator-guide.md#setup) during migration. New integrations use public contracts, not engine fingerprints or private files. Do not import engine source or inspect env/provider/Git/lock files.
+
+Use `ReadPorts.orbi.run` for an authorized deployment only: `orbi status --json [--issue N]`, `orbi explain N --json` or `orbi config --json`. No bare tick, `doctor`, other subcommand or extra flags. The [runner limits](operator-guide.md#read-only-orbi-commands) and [document contracts](../ORBI-API.md) apply. No screen uses the runner yet. Share identical requests; cache status for 30 seconds only polling while visible, request explain on issue selection or Refresh, and cache config for five minutes on detail open or Refresh. A rate limit pauses that deployment for 60 seconds unless manually refreshed.
+
+Declare supported versions per document. On failure keep only timestamped stale evidence for that feature and its named problem; host systemd inventory never depends on Orbi commands. Project only documented fields over RPC, without PIDs or local paths (path settings become set/unset). Monitoring writes no files, Orbi state, GitHub data or labels.
 
 | Area | Current documented behavior |
 | --- | --- |
@@ -383,7 +387,7 @@ Still to verify through separately authorized live work (not performed here):
 - Test-daemon installation of the exact tested commit; inspect `pluginsEnabled` and obtain explicit consent if absent/false; require `running`. No offline result grants installation or enablement approval.
 - Selected-host live RPC success/failure for all five views; wide/compact and light/dark physical clients; authorized reload cleanup. No real-client screenshots or approvals are supplied by these offline checks.
 - Services' real narrow/wide composition, theme contrast and keyboard focus/return are owned by #32's installed visual inspection; the component fixtures only prove declarative roles, labels and states.
-- Collector projection remains limited to the pinned formats. All Orbi CLI commands and Git commands are excluded; there is no diagnostic execution loophole.
+- The three public document commands are the entire Orbi allowlist. Git commands and diagnostic execution remain excluded.
 - Real-host setup using the explicit startup authorization; no automatic deployment discovery.
 - Live GitHub authentication/rate behavior and installed-app issue/PR mapping. Offline Issues fixtures now exercise typed auth failures, backoff, complete pagination, metadata trust, merge identity conflicts, and UI failure/repair.
 - Live Pi log formats, retention, redaction, and session identity. Runs' synthetic header/tail/increment/rotation/privacy tests are offline evidence, not live-format qualification.

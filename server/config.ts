@@ -2,7 +2,7 @@ import { basename, dirname, isAbsolute, normalize, resolve } from 'node:path';
 import { parse } from 'smol-toml';
 import { z } from 'zod';
 import { DeploymentId, type ControlAction, type DeploymentCatalog, type Problem } from '../shared/common';
-import { absolutePath, boundedDirectory, readBytes, ReadError } from './read-ports';
+import { absolutePath, boundedDirectory, boundedFile, readBytes, ReadError } from './read-ports';
 import { compatible, type SourceProfile } from './compatibility';
 
 const repoPattern = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9_.-]{1,100}$/;
@@ -32,7 +32,7 @@ const identity = z.object({
   id: DeploymentId, label: z.string().min(1).max(80).regex(/^[^\p{C}\p{Zl}\p{Zp}]+$/u),
   repo: z.string().regex(repoPattern).refine(v => !['.', '..'].includes(v.split('/')[1])),
   adapter: z.string().min(1).max(64).regex(/^[a-zA-Z0-9._-]+$/),
-  configPath: z.string(), engineSourcePath: z.string(), repoDir: z.string(), deployHome: z.string(),
+  orbiCli: z.string().optional(), configPath: z.string(), engineSourcePath: z.string(), repoDir: z.string(), deployHome: z.string(),
   trustedPublisherLogins: z.array(z.string().regex(/^[A-Za-z0-9][A-Za-z0-9-]{0,38}(?:\[bot\])?$/)).max(32),
   // Validated entry-locally by parseControlGrant(), so a malformed grant rejects
   // only its own deployment instead of hiding the whole catalog.
@@ -59,7 +59,7 @@ export type ControlGrant =
   | Readonly<{ ok: true; argv: readonly string[] }>
   | Readonly<{ ok: false; reason: 'deployment_unavailable' | 'action_not_approved' | 'target_out_of_range' }>;
 export type ValidatedDeployment = Readonly<{
-  id: string; repo: string; configPath: string; engineSourcePath: string; repoDir: string; deployHome: string;
+  id: string; repo: string; orbiCli?: string; configPath: string; engineSourcePath: string; repoDir: string; deployHome: string;
   sourceProfile: SourceProfile; unitName: string | null; capacity: number; trustedPublisherLogins: readonly string[];
   worktreeRetainHours: number; keepFailedWorktrees: boolean | null; controls: ControlGrantSpec | null;
   workspaceShortcut: ShortcutDescriptor | null; shortcutProblem: Problem | null;
@@ -156,6 +156,7 @@ export class ConfigRepository {
       catalog.entries.push(safe);
       try {
         if (!absolutePath(entry.configPath)) throw new ReadError('unsafe_path');
+        if (entry.orbiCli !== undefined) await boundedFile(dirname(entry.orbiCli), entry.orbiCli, true, signal);
         const controls = parseControlGrant(entry.controls);
         await boundedDirectory(entry.repoDir, signal); await boundedDirectory(entry.deployHome, signal); await boundedDirectory(entry.engineSourcePath, signal);
         const toml = parse((await readBytes(dirname(entry.configPath), entry.configPath, signal)).toString('utf8'));
@@ -184,7 +185,7 @@ export class ConfigRepository {
         claims.push(Object.freeze({ id: entry.id, unitName, status: 'available' }));
         if (shortcutProblem) safe.problems = [shortcutProblem];
         valid.set(entry.id, Object.freeze({
-          id: entry.id, repo: entry.repo, configPath: entry.configPath, engineSourcePath: entry.engineSourcePath,
+          id: entry.id, repo: entry.repo, orbiCli: entry.orbiCli, configPath: entry.configPath, engineSourcePath: entry.engineSourcePath,
           repoDir: entry.repoDir, deployHome: entry.deployHome, sourceProfile: entry.adapter as SourceProfile,
           unitName, capacity, worktreeRetainHours, keepFailedWorktrees, trustedPublisherLogins: Object.freeze([...entry.trustedPublisherLogins]),
           controls,

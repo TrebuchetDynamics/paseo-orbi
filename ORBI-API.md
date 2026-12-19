@@ -6,11 +6,19 @@ examples are anonymized as `orbi-project-01` … `orbi-project-08`.
 
 ---
 
-## 0. There is no control-plane API
+## 0. Public read-only documents
 
-GitHub Issues and labels are the **only** state store: no database, no queue, no
-daemon API, no web UI, no business-task timeout. The single HTTP API in the tree
-is the independent Prometheus exporter (section 3).
+The plugin allows exactly these [public contracts](https://github.com/orbi-build/orbi/blob/69e9cfe84fe52429e25ea5ddb1d02b4646dc4a09/docs/public-contracts.mdx#machine-readable-output). `N` is a positive safe integer. Other commands below are host reference, **not** plugin permissions.
+
+| Invocation | Document | When a reader may request it |
+|---|---|---|
+| `orbi status --json [--issue N]` | v1: capacity, slots, active or confirmed deliveries, ready and result issues | Only while a consuming screen is visible; cache for 30 seconds |
+| `orbi explain N --json` | v3: issue, claim or resume reasons, delivery attempts | Issue selection or manual Refresh |
+| `orbi config --json` | v1: repository policy and effective settings with sources | Deployment detail open or manual Refresh; cache for five minutes |
+
+The server runner is available to readers; screens have not switched yet. Each reader declares supported integer document versions, not an engine release. Require exit zero and one JSON object. A nonzero exit (even with stdout), `*_failed`, timeout, output overflow, malformed response or unsupported version fails only that feature. Keep its last good observation stale with its timestamp. Never couple host systemd inventory to a command.
+
+Use the authorized deployment binary and configuration [described in setup](docs/operator-guide.md#setup). Share identical in-flight requests per deployment. A rate limit in a `*_failed ... reason=` line pauses all its commands for 60 seconds or until manual Refresh. Never send raw output, stderr, local paths or PIDs over RPC. Project documented fields only; path settings become set/unset. Monitoring writes no Orbi state, GitHub data, labels or files. Operator-granted service control remains separate.
 
 ---
 
@@ -57,20 +65,7 @@ journalctl --user -u orbi@1.service -n 200 --no-pager -q
 systemd-analyze --user verify orbi@1.service
 ```
 
-Orbi-native inspection (read-only; `status` is a debug attachment only — the
-observability contract is "no human status command, no polling"):
-
-```bash
-orbi doctor          # repo commit, engine_source track/resolved/head, deploy_home
-                     # clean|DRIFT, transport probe, unit_drift (sha256 repo vs
-                     # installed), timer/service state, slots, Pi session,
-                     # current Issue, recent journal tail
-orbi check           # prerequisite gate: python, commands, user bus, gh auth, pi,
-                     # config, repo access, transport, model provider.
-                     # Fails fast with reason=, fix= and the docs link
-orbi status [--repo R] [--issue N] [--follow]   # active deliveries + live Pi activity
-orbi session [--follow] [--pretty]              # live Pi session JSONL path / tail -f
-```
+For plugin inspection use only the three documents in section 0. Host diagnostics and follow modes are outside the allowlist.
 
 Key journal fields to grep when a unit looks dead: `run_start`, `activity`,
 `heartbeat` (≤ every 30s, line prefixed `[run_id]`), `model_wait`,
@@ -122,7 +117,7 @@ can never affect Issue claiming, Pi execution, review, merge or fail-fast.
 
 ---
 
-## 4. CLI command surface
+## 4. CLI command surface (operator reference only)
 
 ```
 orbi                                              # NO subcommand = one Runner tick
@@ -131,7 +126,9 @@ orbi                                              # NO subcommand = one Runner t
 add <title> [--body] [--repo]                     # create Issue + ai-ready
 suggest [--json]                                  # propose up to 3 Issues (interactive)
 draft [--session-dir] [--create]                  # one request -> deliverable Issues
-status [--repo] [--issue] [--follow]
+status [--repo] [--issue] [--follow] [--json]     # --follow and --json are mutually exclusive
+explain <issue> --json
+config --json
 session [--follow] [--pretty]
 install-units [--installed-dir]                   # idempotent, never restarts a Runner
 sync-engine-source                                # apply engine_source_track (ExecStartPre)
