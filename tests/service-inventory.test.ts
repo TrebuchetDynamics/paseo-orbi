@@ -1,3 +1,4 @@
+import { OrbiCli } from '../server/orbi-cli';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { chmod, mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -525,7 +526,7 @@ describe('host_inventory_registration', () => {
     vi.stubEnv('PASEO_ORBI_HOST_INVENTORY', undefined);
     const hostInventory = vi.spyOn(ReadPorts.prototype, 'hostInventory').mockImplementation(async operation => operation === 'runtime' ? runtime : installed);
     const processSpy = vi.spyOn(ReadPorts.prototype, 'process');
-    const readSpy = vi.spyOn(ReadPorts.prototype, 'read');
+    const readSpy = vi.spyOn(OrbiCli.prototype, 'run');
     const register = () => {
       const handlers = new Map<string, (input: unknown) => Promise<unknown>>();
       cleanups.push(contribute({ handle: (contract: { name: string }, handler: (input: unknown) => Promise<unknown>) => { handlers.set(contract.name, handler); } } as unknown as PluginServerContext));

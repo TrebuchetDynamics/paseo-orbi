@@ -11,6 +11,8 @@ import { runsList, runsRead, RunSummary } from '../shared/runs';
 import { deploymentsList } from '../shared/common';
 import contribute from '../index.server';
 import type { PluginServerContext } from '@getpaseo/plugin/server';
+import { statusDocument } from './helpers/status';
+import { OrbiCli } from '../server/orbi-cli';
 import { RunsReader } from '../server/runs';
 
 it('exact_membership_and_retained_history', async () => {
@@ -19,12 +21,34 @@ it('exact_membership_and_retained_history', async () => {
   expect(first.data?.map(row => [row.issue, row.runId])).toEqual([[42, '22222222'], [420, '33333333']]);
   expect(first.data?.[0].stage).toBeNull(); // newest report has no progress; never borrow an older run
   fixture.incomplete();
-  expect((await fixture.reader.list({ deploymentId: 'demo' })).state).toBe('stale');
+  expect(await fixture.reader.list({ deploymentId: 'demo' })).toMatchObject({ state: 'stale', data: first.data,
+    problems: [{ source: 'orbi', code: 'rate_limited' }], lastSuccessfulAt: first.lastSuccessfulAt });
   fixture.terminal();
   expect((await fixture.reader.list({ deploymentId: 'demo' })).data).toEqual([]);
   const history = await fixture.reader.list({ deploymentId: 'demo', issue: 42 });
   expect(history.data?.some(row => row.runId === '11111111' && row.membership === 'history')).toBe(true);
   expect(history.data?.every(row => row.issue === 42)).toBe(true);
+});
+
+it('uses every status observation for the configured repo without guessing an unobserved run', async () => {
+  const f = await membershipFixture();
+  const document = statusDocument(repo, [[162, 'c7aa0bbb'], [163, '11111111']]);
+  const [observed, unobserved] = document.repositories[0].active;
+  unobserved.observations = [];
+  observed.observations.push({ ...observed.observations[0], session_id: 'other-session' });
+  document.repositories.unshift(statusDocument('Other/repo', [[162, 'ffffffff']]).repositories[0]);
+  vi.mocked(f.ports.orbi.run).mockResolvedValueOnce({ ok: true, data: document });
+  const result = runsList.output.parse(await f.reader.list({ deploymentId: 'demo' }));
+  expect(result.data).toMatchObject([
+    { issue: 162, runId: 'c7aa0bbb', observations: observed.observations },
+    { issue: 163, runId: null, observations: [] },
+  ]);
+  expect(JSON.stringify(result)).not.toMatch(/912345|pid|ffffffff/);
+  expect(f.processPort.mock.calls.every(([, op]) => op.kind === 'gh-api-get' && op.resource === 'comments')).toBe(true);
+  f.advance();
+  vi.mocked(f.ports.orbi.run).mockResolvedValueOnce({ ok: false, problem: { source: 'orbi', code: 'unsupported_version' } });
+  expect(await f.reader.list({ deploymentId: 'demo' })).toMatchObject({ state: 'stale', data: result.data,
+    problems: [{ source: 'orbi', code: 'unsupported_version' }] });
 });
 
 const records = JSON.parse(await readFile(new URL('./fixtures/runs/records.json', import.meta.url), 'utf8'));
@@ -35,12 +59,14 @@ const repo = 'Example/project';
 const comment = (run: string, extra = '', id = 1) => ({ id, user: { login: 'publisher-canary' }, updated_at: `2026-10-15T06:20:${String(id).padStart(2, '0')}Z`, body: `<!-- orbi:run=${run} -->\n${extra || '<!-- orbi:comment=started -->'}` });
 const progress = '<!-- orbi:progress:v1 {"step":"checks","reported_at":"2026-10-15T06:20:00Z","activity":null} -->';
 const scene = '<!-- orbi:scene:v1 {"schema":1,"run_id":"22222222","base_branch":"main","base_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","pr_url":"https://github.com/Example/project/pull/7","external":"","review_round":1} -->';
-function issue(number: number, labels = ['ai-in-progress']) { return { number, title: `Issue ${number}`, labels: labels.map(name => ({ name })), state: 'open', updated_at: '2026-10-15T06:20:00Z' }; }
 async function membershipFixture(profile: FixtureProfile = 'release', journal = records.journal) {
   const files = await fixture(profile); cleanups.push(files.cleanup);
   const repository = await ConfigRepository.load(files.authorization);
   const ports = new ReadPorts(repository); cleanups.push(() => ports.dispose());
   let now = Date.parse('2026-10-15T06:20:00Z'), failed = false, terminal = false;
+  vi.spyOn(ports.orbi, 'run').mockImplementation(async () => failed
+    ? { ok: false, problem: { source: 'orbi', code: 'rate_limited' } }
+    : { ok: true, data: statusDocument(repo, terminal ? [] : [[42, '22222222'], [420, '33333333']]) });
   const clock = vi.spyOn(ports, 'clock').mockImplementation(() => new Date(now));
   const tree = (n = 42, run = '22222222') => join(files.repoDir, '.worktrees', `orbi-Example-project-issue-${n}-${run}`);
   const saveRun = async (n: number, run: string, extra = {}) => {
@@ -55,7 +81,7 @@ async function membershipFixture(profile: FixtureProfile = 'release', journal = 
   const processPort = vi.spyOn(ports, 'process').mockImplementation(async (_id, op) => {
     if (op.kind === 'journalctl') return op.slot === 1 ? JSON.stringify(journal) + '\n' : '';
     if (op.kind !== 'gh-api-get') throw new Error('unexpected operation');
-    if (op.resource === 'issues') return failed ? response({}, 500) : response(terminal ? [issue(42, ['ai-in-progress', 'ai-blocked']), { ...issue(420), state: 'closed' }, issue(99, ['ai-ready'])] : [issue(42), issue(420), issue(99, ['ai-ready'])]);
+    if (op.resource === 'issues') throw new Error('active membership belongs to status');
     if (op.resource === 'comments') return response(op.issue === 42 ? comments : [comment('33333333', progress)]);
     if (op.resource === 'pull') return response(records.pull);
     if (op.resource === 'checks') return response({ check_runs: checks });
@@ -67,7 +93,7 @@ async function membershipFixture(profile: FixtureProfile = 'release', journal = 
     setComments: (next: typeof comments) => { now += 30001; comments = next; }, setChecks: (next: unknown[]) => { now += 30001; checks = next; } };
 }
 
-it('keeps initial incomplete scope empty, never borrows old progress, and validates state attribution before sessions', async () => {
+it('keeps initial incomplete scope empty, never borrows old progress, and uses attributed sessions independently of private state', async () => {
   const f = await membershipFixture(); f.incomplete();
   expect(await f.reader.list({ deploymentId: 'demo' })).toMatchObject({ state: 'unavailable', data: null });
   f.terminal();
@@ -77,9 +103,9 @@ it('keeps initial incomplete scope empty, never borrows old progress, and valida
   for (const extra of [{ issue: 420 }, { repo: 'Foreign/repo' }, { run_id: 'ffffffff' }, { branch: 'untrusted-branch' }]) {
     await f.saveRun(42, '22222222', extra);
     const row = (await f.reader.read({ deploymentId: 'demo', issue: 42, runId: '22222222' })).data?.summary;
-    expect(row).toMatchObject({ branch: null, sessions: [] });
+    expect(row).toMatchObject({ sessions: [{ sessionId: 'session-42' }] });
   }
-  expect(spy).not.toHaveBeenCalled();
+  expect(spy).toHaveBeenCalledWith('demo', 42, '22222222');
   await expect(f.reader.list({ deploymentId: 'unknown' })).rejects.toThrow('deployment_unavailable');
 });
 
@@ -91,10 +117,10 @@ async function snapshot(root: string): Promise<unknown[]> {
   }
   return result;
 }
-it.each(['release', 'installed', 'v0748', 'v0765'] as const)('projects retained events only for supported retention profiles: %s', async profile => {
+it.each(['release', 'installed', 'v0748', 'v0765'] as const)('ignores private retention events for all profiles: %s', async profile => {
   const f = await membershipFixture(profile, { ...records.journal, MESSAGE: 'INFO [22222222] worktree_retained run_id=22222222 issue=42' });
   const detail = await f.reader.read({ deploymentId: 'demo', issue: 42, runId: '22222222' });
-  expect(detail.data?.events.map(row => row.event)).toEqual(profile === 'release' ? [] : ['worktree_retained']);
+  expect(detail.data?.events.map(row => row.event)).toEqual([]);
 });
 
 it('bounded_private_event_projection', async () => {
@@ -133,7 +159,7 @@ it('bounded_private_event_projection', async () => {
   }
   await writeFile(path, header + JSON.stringify({ type: 'message', prompt: 'x'.repeat(70000) }) + '\n' + message);
   expect((await f.reader.read({ deploymentId: 'demo', issue: 42, runId: '22222222' })).data?.summary.sessions[0]?.problems.length).toBeGreaterThan(0);
-  const scope = { repo, issue: 42, runId: '22222222', unit: 'orbi-demo@1.service', retained: true };
+  const scope = { repo, issue: 42, runId: '22222222', unit: 'orbi-demo@1.service' };
   const event = (MESSAGE: string, extra = {}) => JSON.stringify({ ...records.journal, MESSAGE, ...extra });
   const validEnd = 'INFO [22222222] run_end run=22222222 issue=Example/project#42 role=ticket result=ok elapsed=1s';
   const cleanup = 'INFO [22222222] worktree_retained run_id=22222222 issue=42 reason="ERROR_SECRET_CANARY"';
@@ -144,10 +170,10 @@ it('bounded_private_event_projection', async () => {
     validEnd + ' action="unterminated', validEnd + ' run_id=22222222',
   ];
   const projected = projectEvents([event(validEnd), event(cleanup), event(cleanup.replace('retained', 'cleaned')), ...rejects.map(line => event(line)), event(validEnd, { _SYSTEMD_USER_UNIT: 'evil.service' }), event(validEnd, { __REALTIME_TIMESTAMP: 'at=SECRET' }), '{bad}', 'x'.repeat(65537)].join('\n'), scope);
-  expect(projected.events.map(e => e.event)).toEqual(['run_end', 'worktree_retained', 'worktree_cleaned']);
+  expect(projected.events.map(e => e.event)).toEqual(['run_end']);
   expect(JSON.stringify(projected)).not.toContain('SECRET');
   expect(projected.problems).toEqual(expect.arrayContaining([{ source: 'journal', code: 'incomplete' }, { source: 'journal', code: 'invalid_response' }]));
-  expect(projectEvents(event(cleanup), { ...scope, retained: false }).events).toEqual([]);
+  expect(projectEvents(event(cleanup), { ...scope }).events).toEqual([]);
   const duplicateJson = event(validEnd).replace('"MESSAGE":', '"MESSAGE":"SECRET", "MESS\\u0041GE":');
   expect(projectEvents(duplicateJson, scope).events).toEqual([]);
   expect(projectEvents(event(validEnd + ' action="escaped\\\\nSECRET"'), scope).events).toHaveLength(1);
@@ -297,8 +323,9 @@ it('registers strict Runs RPCs, resolves catalog IDs and retains rejected diagno
   const f = await membershipFixture(); vi.stubEnv('PASEO_ORBI_CONFIG', f.authorization);
   const handlers = new Map<unknown, (input: any) => Promise<unknown>>();
   const cleanup = contribute({ handle: (contract: unknown, handler: (input: any) => Promise<unknown>) => handlers.set(contract, handler) } as unknown as PluginServerContext); cleanups.push(cleanup);
-  vi.spyOn(ReadPorts.prototype, 'process').mockImplementation(async (_id, op) => op.kind === 'gh-api-get' ? response(op.resource === 'issues' ? [issue(42)] : op.resource === 'comments' ? [comment('22222222', progress)] : []) : '');
+  vi.spyOn(ReadPorts.prototype, 'process').mockImplementation(async (_id, op) => op.kind === 'gh-api-get' ? response(op.resource === 'comments' ? [comment('22222222', progress)] : []) : '');
   const catalog = await handlers.get(deploymentsList)!({}); expect(JSON.stringify(catalog)).not.toContain(f.repoDir);
+  vi.spyOn(OrbiCli.prototype, 'run').mockResolvedValue({ ok: true, data: statusDocument(repo, [[42, '22222222']]) });
   const listed = runsList.output.parse(await handlers.get(runsList)!({ deploymentId: 'demo' }));
   expect(listed.data?.[0]).toMatchObject({ issue: 42, runId: '22222222', stage: 'checks' });
   const detail = runsRead.output.parse(await handlers.get(runsRead)!({ deploymentId: 'demo', issue: 42, runId: '22222222' }));
@@ -317,7 +344,7 @@ import { Shell } from '../client/shell';
 import { formatLocalTime } from '../client/time';
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const screenProps = { theme: { colors: { foreground: '#eee', foregroundMuted: '#aaa', surface0: '#111' } }, host: { id: 'host-a', label: 'Host A' }, layout: { compact: true, platform: 'web' }, params: { deploymentId: 'demo' }, route: 'runs', openScreen: vi.fn() } as unknown as React.ComponentProps<typeof Shell>;
-const row: RunSummary = { deploymentId: 'demo', repo, issue: 42, runId: '22222222', membership: 'scope', lifecycle: 'Implementing', stage: 'checks', failure: null, branch: 'orbi/Example-project-issue-42', createdAt: '2026-10-15T06:00:00Z', pushedHead: 'a'.repeat(40), reviewedHead: 'b'.repeat(40), sessions: [{ sessionId: 'session-42', at: '2026-10-15T06:01:00Z', kind: 'command', state: 'available', problems: [] }], problems: [] };
+const row: RunSummary = { deploymentId: 'demo', repo, issue: 42, runId: '22222222', membership: 'scope', lifecycle: 'Implementing', stage: 'checks', failure: null, observations: [], sessions: [{ sessionId: 'session-42', at: '2026-10-15T06:01:00Z', kind: 'command', state: 'available', problems: [] }], problems: [] };
 const observation = <T,>(data: T) => ({ state: 'available' as const, observedAt: new Date().toISOString(), lastSuccessfulAt: new Date().toISOString(), data, problems: [] });
 const pr = (checksState: string) => ({ summary: row, prIdentity: { status: 'available', runId: row.runId, number: 7, url: records.pull.html_url, source: 'scene' }, events: [], pr: { number: 7, url: records.pull.html_url, state: 'open', merged_at: null, head: { sha: 'a'.repeat(40) }, checksState, checks: [] } });
 it('checks_and_selection_lifecycle', async () => {
@@ -339,7 +366,7 @@ it('checks_and_selection_lifecycle', async () => {
   await press('Inspect run 42 22222222');
   expect(visible()).toContain('stale_head'); expect(visible()).toContain('head.sha');
   // #134: run times, session activity and the merge time are local, never raw ISO.
-  expect(visible()).toContain(formatLocalTime(row.createdAt!));
+  expect(visible()).toContain(formatLocalTime(row.sessions[0].at!));
   expect(visible()).not.toMatch(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/);
   await act(async () => { await vi.advanceTimersByTimeAsync(30001); });
   expect(host.readRuns.mock.calls.length).toBeGreaterThan(1); expect(host.readRun).toHaveBeenCalledTimes(1);
@@ -761,7 +788,7 @@ it('projects complete tool-result activity, including incremental reads, without
 
 it('omits journal timestamps outside the RPC timestamp range instead of breaking detail serialization', () => {
   const line = JSON.stringify({ ...records.journal, __REALTIME_TIMESTAMP: '999999999999999999' });
-  const projected = projectEvents(line, { repo, issue: 42, runId: '22222222', unit: 'orbi-demo@1.service', retained: false });
+  const projected = projectEvents(line, { repo, issue: 42, runId: '22222222', unit: 'orbi-demo@1.service' });
   expect(projected.events).toEqual([]);
   expect(projected.problems).toContainEqual({ source: 'journal', code: 'invalid_response' });
 });

@@ -35,7 +35,7 @@ describe('config_and_compatibility', () => {
     const repository = await ConfigRepository.load(f.authorization);
     const ports = new ReadPorts(repository); cleanups.push(() => ports.dispose());
     expect(() => repository.resolve('unauthorized')).toThrow('deployment_unavailable');
-    await expect(ports.read('unauthorized', 'health')).rejects.toThrow('deployment_unavailable');
+    await expect(ports.status.read('unauthorized')).rejects.toThrow('deployment_unavailable');
     await expect(ports.process('unauthorized', { kind: 'systemctl-show', slot: 1, unit: 'service' })).rejects.toThrow('deployment_unavailable');
   });
   it('unsupported_fingerprint_does_not_probe', async () => {
@@ -52,7 +52,7 @@ describe('config_and_compatibility', () => {
     for (const [path] of opened.mock.calls) expect(allowed.has(String(path))).toBe(true);
     expect(stats.mock.calls.map(([path]) => path)).toEqual([f.repoDir, f.deployHome, f.source]);
     const ports = new ReadPorts(repository); cleanups.push(() => ports.dispose());
-    await expect(ports.read('demo', 'health')).rejects.toThrow('deployment_unavailable');
+    await expect(ports.status.read('demo')).rejects.toThrow('deployment_unavailable');
     expect(JSON.stringify(await rpc(f.authorization))).not.toMatch(/SECRET_CANARY|publisher-canary|configPath|engineSourcePath|repoDir|deployHome/);
   });
   it.each(['release', 'installed', 'v0748', 'v0765'] as const)('tracked %s pinned bytes reproduce approved fingerprint', async profile => {
@@ -172,13 +172,15 @@ describe('bounded_reads_and_lifecycle', () => {
     await expect(readBytes(f.root, alias)).rejects.toThrow('unsafe_path');
     expect(await boundedFile(f.root, path, true)).toMatchObject({ size: FILE_LIMIT + 1 });
     const ports = new ReadPorts(await ConfigRepository.load(f.authorization)); cleanups.push(() => ports.dispose());
-    await expect(ports.read('demo', '../env' as 'health')).rejects.toThrow('unsafe_path');
+    await expect(ports.sessionRange('demo', 42, '22222222', '../env', 0, 10)).rejects.toThrow('unsafe_path');
     await expect(ports.process('demo', { kind: 'shell' } as any)).rejects.toThrow('unsafe_path');
-    await mkdir(join(f.repoDir, '.orbi'));
-    await writeFile(join(f.repoDir, '.orbi/health.json'), '{"status":"fixture"}');
-    expect((await ports.read('demo', 'health')).toString()).toBe('{"status":"fixture"}');
-    expect(await ports.stat('demo', 'health')).toMatchObject({ size: 20 });
-    await ports.dispose(); await expect(ports.read('demo', 'health')).rejects.toThrow('disposed');
+    const pathRoot = join(f.repoDir, '.worktrees/orbi-Example-project-issue-42-22222222/.pi-session');
+    await mkdir(pathRoot, { recursive: true });
+    await writeFile(join(pathRoot, 'one.jsonl'), '{"status":"fixture"}');
+    const range = () => ports.sessionRange('demo', 42, '22222222', 'one.jsonl', 0, 100);
+    expect((await range()).bytes.toString()).toBe('{"status":"fixture"}');
+    expect(await range()).toMatchObject({ size: 20 });
+    await ports.dispose(); await expect(range()).rejects.toThrow('disposed');
   });
   it('bounds a hanging host file read without returning late data', async () => {
     const f = await setup();
@@ -246,8 +248,9 @@ describe('bounded_reads_and_lifecycle', () => {
   it('disposal aborts pending file reads, closes handles, and clears deadlines', async () => {
     const f = await setup();
     const ports = new ReadPorts(await ConfigRepository.load(f.authorization)); cleanups.push(() => ports.dispose());
-    await mkdir(join(f.repoDir, '.orbi'));
-    const path = join(f.repoDir, '.orbi/health.json'); await writeFile(path, '{}');
+    const dir = join(f.repoDir, '.worktrees/orbi-Example-project-issue-42-22222222/.pi-session');
+    await mkdir(dir, { recursive: true });
+    const path = join(dir, 'one.jsonl'); await writeFile(path, '{}');
     const handle = await filesystem.open(path, 'r');
     let unblock!: () => void, entered!: () => void;
     const blocked = new Promise<void>(resolve => { entered = resolve; });
@@ -255,7 +258,7 @@ describe('bounded_reads_and_lifecycle', () => {
     vi.spyOn(handle, 'read').mockImplementationOnce(() => { entered(); return pending; });
     vi.spyOn(filesystem, 'open').mockResolvedValueOnce(handle);
     vi.useFakeTimers();
-    const reading = expect(ports.read('demo', 'health')).rejects.toThrow(/^disposed$/);
+    const reading = expect(ports.sessionRange('demo', 42, '22222222', 'one.jsonl', 0, 10)).rejects.toThrow(/^disposed$/);
     await blocked; await ports.dispose(); unblock(); await reading;
     await handle.close(); expect(handle.fd).toBe(-1); expect(vi.getTimerCount()).toBe(0);
   });

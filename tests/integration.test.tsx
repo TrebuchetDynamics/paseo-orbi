@@ -19,6 +19,8 @@ import { servicesInventory } from '../shared/services';
 import { blockersList } from '../shared/blockers';
 import { ReadError, ReadPorts } from '../server/read-ports';
 import { fixture } from './helpers/fixtures';
+import { statusDocument } from './helpers/status';
+import { OrbiCli } from '../server/orbi-cli';
 import records from './fixtures/runs/records.json';
 import guidance from './fixtures/blockers/guidance.json';
 import pins from './fixtures/integration/source-profiles.json';
@@ -48,8 +50,6 @@ it('four_views_read_only_journey', async () => {
   await writeFile(b.configPath, b.toml.replace('Example/project', 'Other/repository'));
   await a.save([a.entry, { ...b.entry, id: 'second', label: 'Second', repo: 'Other/repository' }]);
   for (const [f, repo] of [[a, 'Example/project'], [b, 'Other/repository']] as const) {
-    await mkdir(join(f.repoDir, '.orbi'));
-    await writeFile(join(f.repoDir, '.orbi/health.json'), JSON.stringify({ runs: [], last_pickup_ts: 1794697100, alerted: [] }));
     for (const [issue, run] of [[42, '22222222'], [420, '33333333'], [4, '12345678'], [99, '11111111']] as const) {
       const scene = join(f.repoDir, '.worktrees', `orbi-${repo.replace('/', '-')}-issue-${issue}-${run}`);
       await mkdir(join(scene, '.orbi'), { recursive: true }); await mkdir(join(scene, '.pi-session'));
@@ -58,6 +58,9 @@ it('four_views_read_only_journey', async () => {
       for (const name of ['test.log', 'plan.md', 'verify.md']) await writeFile(join(scene, '.orbi', name), 'ARTIFACT_SECRET_CANARY');
     }
   }
+  const cli = vi.spyOn(OrbiCli.prototype, 'run').mockImplementation(async (id, command) => command.kind === 'status'
+    ? { ok: true, data: statusDocument(id === 'demo' ? 'Example/project' : 'Other/repository', [[42, '22222222'], [420, '33333333']]) }
+    : { ok: false, problem: { source: 'orbi', code: 'process_failed' } });
   const before = await Promise.all([snapshot(a.root), snapshot(b.root)]);
   let failed = false, malformed = false, partial = false;
   // Inject only the external process/network port. Configuration, hash gate,
@@ -134,7 +137,8 @@ it('four_views_read_only_journey', async () => {
   const text = () => renderer.root.findAllByType('Text' as any).map(n => n.children.join('')).join('\n');
   const press = async (label: string) => { await act(async () => renderer.root.findByProps({ accessibilityLabel: label }).props.onPress()); await settle(); };
   await settle();
-  expect(text()).toContain('Configured capacity: 2; Occupancy: unknown'); expect(text()).toContain('Second (Other/repository)');
+  expect(cli).toHaveBeenCalledWith('demo', { kind: 'status' }, [1]);
+  expect(text()).toContain('Configured capacity: 2; Occupancy: 1 of 2'); expect(text()).toContain('Second (Other/repository)');
   // Mounting the detail is not an operator request: no shortcut inspection is made.
   expect(text()).toContain('Workspace shortcut: Not inspected');
   expect(host.readShortcut).not.toHaveBeenCalled();
@@ -161,7 +165,7 @@ it('four_views_read_only_journey', async () => {
   partial = true;
   await act(async () => { await vi.advanceTimersByTimeAsync(31000); }); await settle();
   expect(text()).toContain('Partial'); expect(text()).toContain('systemd: process_failed');
-  expect(text()).toContain('Occupancy: unknown'); partial = false;
+  expect(text()).toContain('Occupancy: 1 of 2'); partial = false;
   await press('Active work for Demo'); expect(openScreen).toHaveBeenCalledWith({ screenId: 'issues', params: { deploymentId: 'demo' } });
   await act(async () => renderer.update(tree('issues'))); await settle();
   expect(text()).toContain('#42 Issue 42');
@@ -232,6 +236,7 @@ it('four_views_read_only_journey', async () => {
   expect(text()).not.toContain('Dependencies: no open blockers observed');
   host.hosts.splice(1);
   await act(async () => renderer.update(tree('runs'))); await settle();
+  expect(text()).toContain('status-session'); expect(text()).toContain('server/fleet.ts');
   expect(text()).toContain('22222222'); expect(text()).toContain('33333333'); expect(text()).not.toContain('11111111');
   await press('Inspect run 42 22222222'); expect(text()).toContain('session-42'); expect(text()).toContain('unit tests');
   await act(async () => renderer.root.findByProps({ accessibilityLabel: 'Issue number for history' }).props.onChangeText('99'));
@@ -645,7 +650,7 @@ it.each(pins)('source_profile $fixture fails closed before telemetry', async pin
   await writeFile(join(f.source, mutated), '# changed unsupported source\n');
   vi.stubEnv('PASEO_ORBI_CONFIG', f.authorization);
   const processPort = vi.spyOn(ReadPorts.prototype, 'process');
-  const reads = vi.spyOn(ReadPorts.prototype, 'read');
+  const reads = vi.spyOn(OrbiCli.prototype, 'run');
   const handlers = new Map<string, (input: any) => Promise<any>>();
   cleanups.push(serverEntry({ handle: (c: any, h: any) => handlers.set(c.name, h) } as unknown as PluginServerContext));
   expect((await handlers.get('deployments.list')!({})).entries[0].status).toBe('unsupported_source_profile');
@@ -660,8 +665,7 @@ it.each(pins)('source_profile $fixture fails closed before telemetry', async pin
 it.each(['v0748', 'v0765'] as const)('%s deployment answers every Work, Services, Issues, Runs and Blockers read', async profile => {
   vi.stubEnv('PASEO_ORBI_HOST_INVENTORY', '1');
   const f = await fixture(profile); cleanups.push(f.cleanup);
-  await mkdir(join(f.repoDir, '.orbi'));
-  await writeFile(join(f.repoDir, '.orbi/health.json'), JSON.stringify({ runs: [], last_pickup_ts: 1794697100, alerted: [] }));
+  vi.spyOn(OrbiCli.prototype, 'run').mockResolvedValue({ ok: true, data: statusDocument('Example/project', []) });
   vi.stubEnv('PASEO_ORBI_CONFIG', f.authorization);
   // Only the two external read ports are injected; configuration, hash gate and
   // RPC contracts are real, so an unsupported engine checkout could never reach

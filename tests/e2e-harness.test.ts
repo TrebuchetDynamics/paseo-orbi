@@ -250,6 +250,8 @@ it('generated browser telemetry reaches all real adapters with successful/empty/
     const f = await prepareTelemetry(root, 'host-a', profile);
     const repository = await ConfigRepository.load(f.data.authorization);
     const ports = new ReadPorts(repository);
+    let now = Date.now();
+    vi.spyOn(ports, 'clock').mockImplementation(() => new Date(now));
     const processPort = vi.spyOn(ports, 'process').mockImplementation(async (_id, op) => {
       let name: string, args: string[];
       if (op.kind === 'systemctl-show') {
@@ -270,6 +272,7 @@ it('generated browser telemetry reaches all real adapters with successful/empty/
     });
     try {
       for (const scenario of ['available', 'empty', 'partial', 'unavailable']) {
+        now += 30001;
         await f.setState(scenario);
         // Fresh adapters, like the scenario's plugin reload: no borrowed success cache.
         const github = new GitHubReader(repository, ports), runs = new RunsReader(repository, ports, github), blockers = new BlockersReader(repository, github, ports);
@@ -277,9 +280,10 @@ it('generated browser telemetry reaches all real adapters with successful/empty/
         const issues = scenario === 'partial' ? await github.getIssue('demo', 42) : await github.listIssues('demo', 1);
         const runList = await runs.list({ deploymentId: 'demo' }), blockerList = await blockers.list({ deploymentId: 'demo', page: 1 });
         const expected = scenario === 'empty' ? 'available' : scenario;
-        for (const observation of [fleet, issues, runList, blockerList]) expect(observation.state, `${profile}/${scenario}`).toBe(expected);
+        for (const observation of [issues, blockerList]) expect(observation.state, `${profile}/${scenario}`).toBe(expected);
+        for (const observation of [fleet, runList]) expect(observation.state, `${profile}/${scenario}`).toBe(scenario === 'unavailable' ? 'stale' : expected);
         if (scenario === 'available') {
-          expect(fleet.data?.health?.recentRuns).toHaveLength(1);
+          expect(fleet.data?.status?.active).toHaveLength(1);
           expect((await github.listIssues('demo', 1)).data?.hasNextPage).toBe(true);
           expect((await github.listIssues('demo', 2)).data?.records[0].number).toBe(142);
           expect((await github.getIssue('demo', 142)).data?.issue.number).toBe(142);
@@ -291,7 +295,7 @@ it('generated browser telemetry reaches all real adapters with successful/empty/
           expect((await blockers.read({ deploymentId: 'demo', issue: 43 })).state).toBe('available');
         }
         if (scenario === 'empty') {
-          expect(fleet.data?.health?.recentRuns).toEqual([]);
+          expect(fleet.data?.status?.active).toEqual([]);
           expect(runList.data).toEqual([]); expect(blockerList.data?.records).toEqual([]);
         }
       }

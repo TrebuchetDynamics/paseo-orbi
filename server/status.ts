@@ -1,0 +1,45 @@
+import type { Observation, Problem } from '../shared/common';
+import { DeploymentStatus } from '../shared/status';
+import type { ConfigRepository } from './config';
+import type { OrbiCli } from './orbi-cli';
+
+// Only a Fleet or Runs request starts a refresh. Keep the flight through
+// validation and cache publication, not just the lifetime of the CLI child.
+export class StatusReader {
+  private readonly pending = new Map<string, Promise<Observation<DeploymentStatus>>>();
+  private readonly cache = new Map<string, Observation<DeploymentStatus>>();
+  constructor(private readonly repository: ConfigRepository, private readonly cli: OrbiCli, private readonly clock: () => Date) {}
+
+  async read(id: string): Promise<Observation<DeploymentStatus>> {
+    const { repo } = this.repository.resolve(id);
+    const previous = this.cache.get(id);
+    if (previous && this.clock().getTime() - Date.parse(previous.observedAt) < 30000) return previous;
+    let flight = this.pending.get(id);
+    if (!flight) {
+      flight = this.refresh(id, repo, previous).finally(() => this.pending.delete(id));
+      this.pending.set(id, flight);
+    }
+    return flight;
+  }
+
+  private async refresh(id: string, repo: string, previous?: Observation<DeploymentStatus>) {
+    const result = await this.cli.run(id, { kind: 'status' }, [1]);
+    const observedAt = this.clock().toISOString();
+    const problems: Problem[] = [];
+    let data: DeploymentStatus | null = null;
+    if (result.ok) {
+      const { capacity, slots, repositories } = result.data;
+      const matches = Array.isArray(repositories) ? repositories.filter(row => row?.repo === repo) : [];
+      const parsed = DeploymentStatus.safeParse(matches.length === 1 ? { ...matches[0], capacity, slots } : null);
+      if (parsed.success) data = parsed.data;
+      else problems.push({ source: 'orbi', code: 'invalid_response' });
+    } else problems.push(result.problem);
+    const observation: Observation<DeploymentStatus> = {
+      state: data ? 'available' : previous?.data ? 'stale' : 'unavailable', observedAt,
+      lastSuccessfulAt: data ? observedAt : previous?.lastSuccessfulAt ?? null,
+      data: data ?? previous?.data ?? null, problems,
+    };
+    this.cache.set(id, observation);
+    return observation;
+  }
+}

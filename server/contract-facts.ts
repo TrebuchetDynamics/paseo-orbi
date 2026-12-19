@@ -27,8 +27,7 @@ import { ReadError, readBytes } from './read-ports';
 //                                              `top_up_balance`; see below.
 //   marker          the eight marker files    union of `orbi:<name>:v<N>` tokens
 //                   in src/orbi/              -> "marker <token>".
-//   journal         src/orbi/journal.py       `run_start`, `run_end`,
-//                                              `worktree_cleaned`, `worktree_retained`
+//   journal         src/orbi/journal.py       `run_start`, `run_end`
 //                                              each exactly once as a key of the
 //                                              `JOURNAL_EVENTS: dict[str, str] = {` block;
 //                                              a blank or comment line of that block is
@@ -75,7 +74,7 @@ class Refusal extends Error {}
 const PROVIDER_BALANCE_ACTION_CODE = 'top_up_balance';
 const DISPOSITIONS_HEADER = 'DISPOSITIONS: dict[str, tuple[str, bool]] = {';
 const JOURNAL_HEADER = 'JOURNAL_EVENTS: dict[str, str] = {';
-const journalEvents = ['run_start', 'run_end', 'worktree_cleaned', 'worktree_retained'];
+const journalEvents = ['run_start', 'run_end'];
 const configKeys = ['repo_dir', 'deploy_home', 'source_repos', 'unit_name', 'max_concurrency'];
 const unitLines: ReadonlyArray<readonly [string, string]> = [
   ['prefix', 'return "orbi" if unit_name is None else f"orbi-{unit_name}"'],

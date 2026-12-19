@@ -36,7 +36,7 @@ const V0765_FACTS = [
   'disposition provider_quota=wait_quota:true', 'disposition release_failed=fix_ticket:false',
   'disposition review_budget_exhausted=decide:false', 'disposition tests_failed=fix_ticket:false',
   'disposition unclassified=fix_ticket:false',
-  'journal run_end', 'journal run_start', 'journal worktree_cleaned', 'journal worktree_retained',
+  'journal run_end', 'journal run_start',
   'journal-format levelname-message', 'journal-format run-id-prefix',
   'label awaiting_merge=ai-awaiting-merge', 'label blocked=ai-blocked', 'label content_only=ai-content-only',
   'label epic=ai-epic', 'label fix_needed=ai-fix-needed', 'label human_review=ai-human-review',

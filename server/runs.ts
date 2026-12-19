@@ -1,20 +1,18 @@
 import { z } from 'zod';
 import { Problem, type Observation } from '../shared/common';
-import type { IssueSummary, ReportSelection } from '../shared/issues';
+import type { ReportSelection } from '../shared/issues';
 import { RunId, type RunSummary, type RunDetails, type SessionActivity } from '../shared/runs';
 import type { ConfigRepository } from './config';
 import type { GitHubReader, PullRequestEvidence } from './github';
 import { ReadError, type ReadPorts } from './read-ports';
 import { projectEvents } from './events';
 
-type Ports = Pick<ReadPorts, 'clock' | 'worktrees' | 'runState' | 'sessions' | 'sessionRange' | 'process'>;
-type GitHub = Pick<GitHubReader, 'listIssueScope' | 'readIssueReports' | 'getPullRequestEvidence'>;
+type Ports = Pick<ReadPorts, 'clock' | 'worktrees' | 'status' | 'sessions' | 'sessionRange' | 'process'>;
+type GitHub = Pick<GitHubReader, 'readIssueReports' | 'getPullRequestEvidence'>;
 const problem = (error: unknown, source: Problem['source'] = 'filesystem'): Problem => {
   const parsed = Problem.safeParse({ source, code: error && typeof error === 'object' && 'code' in error ? error.code : 'invalid_response' });
   return parsed.success ? parsed.data : { source, code: 'invalid_response' };
 };
-const active = (issue: IssueSummary) => ['Implementing', 'Reviewing'].includes(issue.state) && issue.githubState === 'open';
-const State = z.object({ repo: z.string(), issue: z.number().int().positive(), run_id: RunId, branch: z.string(), created_at: z.iso.datetime(), pushed_head: z.string().regex(/^[0-9a-f]{40}$/).optional(), reviewed_head: z.string().regex(/^[0-9a-f]{40}$/).optional() });
 const iso = (value: unknown) => typeof value === 'string' && z.iso.datetime().safeParse(value).success ? value : null;
 const activityKinds: Record<string, SessionActivity['kind']> = { read: 'read', edit: 'edit', write: 'edit', bash: 'command', codemode: 'command' };
 const toolKind = (name: unknown): SessionActivity['kind'] => typeof name === 'string' && Object.hasOwn(activityKinds, name) ? activityKinds[name] : null;
@@ -22,17 +20,16 @@ const emptyActivity = (): SessionActivity => ({ sessionId: null, state: 'unavail
 type SessionState = { identity: string; size: number; mtime: number; offset: number; activity: SessionActivity; header: string };
 
 export class RunsReader {
-  private scopes = new Map<string, { records: IssueSummary[]; at: string }>();
   private sessions = new Map<string, SessionState>();
   constructor(private readonly repository: Pick<ConfigRepository, 'resolve'>, private readonly ports: Ports, private readonly github: GitHub) {}
   private boundedRemember<T>(map: Map<string, T>, key: string, value: T, limit: number) {
     map.delete(key); map.set(key, value);
     if (map.size > limit) map.delete(map.keys().next().value!);
   }
-  private observation<T>(data: T | null, problems: Problem[], stale = false, last: string | null = null): Observation<T> {
+  private observation<T>(data: T | null, problems: Problem[], stale = false, last?: string | null): Observation<T> {
     const now = this.ports.clock().toISOString();
     problems = [...new Map(problems.map(p => [`${p.source}:${p.code}`, p])).values()];
-    return { state: stale ? 'stale' : data === null ? 'unavailable' : problems.length ? 'partial' : 'available', observedAt: now, lastSuccessfulAt: stale ? last : problems.length ? null : now, data, problems };
+    return { state: stale ? 'stale' : data === null ? 'unavailable' : problems.length ? 'partial' : 'available', observedAt: now, lastSuccessfulAt: last ?? (problems.length ? null : now), data, problems };
   }
   private async activity(id: string, issue: number, runId: string, name: string): Promise<SessionActivity> {
     const key = JSON.stringify([id, this.repository.resolve(id).repo, issue, runId, name]);
@@ -98,18 +95,15 @@ export class RunsReader {
         : activity;
     } catch (error) { this.sessions.delete(key); return { ...emptyActivity(), problems: [problem(error)] }; }
   }
-  private async summary(id: string, issue: number, runId: string, membership: RunSummary['membership'], reports: ReportSelection, lifecycle: string | null): Promise<RunSummary> {
+  private async summary(id: string, issue: number, runId: string | null, membership: RunSummary['membership'], reports: ReportSelection, lifecycle: string | null, observations: RunSummary['observations'] = []): Promise<RunSummary> {
     const { repo } = this.repository.resolve(id);
-    const selected = reports.selectedRunId === runId;
+    const selected = runId !== null && reports.selectedRunId === runId;
     const result: RunSummary = { deploymentId: id, repo, issue, runId, membership, lifecycle,
       stage: selected && reports.progress.status === 'available' ? reports.progress.data.step : null,
       failure: selected && reports.failure.status === 'available' ? reports.failure.data : null,
-      branch: null, createdAt: null, pushedHead: null, reviewedHead: null, sessions: [], problems: [] };
+      observations, sessions: [], problems: [] };
+    if (membership === 'scope' || !runId) return result;
     try {
-      const state = State.parse(JSON.parse((await this.ports.runState(id, issue, runId)).toString('utf8')));
-      const branch = `orbi/${repo.replace('/', '-')}-issue-${issue}`;
-      if (state.repo !== repo || state.issue !== issue || state.run_id !== runId || (state.branch !== branch && state.branch !== `${branch}-${runId}`)) throw new ReadError('read_failed');
-      result.branch = state.branch; result.createdAt = state.created_at; result.pushedHead = state.pushed_head ?? null; result.reviewedHead = state.reviewed_head ?? null;
       const names = await this.ports.sessions(id, issue, runId);
       for (const name of names) result.sessions.push(await this.activity(id, issue, runId, name));
       if (!names.length) result.problems.push({ source: 'filesystem', code: 'incomplete' });
@@ -119,7 +113,7 @@ export class RunsReader {
   }
   async list(input: { deploymentId: string; issue?: number }): Promise<Observation<RunSummary[]>> {
     const id = input.deploymentId;
-    const scopeKey = JSON.stringify([id, this.repository.resolve(id).repo]);
+    this.repository.resolve(id);
     const rows: RunSummary[] = [], problems: Problem[] = [];
     if (input.issue !== undefined) {
       const reports = await this.github.readIssueReports(id, input.issue);
@@ -130,18 +124,26 @@ export class RunsReader {
       if (reports.selectedRunId) runs.add(reports.selectedRunId);
       for (const run of [...runs].sort()) rows.push(await this.summary(id, input.issue, run, 'history', reports, null));
     } else {
-      const scope = await this.github.listIssueScope(id);
-      if (scope.complete) this.boundedRemember(this.scopes, scopeKey, { records: scope.records, at: scope.observedAt }, 16);
-      const known = this.scopes.get(scopeKey);
-      if (!known) return this.observation<RunSummary[]>(null, scope.problems.length ? scope.problems : [{ source: 'github', code: 'incomplete' }]);
-      problems.push(...scope.problems);
-      for (const issue of known.records.filter(active)) {
-        const reports = await this.github.readIssueReports(id, issue.number);
+      const status = await this.ports.status.read(id);
+      if (!status.data) return { ...status, data: null };
+      problems.push(...status.problems);
+      for (const delivery of status.data.active) {
+        const reports = await this.github.readIssueReports(id, delivery.number);
         problems.push(...reports.problems);
-        if (reports.selectedRunId) rows.push(await this.summary(id, issue.number, reports.selectedRunId, 'scope', reports, issue.state));
+        // Each session contributes its own latest observation. Never infer a
+        // single live run from the order of retained sessions or comments.
+        const runs = new Map<string, RunSummary['observations']>();
+        for (const entry of delivery.observations) {
+          const group = runs.get(entry.run_id);
+          if (group) group.push(entry);
+          else runs.set(entry.run_id, [entry]);
+        }
+        if (!runs.size) rows.push(await this.summary(id, delivery.number, null, 'scope', reports, delivery.state));
+        for (const [run, observations] of runs) {
+          rows.push(await this.summary(id, delivery.number, run, 'scope', reports, delivery.state, observations));
+        }
       }
-      problems.push(...rows.flatMap(row => row.problems));
-      return this.observation(rows, problems, !scope.complete, known.at);
+      return this.observation(rows, problems, status.state === 'stale', status.lastSuccessfulAt);
     }
     problems.push(...rows.flatMap(row => row.problems));
     return this.observation(rows, problems);
@@ -174,7 +176,7 @@ export class RunsReader {
     for (let slot = 1; slot <= deployment.capacity; slot++) {
       const prefix = deployment.unitName === null ? 'orbi' : `orbi-${deployment.unitName}`;
       try {
-        const projected = projectEvents(await this.ports.process(id, { kind: 'journalctl', slot }), { unit: `${prefix}@${slot}.service`, repo: deployment.repo, issue, runId, retained: deployment.keepFailedWorktrees !== null });
+        const projected = projectEvents(await this.ports.process(id, { kind: 'journalctl', slot }), { unit: `${prefix}@${slot}.service`, repo: deployment.repo, issue, runId });
         data.events.push(...projected.events); problems.push(...projected.problems);
       } catch (error) { problems.push(problem(error, 'journal')); }
     }
