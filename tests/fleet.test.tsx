@@ -6,7 +6,7 @@ import * as filesystem from 'node:fs/promises';
 import { join } from 'node:path';
 vi.mock('node:fs/promises', { spy: true });
 import { readFleet } from '../server/fleet';
-import { fleetRead, type FleetSnapshot } from '../shared/fleet';
+import { deploymentsConfig, fleetRead, type FleetSnapshot } from '../shared/fleet';
 import { fixture } from './helpers/fixtures';
 import { formatLocalTime } from '../client/time';
 
@@ -314,6 +314,7 @@ it('registers fleet.read at the actual server entry with startup authorization',
   const handlers = new Map<unknown, (input: unknown) => Promise<unknown>>();
   cleanups.push(contribute({ handle: (contract: unknown, handler: (input: unknown) => Promise<unknown>) => { handlers.set(contract, handler); } } as unknown as PluginServerContext));
   expect(handlers.has(deploymentsList)).toBe(true); expect(handlers.has(fleetRead)).toBe(true);
+  await expect(handlers.get(deploymentsConfig)!({ deploymentId: 'unauthorized' })).rejects.toThrow('deployment_unavailable');
   await expect(handlers.get(fleetRead)!({ deploymentId: 'unauthorized' })).rejects.toThrow('deployment_unavailable');
 });
 
@@ -366,4 +367,28 @@ it('repository_change_scopes_fresh_capacity_health_and_failed_refresh', async ()
   await setCatalog('Example/project');
   expect(text()).toContain('A_HEALTH'); expect(text()).not.toContain('B_HEALTH');
   expect(host.readFleet).toHaveBeenCalledTimes(calls);
+});
+
+it('shows effective settings on open, reuses them for five minutes and refreshes policy independently', async () => {
+  const keys = { max_concurrency: { value: 1, source: 'host' }, dispatch_label: { value: 'ai-ready', source: 'default' },
+    active_milestone: { value: null, source: 'default' }, base_branch: { value: 'main', source: 'repository' } };
+  host.readConfig.mockClear().mockResolvedValueOnce({ policy: { state: 'absent' }, keys })
+    .mockResolvedValueOnce({ policy: { state: 'invalid', reason: 'unknown policy key' }, keys });
+  const { text, renderer } = await renderFleet(fleetSnapshot([]));
+  const press = async (accessibilityLabel: string) => {
+    await act(async () => { renderer.root.findByProps({ testID: 'orbi-fleet' }).findByProps({ accessibilityLabel }).props.onPress(); }); await settle();
+  };
+  expect(text()).toContain('Repository policy: absent');
+  for (const row of ['Max concurrency: 1 (host)', 'Dispatch label: ai-ready (default)', 'Active milestone: unset (default)', 'Base branch: main (repository)']) expect(text()).toContain(row);
+  await press('Hide details for Demo');
+  await act(async () => { await vi.advanceTimersByTimeAsync(299000); });
+  await press('Show details for Demo');
+  expect(host.readConfig.mock.calls).toEqual([[{ deploymentId: 'demo' }]]);
+  await press('Refresh');
+  expect(text()).toContain('Repository policy: invalid'); expect(text()).toContain('unknown policy key');
+  await press('Hide details for Demo');
+  await act(async () => { await vi.advanceTimersByTimeAsync(300001); });
+  await press('Show details for Demo');
+  expect(host.readConfig).toHaveBeenCalledTimes(3);
+  expect(text()).toContain('Settings unavailable');
 });

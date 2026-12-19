@@ -1,7 +1,7 @@
 import type { PluginServerContext } from '@getpaseo/plugin/server';
 import { deploymentsList } from './shared/common';
-import { fleetRead } from './shared/fleet';
-import { readFleet } from './server/fleet';
+import { deploymentsConfig, fleetRead } from './shared/fleet';
+import { readDeploymentConfig, readFleet } from './server/fleet';
 import { ConfigRepository } from './server/config';
 import { ReadPorts } from './server/read-ports';
 import { GitHubReader } from './server/github';
@@ -36,6 +36,7 @@ export default function contribute(server: PluginServerContext) {
   server.handle(blockersList, async input => (await blockers).list(input));
   server.handle(blockersRead, async input => (await blockers).read(input));
   server.handle(deploymentsList, async () => (await repository).catalog());
+  server.handle(deploymentsConfig, async input => readDeploymentConfig(await repository, (await ports).orbi, input.deploymentId));
   server.handle(servicesInventory, async input => (await inventory)(input));
   // Operator-granted service controls. Authorization is the explicit startup
   // grant in the operator config; the pinned host supplies no authenticated

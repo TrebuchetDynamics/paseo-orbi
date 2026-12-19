@@ -2,7 +2,7 @@ import { z } from 'zod';
 import type { ConfigRepository } from './config';
 import { ReadError, type ReadPorts } from './read-ports';
 import type { Observation, Problem } from '../shared/common';
-import type { FleetSnapshot, UnitSnapshot } from '../shared/fleet';
+import { DeploymentConfig, type FleetSnapshot, type UnitSnapshot } from '../shared/fleet';
 
 // Both pinned runner_health.py writers: fresh_state(), record_run_attempt().
 // Unknown or malformed records invalidate the source, never become an empty success.
@@ -82,4 +82,28 @@ export async function readFleet(repository: ConfigRepository, ports: Pick<ReadPo
     observedAt: now, lastSuccessfulAt: successfulSources ? now : null, data,
     problems: problems.filter((p, i) => problems.findIndex(other => other.source === p.source && other.code === p.code) === i),
   };
+}
+
+const pathKeys = new Set(['repo_dir', 'deploy_home', 'workspace_root', 'config']);
+const maskPath = (value: string) => /^(?:[a-z]:)?[\\/]/i.test(value) ? 'set' : value;
+
+export async function readDeploymentConfig(repository: ConfigRepository, cli: ReadPorts['orbi'], id: string) {
+  const { repo } = repository.resolve(id);
+  const result = await cli.run(id, { kind: 'config' }, [1]);
+  if (!result.ok) throw new Error(result.problem.code);
+  const rows = result.data.repositories;
+  const matches = Array.isArray(rows) ? rows.filter(row => row?.repo === repo) : [];
+  const parsed = DeploymentConfig.safeParse(matches.length === 1 ? matches[0] : null);
+  if (!parsed.success) throw new Error('invalid_response');
+  // Only the selected repository's documented fields leave the daemon.
+  for (const [key, setting] of Object.entries(parsed.data.keys)) {
+    if ('host' in setting) {
+      if (key !== 'context_files') throw new Error('invalid_response');
+      setting.host = setting.host.map(maskPath);
+      setting.repository = setting.repository.map(maskPath);
+    } else if (pathKeys.has(key)) setting.value = setting.value ? 'set' : 'unset';
+    else if (Array.isArray(setting.value)) setting.value = setting.value.map(maskPath);
+    else if (typeof setting.value === 'string') setting.value = maskPath(setting.value);
+  }
+  return parsed.data;
 }

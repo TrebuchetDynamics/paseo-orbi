@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import { readDeploymentConfig } from '../server/fleet';
 import { ConfigRepository } from '../server/config';
 import { ReadPorts } from '../server/read-ports';
 import { fixture } from './helpers/fixtures';
@@ -86,3 +87,25 @@ it.each([['process_timeout', ''], ['read_limit', `process.stdout.write('x'.repea
   const [call] = await f.calls();
   expect(() => process.kill(call.pid, 0)).toThrow(/ESRCH/);
 }, 25000);
+
+it.each([['invalid', 3], ['read_failed', 1]] as const)('reads only the authorized repository and masks config paths on %s', async (state, code) => {
+  const policy = { state, reason: 'policy problem', sha: null };
+  const keys = { repo_dir: { value: 'private', source: 'host' }, config: { value: null, source: 'default' },
+    prompt: { value: '/private/prompt', source: 'default' }, context_files: { host: ['/private/file'], repository: ['README.md'] },
+    max_concurrency: { value: 1, source: 'host' } };
+  const document = { version: 1, config: '/private', repositories: [
+    { repo: 'Other/repo', policy: { state: 'absent' }, keys: {} }, { repo: 'Example/project', policy, keys }] };
+  const f = await setup(`console.log(JSON.stringify(${JSON.stringify(document)})); process.exitCode=${code}`);
+  const result = await readDeploymentConfig(f.repo, f.cli, 'demo');
+  expect(result).toEqual({ policy, keys: { repo_dir: { value: 'set', source: 'host' }, config: { value: 'unset', source: 'default' },
+    prompt: { value: 'set', source: 'default' }, context_files: { host: ['set'], repository: ['README.md'] }, max_concurrency: keys.max_concurrency } });
+  await expect(readDeploymentConfig(f.repo, f.cli, 'unknown')).rejects.toThrow('deployment_unavailable');
+  expect((await f.calls()).map(c => c.args)).toEqual([['config', '--json']]);
+});
+
+it('rejects unsupported config documents and missing authorized rows', async () => {
+  const f = await setup(`console.log(JSON.stringify({version:2, repositories:[]}))`);
+  await expect(readDeploymentConfig(f.repo, f.cli, 'demo')).rejects.toThrow('unsupported_version');
+  await writeFile(f.binary, `#!${process.execPath}\nconsole.log(JSON.stringify({version:1, repositories:[{repo:'Other/repo',policy:{state:'absent'},keys:{}}]}))`);
+  await expect(readDeploymentConfig(f.repo, f.cli, 'demo')).rejects.toThrow('invalid_response');
+});

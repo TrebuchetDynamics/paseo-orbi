@@ -2,7 +2,7 @@ import { constants } from 'node:fs';
 import { lstat, realpath, stat, open, opendir } from 'node:fs/promises';
 import { dirname, isAbsolute, normalize, relative, resolve, sep } from 'node:path';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { OrbiCli, orbiFailure } from './orbi-cli';
+import { OrbiCli, orbiFailure, policyExit } from './orbi-cli';
 import type { ConfigRepository, ValidatedDeployment } from './config';
 import { artifactNames, type ArtifactMetadata } from '../shared/blockers';
 import type { WorkspaceShortcutStatus } from '../shared/workspace-shortcut';
@@ -132,9 +132,10 @@ class ChildOperations {
             const text = Buffer.concat(output).toString('utf8');
             const problem = options.orbi && orbiFailure(Buffer.concat(stderr).toString('utf8'));
             if (problem) { reject(new ReadError(problem)); return; }
+            const diagnostic = options.orbi && args[0] === 'config' && policyExit(code, text);
             // gh exits nonzero for HTTP errors, but --include still supplies the
             // bounded status/headers needed for safe typed backoff. Never return stderr.
-            if (code !== 0 && !(options.includeHttpError && /^HTTP\//.test(text))) reject(new ReadError('process_failed'));
+            if (code !== 0 && !diagnostic && !(options.includeHttpError && /^HTTP\//.test(text))) reject(new ReadError('process_failed'));
             else resolveResult(text);
           }
         });

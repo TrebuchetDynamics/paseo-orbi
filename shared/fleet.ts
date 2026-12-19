@@ -26,3 +26,17 @@ export const fleetRead = defineRpc({
   name: 'fleet.read', input: z.object({ deploymentId: DeploymentId }).strict(),
   output: observationSchema(FleetSnapshot),
 });
+
+const setting = z.object({
+  value: z.union([z.string(), z.number(), z.boolean(), z.null(), z.array(z.string())]),
+  source: z.enum(['repository', 'host', 'default']),
+});
+export const DeploymentConfig = z.object({
+  policy: z.object({ state: z.enum(['file', 'absent', 'read_failed', 'invalid']), sha: z.string().nullish(), reason: z.string().nullish() }),
+  keys: z.record(z.string().regex(/^[a-z][a-z0-9_.]*$/), z.union([setting,
+    z.object({ host: z.array(z.string()), repository: z.array(z.string()) }),
+  ])),
+});
+export const deploymentsConfig = defineRpc({
+  name: 'deployments.config', input: z.object({ deploymentId: DeploymentId }).strict(), output: DeploymentConfig,
+});
