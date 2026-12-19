@@ -1,11 +1,11 @@
 import type { PluginServerContext } from '@getpaseo/plugin/server';
-import { deploymentsList } from './shared/common';
+import { deploymentsList, type Observation } from './shared/common';
 import { fleetRead } from './shared/fleet';
 import { readFleet } from './server/fleet';
 import { ConfigRepository } from './server/config';
 import { ReadPorts } from './server/read-ports';
 import { GitHubReader } from './server/github';
-import { issuesList, issuesGet } from './shared/issues';
+import { issuesList, issuesGet, issuesExplain, Explanation } from './shared/issues';
 import { runsList, runsRead } from './shared/runs';
 import { RunsReader } from './server/runs';
 import { blockersList, blockersRead } from './shared/blockers';
@@ -57,6 +57,18 @@ export default function contribute(server: PluginServerContext) {
   server.handle(workspaceShortcutStatus, async input => (await ports).shortcut(input.deploymentId));
   server.handle(issuesList, async input => (await github).listIssues(input.deploymentId, input.page, input.state, input.label ?? null));
   server.handle(issuesGet, async input => (await github).getIssue(input.deploymentId, input.issue));
+  server.handle(issuesExplain, async ({ deploymentId, issue, manualRefresh }): Promise<Observation<Explanation>> => {
+    const repo = (await repository).resolve(deploymentId).repo;
+    const reads = await ports;
+    const result = await reads.orbi.run(deploymentId, { kind: 'explain', issue }, [3], { manualRefresh });
+    const observedAt = reads.clock().toISOString();
+    if (result.ok && result.data.repo === repo && (result.data.issue as { number?: unknown } | null)?.number === issue) {
+      const parsed = Explanation.safeParse(result.data);
+      if (parsed.success) return { state: 'available', observedAt, lastSuccessfulAt: observedAt, data: parsed.data, problems: [] };
+    }
+    return { state: 'unavailable', observedAt, lastSuccessfulAt: null, data: null,
+      problems: [result.ok ? { source: 'orbi', code: 'invalid_response' } : result.problem] };
+  });
   server.handle(fleetRead, async input => readFleet(await repository, await ports, input));
   server.handle(runsList, async input => (await runs).list(input));
   server.handle(runsRead, async input => (await runs).read(input));

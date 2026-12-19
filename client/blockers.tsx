@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useIssueExplanation } from './issue-explanation';
 import { Linking, Pressable, Text, TextInput, View } from 'react-native';
 import { useRpc, type PluginClientContext, type PluginScreenProps } from '@getpaseo/plugin/client';
 import { attentionText, blockersList, blockersRead, failureGuidance, waitGuidance, type Blocker, type BlockerPage, type BlockerDetails } from '../shared/blockers';
@@ -68,6 +69,7 @@ export function Blockers(props: Props) {
   const [issueText, setIssueText] = useState('');
   const read = useRpc(blockersList), inspect = useRpc(blockersRead);
   const query = useObservationQuery<BlockerPage>({ ...props, selector: `blockers.list:${props.repo}:${page}`, read: () => read({ deploymentId: props.deploymentId, page }) });
+  const explanation = useIssueExplanation(props, selected);
   const detail = useObservationQuery<BlockerDetails>({ ...props, connected: props.connected && selected !== null, selector: `blockers.read:${props.repo}:${selected ?? 'none'}`, read: () => inspect({ deploymentId: props.deploymentId, issue: selected! }) });
   const text = { color: props.theme.colors.foreground };
   const lookup = /^[1-9][0-9]*$/.test(issueText) && Number.isSafeInteger(Number(issueText));
@@ -89,7 +91,8 @@ export function Blockers(props: Props) {
     </View>}</ObservationView>
     {selected !== null && <View style={{ gap: 8 }}>
       <Text style={text}>Issue #{selected} — looked-up evidence; not blocker-scope membership or a page candidate claim.</Text>
-      <ObservationView connected={props.connected} foreground={props.foreground} {...detail} theme={props.theme} repair>{data => <BlockerEvidence data={data} theme={props.theme} deploymentId={props.deploymentId} openScreen={props.openScreen} />}</ObservationView>
+      <ObservationView connected={props.connected} foreground={props.foreground} {...detail} refresh={() => { void explanation.refresh(); return detail.refresh(); }} theme={props.theme} repair>{data => <BlockerEvidence data={data} theme={props.theme} deploymentId={props.deploymentId} openScreen={props.openScreen} />}</ObservationView>
+      {explanation.section}
     </View>}
   </View>;
 }

@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useIssueExplanation } from './issue-explanation';
 import { Pressable, Text, TextInput, View } from 'react-native';
 import { useRpc, type PluginClientContext, type PluginScreenProps } from '@getpaseo/plugin/client';
 import { issuesList, issuesGet, issueStates, issueBrowseStates, issueBrowseStateTitle, issueLabelShortcuts, validIssueLabel, type IssueBrowseState, type IssueDetail, type IssuePage } from '../shared/issues';
@@ -60,6 +61,7 @@ export function Issues(props: Props) {
   };
   const query = useObservationQuery<IssuePage>({ ...props, selector: `issues.list:${props.repo}:${browseState}:${label ?? ''}:${page}`,
     read: () => read({ deploymentId: props.deploymentId, page, state: browseState, ...(label === null ? {} : { label }) }) });
+  const explanation = useIssueExplanation(props, selected);
   const detail = useObservationQuery<IssueDetail>({ ...props, connected: props.connected && selected !== null, selector: `issues.get:${props.repo}:${selected ?? 'none'}`,
     read: () => readDetail({ deploymentId: props.deploymentId, issue: selected! }) });
   const text = { color: props.theme.colors.foreground };
@@ -71,7 +73,8 @@ export function Issues(props: Props) {
   const listed = selected !== null && query.observation?.data?.records.some(record => record.number === selected) === true;
   const panel = selected === null ? null : <View>
     <Text style={text}>Issue #{selected} — {listed ? 'selected row; detail below.' : 'detail read by number; not a browse-page membership claim.'}</Text>
-    <ObservationView connected={props.connected} foreground={props.foreground} {...detail} theme={props.theme} refreshLabel="Refresh selected issue" repair>{data => <Detail data={data} {...props} />}</ObservationView>
+    <ObservationView connected={props.connected} foreground={props.foreground} {...detail} refresh={() => { void explanation.refresh(); return detail.refresh(); }} theme={props.theme} refreshLabel="Refresh selected issue" repair>{data => <Detail data={data} {...props} />}</ObservationView>
+    {explanation.section}
   </View>;
   return <View>
     <Text style={text}>Ready candidate does not promise pickup. Dependency status is unknown until an issue is selected. Labels are evidence, not execution instructions.</Text>

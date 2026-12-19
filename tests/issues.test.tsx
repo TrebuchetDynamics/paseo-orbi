@@ -23,7 +23,7 @@ describe('Issues', () => {
 import { afterEach, vi } from 'vitest';
 import { readFile, mkdir, writeFile, chmod } from 'node:fs/promises';
 import { join } from 'node:path';
-import { ReportSelection, IssueDetail, IssuePage, issuesList, issuesGet, issueStates, neutralLabelColor, labelForeground, labelLuminance } from '../shared/issues';
+import { ReportSelection, IssueDetail, IssuePage, issuesList, issuesGet, issuesExplain, issueStates, neutralLabelColor, labelForeground, labelLuminance } from '../shared/issues';
 import { GitHubReader } from '../server/github';
 import { BlockersReader } from '../server/blockers';
 import { ReadPorts, type ProcessOperation } from '../server/read-ports';
@@ -532,7 +532,7 @@ describe('github_boundary_and_backoff', () => {
     const f = await fixture(); cleanups.push(f.cleanup); vi.stubEnv('PASEO_ORBI_CONFIG', f.authorization);
     const handlers = new Map<unknown, (input: any) => Promise<unknown>>();
     cleanups.push(contribute({ handle: (contract: unknown, handler: (input: any) => Promise<unknown>) => { handlers.set(contract, handler); } } as unknown as PluginServerContext));
-    expect([...handlers.keys()]).toEqual([blockersList, blockersRead, deploymentsList, servicesInventory, servicesControl, workspaceShortcutStatus, issuesList, issuesGet, fleetRead, runsList, runsRead]);
+    expect([...handlers.keys()]).toEqual([blockersList, blockersRead, deploymentsList, servicesInventory, servicesControl, workspaceShortcutStatus, issuesList, issuesGet, issuesExplain, fleetRead, runsList, runsRead]);
     const process = vi.spyOn(ReadPorts.prototype, 'process').mockImplementation(async (_id, op) => response(op.kind === 'gh-api-get' && op.resource === 'issues' ? [rest.issue] : []));
     const result = issuesList.output.parse(await handlers.get(issuesList)!({ deploymentId: 'demo', page: 1 }));
     expect(result.data?.records[0].state).toBe('Blocked');
@@ -1262,4 +1262,58 @@ it('renders recorded base-CI, scene round and receipt values only while their st
   expect(text()).toContain('mergedReceipt: Example/project#4');
   expect(reads()).toEqual(before);
   expect(JSON.stringify(renderer.toJSON())).not.toMatch(/PROSE_CANARY|TARGET_CANARY/);
+});
+
+import explain from './fixtures/github/explain.json';
+it('explains only on selection and refresh, retaining attempts on scoped failures', async () => {
+  vi.useFakeTimers();
+  const now = new Date().toISOString();
+  const available = (data: unknown) => ({ state: 'available', observedAt: now, lastSuccessfulAt: now, problems: [], data });
+  host.readCatalog.mockResolvedValue({ state: 'configured', entries: [{ id: 'demo', label: 'Demo', repo, status: 'available', problems: [] }], problems: [] });
+  const issue = { ...explain.issue, ...classifyIssue('open', ['ai-ready']), updatedAt: now };
+  host.readIssues.mockResolvedValue(available({ repo, page: 1, records: [issue] }));
+  host.readIssue.mockResolvedValue(available({ issue, reports: select([]), dependencies: { complete: true, records: [] }, mergeEvidence: 'unknown' }));
+  host.explain.mockClear().mockResolvedValueOnce(available(explain));
+  const { renderer, settle, rerender } = await renderIssues();
+  const press = async (accessibilityLabel: string) => { await act(async () => renderer.root.findByProps({ accessibilityLabel }).props.onPress()); await settle(); await settle(); };
+  const text = () => renderer.root.findAllByType('Text' as any).map(n => n.children.join('')).join('\n');
+  await rerender({ ...screenProps, params: { deploymentId: 'demo', issue: '4' } });
+  expect(text()).toContain('Merge evidence: unknown');
+  expect(host.explain).not.toHaveBeenCalled();
+  await rerender(screenProps);
+  await press('Inspect issue 4');
+  expect(host.explain).toHaveBeenCalledWith({ deploymentId: 'demo', issue: 4 });
+  expect(text()).toMatch(/not claimable.*blocked by #12/is);
+  expect(text()).toMatch(/alice.*11111111.*failed.*checks_failed.*bob.*22222222.*merged.*review rounds: 2/is);
+  for (const attempt of explain.attempts) expect(renderer.root.findAll(n => n.props.href === attempt.pr_url).length).toBeGreaterThan(0);
+  await press('Inspect issue 4');
+  await act(async () => { await vi.advanceTimersByTimeAsync(31000); });
+  expect(host.explain).toHaveBeenCalledTimes(1);
+  for (const code of ['rate_limited', 'unsupported_version']) {
+    host.explain.mockResolvedValueOnce({ ...available(null), state: 'unavailable', lastSuccessfulAt: null, problems: [{ source: 'orbi', code }] });
+    await press('Refresh selected issue');
+    expect(host.explain).toHaveBeenLastCalledWith({ deploymentId: 'demo', issue: 4, manualRefresh: true });
+    expect(text()).toContain(`orbi: ${code}`);
+    expect(text()).toContain('Merge evidence: unknown');
+    expect(text()).toMatch(/Stale.*11111111/s);
+  }
+});
+
+it('runs explain v3 for the authorized issue and projects only public facts', async () => {
+  const f = await fixture(); cleanups.push(f.cleanup); vi.stubEnv('PASEO_ORBI_CONFIG', f.authorization);
+  const handlers = new Map();
+  cleanups.push(contribute({ handle: (contract: unknown, handler: unknown) => handlers.set(contract, handler) } as unknown as PluginServerContext));
+  await mkdir(join(f.deployHome, '.orbi/bin'), { recursive: true });
+  const binary = join(f.deployHome, '.orbi/bin/orbi');
+  const write = (doc: unknown) => writeFile(binary, `#!${process.execPath}\nif(process.argv.slice(2).join(' ') !== 'explain 4 --json') process.exit(1);console.log(JSON.stringify(${JSON.stringify(doc)}));`, { mode: 0o755 });
+  const read = async () => issuesExplain.output.parse(await handlers.get(issuesExplain)({ deploymentId: 'demo', issue: 4 }));
+  await write({ ...explain, path: '/private', claim: { ...explain.claim, reasons: [{ ...explain.claim.reasons[0], pid: 7 }] } });
+  expect((await read()).data).toEqual({ claim: explain.claim, resume: null, attempts: explain.attempts });
+  const resume = { state: 'waiting', reasons: [{ code: 'checks_pending' }], keep: { worktree: true, pr_url: explain.attempts[0].pr_url } };
+  await write({ ...explain, claim: null, resume: { ...resume, keep: { ...resume.keep, path: '/private' } } });
+  expect((await read()).data?.resume).toEqual(resume);
+  await write({ ...explain, version: 4 });
+  expect((await read()).problems).toEqual([{ source: 'orbi', code: 'unsupported_version' }]);
+  await write({ ...explain, claim: null, resume: { state: 'waiting', reasons: [{ code: 'checks_pending' }], keep: { worktree: '/private', pr_url: null } } });
+  expect((await read()).problems).toEqual([{ source: 'orbi', code: 'invalid_response' }]);
 });
