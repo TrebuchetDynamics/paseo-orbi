@@ -54,12 +54,13 @@ export class GitHubReader {
     }));
     if (status === 403 || status === 429) {
       const retry = headers.get('retry-after');
-      const reset = headers.get('x-ratelimit-reset');
+      const quotaExhausted = headers.get('x-ratelimit-remaining') === '0';
+      const reset = status === 429 || quotaExhausted ? headers.get('x-ratelimit-reset') : undefined;
       const retryAt = retry ? /^\d+$/.test(retry) ? this.now() + Number(retry) * 1000 : Date.parse(retry) : NaN;
       const resetAt = reset && /^\d+$/.test(reset) ? Number(reset) * 1000 : NaN;
       const gate = Number.isFinite(retryAt) && retryAt > this.now() ? retryAt : Number.isFinite(resetAt) && resetAt > this.now() ? resetAt : this.now() + 60000;
       this.blockedUntil = Math.max(this.blockedUntil, gate);
-      throw new GitHubError(status === 429 || retry || headers.get('x-ratelimit-remaining') === '0' ? 'rate_limited' : 'auth_denied');
+      throw new GitHubError(status === 429 || retry || quotaExhausted ? 'rate_limited' : 'auth_denied');
     }
     if (status === 401) throw new GitHubError('auth_denied');
     if (status === 404) throw new GitHubError('not_found');

@@ -361,16 +361,30 @@ describe('github_boundary_and_backoff', () => {
     const browse = fakeReader(); await browse.reader.listIssues('demo', 1); await browse.reader.listIssueScope('demo');
     expect(browse.process.mock.calls.every(([, op]) => op.kind === 'gh-api-get' && op.resource === 'issues')).toBe(true);
   });
-  it.each(['retry', 'reset', 'absent'] as const)('honors %s rate gate, including manual refresh and other deployments/selectors', async mode => {
+  it('retries a permission 403 after 60 seconds despite an hourly quota reset', async () => {
+    const f = fakeReader();
+    f.process.mockResolvedValueOnce(response({}, 403, { 'X-RateLimit-Remaining': '4999', 'X-RateLimit-Reset': String(f.now() / 1000 + 3600) }));
+    expect(await f.reader.listIssues('demo', 1)).toMatchObject({ state: 'unavailable', problems: [{ code: 'auth_denied' }] });
+    f.advance(60001);
+    expect(await f.reader.listIssues('demo', 1)).toMatchObject({ state: 'available' });
+    expect(f.process).toHaveBeenCalledTimes(2);
+  });
+  it.each([[429, 'retry'], [429, 'reset'], [429, 'absent'], [403, 'retry'], [403, 'reset']] as const)('honors %i %s rate gate, including manual refresh and other deployments/selectors', async (status, mode) => {
     const f = fakeReader();
     const headers: Record<string, string> = mode === 'retry' ? { 'Retry-After': '90' } : mode === 'reset' ? { 'X-RateLimit-Reset': String(f.now() / 1000 + 90) } : {};
-    f.process.mockResolvedValueOnce(response({}, 429, headers));
+    if (status === 403 && mode === 'reset') headers['X-RateLimit-Remaining'] = '0';
+    f.process.mockResolvedValueOnce(response({}, status, headers));
     expect(await f.reader.listIssues('demo', 1)).toMatchObject({ state: 'unavailable', problems: [{ code: 'rate_limited' }] });
     f.advance(30001);
     expect(await f.reader.listIssues('demo', 1)).toMatchObject({ state: 'unavailable', problems: [{ code: 'rate_limited' }] });
     expect(await f.reader.listIssueScope('demo')).toMatchObject({ complete: false, problems: [{ code: 'rate_limited' }] });
     expect(f.process).toHaveBeenCalledTimes(1);
-    f.advance(mode === 'absent' ? 30001 : 60001);
+    f.advance(30001);
+    if (mode !== 'absent') {
+      expect(await f.reader.listIssues('demo', 1)).toMatchObject({ problems: [{ code: 'rate_limited' }] });
+      expect(f.process).toHaveBeenCalledTimes(1);
+      f.advance(30000);
+    }
     expect(await f.reader.listIssues('demo', 2)).toMatchObject({ state: 'available' });
     expect(f.process).toHaveBeenCalledTimes(2);
   });
