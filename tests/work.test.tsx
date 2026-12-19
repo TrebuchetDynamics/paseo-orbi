@@ -215,6 +215,18 @@ describe('Work first screen', () => {
     expect(host.readIssues).not.toHaveBeenCalled();
   });
 
+  it('replaces the pending Work message when the first catalog read fails', async () => {
+    let failCatalog!: (error: Error) => void;
+    host.readCatalog.mockImplementationOnce(() => new Promise((_, reject) => { failCatalog = reject; }));
+    const { renderer } = await render();
+    const blocked = () => renderer.root.findByProps({ testID: 'orbi-work-blocked' }).props.children;
+    expect(blocked()).toBe('Reading the selected host repository catalog…');
+    await act(async () => failCatalog(new Error('catalog read failed')));
+    await settle();
+    expect(blocked()).toContain('Repository catalog unavailable');
+    expect(blocked()).not.toContain('Reading');
+  });
+
   it('keeps invalid and rejected catalogs readable without a feature read', async () => {
     host.readCatalog.mockReset().mockResolvedValue({ state: 'invalid', entries: [], problems: [{ source: 'config', code: 'invalid_config' }] });
     const invalid = await render();

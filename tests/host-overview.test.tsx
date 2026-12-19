@@ -454,6 +454,7 @@ describe('service details lead with the service and slot status', () => {
     // unmatched family has no confirmed absence. Neither is a catalog failure, and
     // pending evidence unlocks no repository action on the list either.
     expect(repositoryActions(renderer)).toHaveLength(0);
+    expect(rowPage(renderer, 'orbi-demo')).not.toContain('Unlinked');
     await press('Details for orbi-demo');
     expect(association(renderer).props.children).toBe('Repository link not yet confirmed: this host’s repository catalog has not been read yet.');
     const page = text(renderer);
@@ -484,6 +485,7 @@ describe('service details lead with the service and slot status', () => {
     const { renderer, press } = await render();
     // A settled read that confirmed nothing offers no repository action.
     expect(repositoryActions(renderer)).toHaveLength(0);
+    expect(rowPage(renderer, 'orbi-demo')).not.toContain('Unlinked');
     await press('Details for orbi-demo');
     expect(association(renderer).props.children).toBe('Repository link not confirmed: this host’s repository catalog could not be read.');
     const page = text(renderer);
@@ -834,9 +836,9 @@ describe('host states and authority', () => {
       // One notice above the rows; a confirmed unconfigured catalog explains the
       // missing repository detail once instead of repeating the badge on every row.
       expect(text(renderer)).toContain('Repositories aren’t linked. Link repositories to see GitHub issues.');
-      expect(rowPage(renderer, 'orbi-demo')).not.toContain('Unlinked');
-    } else expect(rowPage(renderer, 'orbi-demo')).toContain('Unlinked');
-    if (state === 'unconfigured') expect(text(renderer)).not.toContain('PASEO_ORBI_CONFIG');
+      expect(text(renderer)).not.toContain('PASEO_ORBI_CONFIG');
+    }
+    expect(rowPage(renderer, 'orbi-demo')).not.toContain('Unlinked');
     expect(repositoryActions(renderer)).toHaveLength(0);
     await press('Details for orbi-demo');
     // Only a confirmed read may call the deployment absent; an invalid catalog is

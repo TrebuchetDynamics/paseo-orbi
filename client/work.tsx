@@ -12,6 +12,7 @@ import { claimOf, statusWord, useObservationQuery } from './observation';
 import { ActionButton } from './action-button';
 import { GitHubEvidenceLink } from './github-evidence-link';
 import { LabelChips } from './label-chip';
+import type { CatalogEvidence } from './repository-catalog';
 import { serviceAttention, useHostServicesQuery } from './host-overview';
 import { formatLocalTime } from './time';
 
@@ -83,6 +84,7 @@ function serviceHealthSummary(observation: Observation<ServiceInventory> | undef
 export function Work(props: PluginScreenProps & {
   openScreen: PluginClientContext['openScreen'];
   catalog: DeploymentCatalog | null;
+  catalogEvidence: CatalogEvidence;
   connected: boolean; foreground: boolean;
   query: ReturnType<typeof useHostServicesQuery>;
 }) {
@@ -122,7 +124,9 @@ export function Work(props: PluginScreenProps & {
   // shared notice above the surface says it once. Every other catalog state
   // keeps its own bounded explanation.
   const blocked = props.catalog === null
-    ? (props.connected && props.foreground ? 'Reading the selected host repository catalog…' : 'Repository catalog unavailable. Reconnect the selected host or ask the operator to check the plugin.')
+    ? (props.catalogEvidence === 'pending' && props.connected && props.foreground
+      ? 'Reading the selected host repository catalog…'
+      : 'Repository catalog unavailable. Reconnect the selected host or ask the operator to check the plugin.')
     : props.catalog.state === 'unconfigured'
       ? null
       : props.catalog.state === 'invalid'
