@@ -1,23 +1,8 @@
-import { z } from 'zod';
 import type { ConfigRepository } from './config';
 import { ReadError, type ReadPorts } from './read-ports';
 import type { Observation, Problem } from '../shared/common';
 import { DeploymentConfig, type FleetSnapshot, type UnitSnapshot } from '../shared/fleet';
 
-// Both pinned runner_health.py writers: fresh_state(), record_run_attempt().
-// Unknown or malformed records invalidate the source, never become an empty success.
-const timestamp = z.number().min(0).max(253402300799);
-const healthState = z.object({
-  last_pickup_ts: timestamp.nullable(), alerted: z.array(z.string()),
-  runs: z.array(z.object({
-    repo: z.string().regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9_.-]+$/),
-    issue: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
-    run_id: z.string().regex(/^[0-9a-f]{8}$/),
-    outcome: z.enum(['failed', 'pr_opened', 'issue_closed']),
-    fingerprint: z.string(), ts: timestamp,
-  }).strict()).max(50),
-}).strict();
-const at = (ts: number) => new Date(ts * 1000).toISOString();
 const problem = (source: Problem['source'], error?: unknown): Problem => ({
   source, code: error instanceof ReadError ? error.code : 'read_failed',
 });
@@ -48,11 +33,11 @@ function parseUnit(id: string, output: string): UnitSnapshot {
   return unit;
 }
 
-export async function readFleet(repository: ConfigRepository, ports: Pick<ReadPorts, 'clock' | 'read' | 'process'>, input: { deploymentId: string }): Promise<Observation<FleetSnapshot>> {
+export async function readFleet(repository: ConfigRepository, ports: Pick<ReadPorts, 'clock' | 'status' | 'process'>, input: { deploymentId: string }): Promise<Observation<FleetSnapshot>> {
   const deployment = repository.resolve(input.deploymentId);
   const data: FleetSnapshot = {
     deploymentId: deployment.id, repo: deployment.repo, profile: deployment.sourceProfile,
-    configuredCapacity: deployment.capacity, occupancy: null, units: [], health: null,
+    configuredCapacity: deployment.capacity, units: [], status: null,
   };
   const problems: Problem[] = [];
   let successfulSources = 0;
@@ -68,18 +53,14 @@ export async function readFleet(repository: ConfigRepository, ports: Pick<ReadPo
       data.units.push(snapshot); problems.push(...snapshot.problems);
     }
   }
-  try {
-    const raw = healthState.parse(JSON.parse((await ports.read(deployment.id, 'health')).toString('utf8')));
-    data.health = {
-      lastPickupAt: raw.last_pickup_ts === null ? null : at(raw.last_pickup_ts),
-      recentRuns: raw.runs.map(run => ({ repo: run.repo, issue: run.issue, runId: run.run_id, outcome: run.outcome, at: at(run.ts) })),
-    };
-    successfulSources++;
-  } catch (error) { problems.push(problem('filesystem', error)); }
+  const status = await ports.status.read(deployment.id);
+  data.status = status.data;
+  problems.push(...status.problems);
+  if (status.data) successfulSources++;
   const now = ports.clock().toISOString();
   return {
-    state: !problems.length ? 'available' : successfulSources ? 'partial' : 'unavailable',
-    observedAt: now, lastSuccessfulAt: successfulSources ? now : null, data,
+    state: status.state === 'stale' ? 'stale' : !problems.length ? 'available' : successfulSources ? 'partial' : 'unavailable',
+    observedAt: now, lastSuccessfulAt: status.lastSuccessfulAt ?? (successfulSources ? now : null), data,
     problems: problems.filter((p, i) => problems.findIndex(other => other.source === p.source && other.code === p.code) === i),
   };
 }

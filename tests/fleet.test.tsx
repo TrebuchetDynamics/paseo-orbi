@@ -8,12 +8,15 @@ vi.mock('node:fs/promises', { spy: true });
 import { readFleet } from '../server/fleet';
 import { deploymentsConfig, fleetRead, type FleetSnapshot } from '../shared/fleet';
 import { fixture } from './helpers/fixtures';
+import { statusDocument } from './helpers/status';
+import { OrbiCli } from '../server/orbi-cli';
+import { StatusReader } from '../server/status';
 import { formatLocalTime } from '../client/time';
 
 const cleanups: (() => unknown)[] = [];
 afterEach(async () => { vi.restoreAllMocks(); vi.useRealTimers(); vi.unstubAllEnvs(); for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
-// Pinned runner_health.py fresh_state + record_run_attempt wire format.
-const health = { runs: [{ repo: 'Example/project', issue: 3, run_id: 'c7aa0bbb', outcome: 'failed', fingerprint: 'not-for-ui', ts: 1794697200 }], last_pickup_ts: 1794697100, alerted: [] };
+const statusPort = (repository: ConfigRepository, text = JSON.stringify(statusDocument())) =>
+  new StatusReader(repository, new OrbiCli(repository, async () => text), () => new Date());
 const timer = 'LoadState=loaded\nActiveState=active\nSubState=waiting\nUnitFileState=enabled\nLastTriggerUSec=Sat 2026-11-14 22:00:00 UTC\nNextElapseUSecRealtime=Sat 2026-11-14 22:30:00 UTC\n';
 const idle = 'LoadState=loaded\nActiveState=inactive\nSubState=dead\nUnitFileState=static\nResult=success\nExecMainCode=1\nExecMainStatus=0\n';
 it('independent_sources_and_oneshot_state', async () => {
@@ -25,7 +28,7 @@ it('independent_sources_and_oneshot_state', async () => {
   expect(repository.catalog().entries.map(e => e.status)).toEqual(['available', 'available']);
   const ports = {
     clock: () => new Date('2026-11-14T23:00:00Z'),
-    read: vi.fn(async id => Buffer.from(id === 'inaccessible' ? '{malformed' : JSON.stringify(health))),
+    status: statusPort(repository),
     process: vi.fn(async (id, op) => {
       if (id === 'inaccessible') throw new ReadError('process_failed');
       if (op.slot === 2 && op.unit === 'timer') throw new ReadError('process_failed');
@@ -38,34 +41,35 @@ it('independent_sources_and_oneshot_state', async () => {
   expect(result.data?.units[1]).toMatchObject({ id: 'orbi-demo@1.service', activeState: 'inactive', result: 'success' });
   expect(result.data?.units[2]).toMatchObject({ id: 'orbi-demo@2.timer', activeState: null });
   expect(result.problems).toEqual([{ source: 'systemd', code: 'process_failed' }]);
-  expect(result.data?.health?.recentRuns[0]).toMatchObject({ outcome: 'failed', runId: 'c7aa0bbb' });
-  expect(result.data?.occupancy).toBeNull();
-  expect(JSON.stringify(result)).not.toMatch(/fingerprint|not-for-ui|alerted/);
+  expect(result.data?.status).toMatchObject({ active: [{ number: 162 }], ready: { number: 163 }, result: { number: 161 } });
+  expect(JSON.stringify(result)).not.toMatch(/pid|912345/);
   const inaccessible = fleetRead.output.parse(await readFleet(repository, ports, { deploymentId: 'inaccessible' }));
-  expect(inaccessible).toMatchObject({ state: 'unavailable', data: { configuredCapacity: 2, occupancy: null, health: null } });
-  expect(inaccessible.problems).toEqual([{ source: 'systemd', code: 'process_failed' }, { source: 'filesystem', code: 'read_failed' }]);
+  expect(inaccessible).toMatchObject({ state: 'unavailable', data: { configuredCapacity: 2, status: null } });
+  expect(inaccessible.problems).toEqual([{ source: 'systemd', code: 'process_failed' }, { source: 'orbi', code: 'invalid_response' }]);
   expect(result.data?.units[1].result).toBe('success');
 });
 
-it.each(['release', 'installed'] as const)('validates pinned %s health and keeps failures separate from unit state', async profile => {
+it.each(['release', 'installed'] as const)('validates %s status and keeps failures separate from unit state', async profile => {
   const f = await fixture(profile); cleanups.push(f.cleanup);
   const repository = await ConfigRepository.load(f.authorization);
-  for (const content of [undefined, '{bad', '{}', JSON.stringify({ ...health, last_pickup_ts: true }), JSON.stringify({ ...health, runs: [{}] }), JSON.stringify({ ...health, runs: Array(51).fill(health.runs[0]) })]) {
+  const unsafe = statusDocument();
+  unsafe.repositories[0].active[0].observations[0].target = '/SECRET';
+  for (const content of [JSON.stringify(unsafe), 'null', '{bad', '{}', JSON.stringify({ ...statusDocument(), slots: [{}] }), JSON.stringify(statusDocument('Other/repo'))]) {
     const ports = {
       clock: () => new Date('2026-11-14T23:00:00Z'),
-      read: vi.fn(async () => { if (content === undefined) throw new ReadError('read_failed'); return Buffer.from(content); }),
+      status: statusPort(repository, content),
       process: vi.fn(async (_id, op) => op.slot === 1 ? (op.unit === 'timer' ? timer : 'LoadState=loaded\nActiveState=failed\nSubState=failed\nResult=exit-code\n') : 'LoadState=not-found\nActiveState=inactive\nSubState=dead\nEnvironment=SECRET\n'),
     };
     const result = await readFleet(repository, ports, { deploymentId: 'demo' });
-    expect(result).toMatchObject({ state: 'partial', data: { health: null } });
+    expect(result).toMatchObject({ state: 'partial', data: { status: null } });
     expect(result.data?.units[1]).toMatchObject({ activeState: 'failed', result: 'exit-code' });
     expect(result.data?.units[2]).toMatchObject({ loadState: 'not-found', problems: [{ source: 'systemd', code: 'read_failed' }] });
-    expect(result.problems).toContainEqual({ source: 'filesystem', code: 'read_failed' });
+    expect(result.problems).toContainEqual({ source: 'orbi', code: 'invalid_response' });
     expect(JSON.stringify(result)).not.toContain('SECRET');
   }
-  const ports = { clock: () => new Date(), process: vi.fn(async () => 'Id=unrelated.service\nActiveState=SECRET\n'), read: vi.fn(async () => Buffer.from('null')) };
+  const ports = { clock: () => new Date(), process: vi.fn(async () => 'Id=unrelated.service\nActiveState=SECRET\n'), status: statusPort(repository, 'null') };
   const unavailable = await readFleet(repository, ports, { deploymentId: 'demo' });
-  expect(unavailable).toMatchObject({ state: 'unavailable', lastSuccessfulAt: null, data: { health: null } });
+  expect(unavailable).toMatchObject({ state: 'unavailable', lastSuccessfulAt: null, data: { status: null } });
   expect(unavailable.data?.units.every(u => u.activeState === null)).toBe(true);
   await expect(readFleet(repository, ports, { deploymentId: 'unauthorized' })).rejects.toThrow('deployment_unavailable');
   expect(ports.process).toHaveBeenCalledTimes(4);
@@ -77,7 +81,9 @@ it.each([null, 'demo'])('capacity_is_not_occupancy (%s unit name)', async unitNa
   await writeFile(f.configPath, f.toml.replace('max_concurrency = 2', 'max_concurrency = 5').replace('unit_name = "demo"\n', unitName ? 'unit_name = "demo"\n' : ''));
   await mkdir(join(f.repoDir, '.orbi'));
   for (const name of ['runner.lock', 'runner.pid', 'active-labels.json']) await writeFile(join(f.repoDir, '.orbi', name), 'misleading active occupancy 5');
-  await writeFile(join(f.repoDir, '.orbi/health.json'), JSON.stringify(health));
+  const binary = join(f.deployHome, '.orbi/bin/orbi');
+  await mkdir(join(f.deployHome, '.orbi/bin'), { recursive: true });
+  await writeFile(binary, `#!${process.execPath}\nconsole.log(JSON.stringify(${JSON.stringify(statusDocument())}));`, { mode: 0o700 });
   const repository = await ConfigRepository.load(f.authorization);
   const bin = join(f.root, 'bin'), log = join(f.root, 'argv.jsonl'); await mkdir(bin);
   // The real bounded process port executes this inert stand-in, not live systemd.
@@ -86,8 +92,8 @@ it.each([null, 'demo'])('capacity_is_not_occupancy (%s unit name)', async unitNa
   const ports = new ReadPorts(repository); cleanups.push(() => ports.dispose());
   const opened = vi.spyOn(filesystem, 'open'); opened.mockClear();
   const result = fleetRead.output.parse(await readFleet(repository, ports, { deploymentId: 'demo' }));
-  expect(opened.mock.calls.map(([path]) => path)).toEqual([join(f.repoDir, '.orbi/health.json')]);
-  expect(result).toMatchObject({ state: 'available', data: { configuredCapacity: 5, occupancy: null } });
+  expect(opened.mock.calls.map(([path]) => path)).toEqual([binary]);
+  expect(result).toMatchObject({ state: 'available', data: { configuredCapacity: 5, status: { capacity: 2 } } });
   const prefix = unitName === null ? 'orbi' : 'orbi-demo';
   const calls = (await readFile(log, 'utf8')).trim().split('\n').map(line => JSON.parse(line));
   expect(calls).toEqual(Array.from({ length: 5 }, (_, i) => ['timer', 'service'].map(unit => [
@@ -121,7 +127,7 @@ it('stale_compact_and_theme', async () => {
   vi.useFakeTimers(); vi.setSystemTime(new Date('2026-11-14T23:00:00Z'));
   const ports = { clock: () => new Date(),
     process: vi.fn(async (id, op) => { if (id === 'inaccessible') throw new ReadError('process_failed'); return op.unit === 'timer' ? timer : idle; }),
-    read: vi.fn(async id => { if (id === 'inaccessible') throw new ReadError('read_failed'); return Buffer.from(JSON.stringify(health)); }),
+    status: statusPort(repository),
   };
   host.readCatalog.mockReset().mockResolvedValue(repository.catalog());
   host.readFleet.mockReset().mockImplementation(input => readFleet(repository, ports, input));
@@ -137,11 +143,12 @@ it('stale_compact_and_theme', async () => {
   await act(async () => renderer.root.findByProps({ accessibilityLabel: 'Configured repositories' }).props.onPress()); await settle(); await settle();
   expect(text()).toContain('Demo (Example/project)'); expect(text()).toContain('Inaccessible (Other/repo)'); expect(text()).toContain('Rejected (Rejected/repo)');
   // Overview loads rich detail for the selected deployment only, never every repository.
-  expect(text()).toContain('Configured capacity: 2; Occupancy: unknown');
-  expect(text()).toContain('Reported outcome: failed'); expect(text()).toContain('Active: inactive');
+  expect(text()).toContain('Configured capacity: 2; Occupancy: 1 of 2');
+  expect(text()).toContain('Slot 1 · Held for #162'); expect(text()).toContain('Active: inactive');
+  expect(text()).toContain('Next ready: #163 Next'); expect(text()).toContain('Last result: #161 Done');
   expect(host.readFleet.mock.calls.map(([input]) => input.deploymentId)).toEqual(['demo']);
   await act(async () => renderer.root.findByProps({ accessibilityLabel: 'Show details for Inaccessible' }).props.onPress()); await settle();
-  expect(text()).toContain('process_failed'); expect(text()).toContain('Health unavailable');
+  expect(text()).toContain('process_failed'); expect(text()).toContain('Status unavailable');
   expect(host.readFleet.mock.calls.map(([input]) => input.deploymentId).sort()).toEqual(['demo', 'inaccessible']);
   // One detail is expanded at a time; return to the selected deployment for the failure path.
   await act(async () => renderer.root.findByProps({ accessibilityLabel: 'Hide details for Inaccessible' }).props.onPress()); await settle();
@@ -156,13 +163,13 @@ it('stale_compact_and_theme', async () => {
   // A collector reports failed reads as an unavailable observation, not an RPC
   // rejection. This real failure path must retain the last successful snapshot too.
   ports.process.mockRejectedValue(new ReadError('process_failed'));
-  ports.read.mockRejectedValue(new ReadError('read_failed'));
+  ports.status = statusPort(repository, '{}');
   await act(async () => { await renderer.root.findByProps({ testID: 'orbi-fleet' }).findAllByProps({ accessibilityLabel: 'Refresh' })[0].props.onPress(); }); await settle();
   expect(text()).toContain('Stale');
-  expect(text()).toContain('Reported outcome: failed');
+  expect(text()).toContain('Slot 1 · Held for #162');
   expect(text()).toContain('Active: inactive');
   expect(text()).toContain('systemd: process_failed');
-  expect(text()).toContain('filesystem: read_failed');
+  expect(text()).toContain('orbi: invalid_response');
   expect(text()).toContain(`Last success: ${formatLocalTime(firstReadAt)}`);
   host.readFleet.mockRejectedValue(new Error('SECRET raw error'));
   const refreshes = renderer.root.findByProps({ testID: 'orbi-fleet' }).findAllByProps({ accessibilityLabel: 'Refresh' });
@@ -189,7 +196,7 @@ const unitSnapshot = (id: string, fields: Partial<FleetSnapshot['units'][number]
 type FleetObservation = Observation<FleetSnapshot>;
 const fleetSnapshot = (units: FleetSnapshot['units'], configuredCapacity = Math.max(1, units.length / 2)): FleetObservation => fleetRead.output.parse({
   state: 'available', observedAt: '2026-11-14T23:00:00.000Z', lastSuccessfulAt: '2026-11-14T23:00:00.000Z', problems: [],
-  data: { deploymentId: 'demo', repo: 'Example/project', profile: 'orbi-0.7.41-release', configuredCapacity, occupancy: null, units, health: null },
+  data: { deploymentId: 'demo', repo: 'Example/project', profile: 'orbi-0.7.41-release', configuredCapacity, units, status: null },
 });
 const renderFleet = async (snapshot: FleetObservation, controls: DeploymentCatalog['entries'][number]['controls'] = null) => {
   const selectedProps = { ...props, params: { deploymentId: 'demo' } };
@@ -318,17 +325,17 @@ it('registers fleet.read at the actual server entry with startup authorization',
   await expect(handlers.get(fleetRead)!({ deploymentId: 'unauthorized' })).rejects.toThrow('deployment_unavailable');
 });
 
-it('repository_change_scopes_fresh_capacity_health_and_failed_refresh', async () => {
+it('repository_change_scopes_fresh_capacity_status_and_failed_refresh', async () => {
   vi.useFakeTimers(); vi.setSystemTime('2026-11-14T23:00:00Z');
   const catalog = (repo: string) => ({ state: 'configured', problems: [], entries: [
     { id: 'demo', label: 'Demo', repo, status: 'available', problems: [], controls: null },
   ] });
   const observation = (repo: string, capacity: number, outcome: string) => fleetRead.output.parse({
     state: 'available', observedAt: new Date().toISOString(), lastSuccessfulAt: new Date().toISOString(), problems: [],
-    data: { deploymentId: 'demo', repo, profile: 'orbi-0.7.41-release', configuredCapacity: capacity, occupancy: null, units: [],
-      health: { lastPickupAt: null, recentRuns: [{ repo, issue: 3, runId: '12345678', outcome, at: new Date().toISOString() }] } },
+    data: { deploymentId: 'demo', repo, profile: 'orbi-0.7.41-release', configuredCapacity: capacity, units: [],
+      status: { capacity, slots: [], active: [], ready: { number: 3, title: outcome }, result: null } },
   });
-  const a = observation('Example/project', 2, 'A_HEALTH'), b = observation('Reassigned/project', 5, 'B_HEALTH');
+  const a = observation('Example/project', 2, 'A_STATUS'), b = observation('Reassigned/project', 5, 'B_STATUS');
   host.readCatalog.mockReset().mockResolvedValue(catalog('Example/project'));
   host.readFleet.mockReset().mockResolvedValue(a);
   const client = new QueryClient();
@@ -344,7 +351,7 @@ it('repository_change_scopes_fresh_capacity_health_and_failed_refresh', async ()
   };
   expect(host.readFleet).not.toHaveBeenCalled();
   await act(async () => renderer.root.findByProps({ accessibilityLabel: 'Configured repositories' }).props.onPress()); await settle(); await settle();
-  expect(text()).toContain('Configured capacity: 2'); expect(text()).toContain('A_HEALTH');
+  expect(text()).toContain('Configured capacity: 2'); expect(text()).toContain('A_STATUS');
   // #138: the configured-repository panel names its freshness with the one word set.
   expect(renderer.root.findAllByProps({ accessibilityLabel: 'Observation status: Current' })).toHaveLength(1);
   expect(text().split('\n')).toContain('Current');
@@ -354,18 +361,18 @@ it('repository_change_scopes_fresh_capacity_health_and_failed_refresh', async ()
   await setCatalog('Reassigned/project');
   expect(host.readFleet).toHaveBeenCalledTimes(2);
   expect(host.readFleet).toHaveBeenLastCalledWith(fleetRead.input.parse({ deploymentId: 'demo' }));
-  expect(text()).toContain('Loading'); expect(text()).not.toContain('Configured capacity: 2'); expect(text()).not.toContain('A_HEALTH');
+  expect(text()).toContain('Loading'); expect(text()).not.toContain('Configured capacity: 2'); expect(text()).not.toContain('A_STATUS');
   await act(async () => reject(new Error('transport unavailable'))); await settle();
-  expect(text()).toContain('Unavailable'); expect(text()).toContain('filesystem: refresh_failed'); expect(text()).not.toContain('A_HEALTH');
+  expect(text()).toContain('Unavailable'); expect(text()).toContain('filesystem: refresh_failed'); expect(text()).not.toContain('A_STATUS');
   const refresh = async () => { await act(async () => { await renderer.root.findByProps({ testID: 'orbi-fleet' }).findByProps({ accessibilityLabel: 'Refresh' }).props.onPress(); }); await settle(); };
   host.readFleet.mockResolvedValue(b); await refresh();
-  expect(text()).toContain('Configured capacity: 5'); expect(text()).toContain('B_HEALTH');
+  expect(text()).toContain('Configured capacity: 5'); expect(text()).toContain('B_STATUS');
   host.readFleet.mockRejectedValue(new Error('transport unavailable')); await refresh();
-  expect(text()).toContain('Stale'); expect(text()).toContain('B_HEALTH'); expect(text()).not.toContain('A_HEALTH');
+  expect(text()).toContain('Stale'); expect(text()).toContain('B_STATUS'); expect(text()).not.toContain('A_STATUS');
   // Returning to the same fresh identity must still reuse its cache, not clear it.
   const calls = host.readFleet.mock.calls.length;
   await setCatalog('Example/project');
-  expect(text()).toContain('A_HEALTH'); expect(text()).not.toContain('B_HEALTH');
+  expect(text()).toContain('A_STATUS'); expect(text()).not.toContain('B_STATUS');
   expect(host.readFleet).toHaveBeenCalledTimes(calls);
 });
 
@@ -394,4 +401,28 @@ it('shows effective settings on open, reuses them for five minutes and refreshes
   expect(host.readConfig).toHaveBeenCalledTimes(3);
   expect(host.readConfig).toHaveBeenLastCalledWith({ deploymentId: 'demo' });
   expect(text()).toContain('Settings unavailable (unsupported_version)');
+});
+
+it('shares demand-driven status v1, strips pid and retains the last success across failures', async () => {
+  const f = await fixture(); cleanups.push(f.cleanup);
+  const repository = await ConfigRepository.load(f.authorization);
+  let now = Date.now();
+  const clock = () => new Date(now);
+  const execute = vi.fn().mockResolvedValueOnce(JSON.stringify(statusDocument())).mockResolvedValueOnce(JSON.stringify({ version: 2 }))
+    .mockResolvedValueOnce({ source: 'orbi', code: 'rate_limited' });
+  const status = new StatusReader(repository, new OrbiCli(repository, execute), clock);
+  const ports = { clock, status, process: async () => idle };
+  const fleet = () => readFleet(repository, ports, { deploymentId: 'demo' });
+  now += 60000; expect(execute).not.toHaveBeenCalled();
+  const [first] = await Promise.all([fleet(), status.read('demo'), status.read('demo')]);
+  expect(execute).toHaveBeenCalledTimes(1);
+  expect(execute.mock.calls[0][1]).toEqual(['status', '--json']);
+  expect(JSON.stringify(first)).not.toMatch(/pid|912345/);
+  expect(first.data?.status?.slots[0]).toMatchObject({ slot: 1, held: true, issue: 162 });
+  now += 29999; await fleet(); expect(execute).toHaveBeenCalledTimes(1);
+  now++;
+  for (const code of ['unsupported_version', 'rate_limited']) {
+    expect(await fleet()).toMatchObject({ state: 'stale', lastSuccessfulAt: first.lastSuccessfulAt, data: first.data, problems: [{ source: 'orbi', code }] });
+    now += 30000;
+  }
 });

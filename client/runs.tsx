@@ -16,12 +16,11 @@ function navigate(params: PluginScreenParams | undefined): { issue: number; runI
 function Summary({ row, theme }: { row: RunSummary; theme: PluginHostProps['theme'] }) {
   const text = { color: theme.colors.foreground };
   return <View>
-    <Text style={text}>{row.deploymentId} · {row.repo}#{row.issue} · run {row.runId} ({row.membership})</Text>
+    <Text style={text}>{row.deploymentId} · {row.repo}#{row.issue} · run {row.runId ?? 'unknown'} ({row.membership})</Text>
     <Text style={text}>Lifecycle: {row.lifecycle ?? 'history, not active membership'}; Reported stage: {row.stage ?? 'unavailable'}</Text>
-    <Text style={text}>Branch: {row.branch ?? 'unavailable'}; created_at (recorded, not guaranteed start): {row.createdAt === null ? 'unavailable' : formatLocalTime(row.createdAt)}</Text>
-    <Text style={text}>Pushed SHA: {row.pushedHead ?? 'unknown'}; Reviewed SHA: {row.reviewedHead ?? 'unknown'}</Text>
+    {row.observations.map((entry, index) => <Text key={index} style={text}>Session {entry.session_id ?? 'unknown'} · {entry.at ? formatLocalTime(entry.at) : 'time unknown'} · {entry.kind ?? 'activity unknown'}{entry.target && ` · ${entry.target}`}</Text>)}
     {row.failure && <Text style={text}>Reported failure: {row.failure.reason_code}; repair: {row.failure.action_code}</Text>}
-    {!row.sessions.length && <Text style={text}>Activity unavailable — no attributed session evidence. {sessionWriterGuidance}</Text>}
+    {!row.sessions.length && !row.observations.length && <Text style={text}>Activity unavailable — no attributed session evidence. {sessionWriterGuidance}</Text>}
     {row.sessions.map((session, index) => <Text key={index} style={text}>Session {session.sessionId ?? 'identity unavailable'}: {session.state}; activity {session.at === null ? 'unknown' : formatLocalTime(session.at)} {session.kind ?? 'unknown'}</Text>)}
     {row.problems.map((p, index) => <Text key={index} style={text}>{p.source}: {p.code}</Text>)}
   </View>;
@@ -68,7 +67,7 @@ export function Runs(props: Props) {
   const valid = /^[1-9][0-9]*$/.test(issueText) && Number.isSafeInteger(Number(issueText));
   return <View style={{ gap: 12 }}>
     <Text style={text}>Read-only observations, not proof a process is alive. Stage checks are not test results. External Pi sessions are not Paseo agents: no attachment or steering.</Text>
-    <Text style={text}>Summary refresh: 30 seconds while foreground/connected. Active scope requires complete GitHub membership; selected issue history is separate.</Text>
+    <Text style={text}>Summary refresh: 30 seconds while foreground/connected. Active deliveries come from Orbi status; selected issue history is separate.</Text>
     <TextInput accessibilityLabel="Issue number for history" value={issueText} onChangeText={setIssueText} keyboardType="number-pad" style={{ ...text, borderColor: props.theme.colors.foreground, borderWidth: 1 }} />
     <Pressable accessibilityRole="button" accessibilityLabel="Inspect issue history" disabled={!valid} onPress={() => { setPending(null); select(null); setUnobserved(null); setIssue(Number(issueText)); }}><Text style={text}>Inspect issue history</Text></Pressable>
     <Pressable accessibilityRole="button" accessibilityLabel="Show active scope" onPress={() => { setPending(null); select(null); setUnobserved(null); setIssue(undefined); }}><Text style={text}>Show active scope</Text></Pressable>
@@ -76,7 +75,7 @@ export function Runs(props: Props) {
     {unobserved && <Text style={text}>{`Requested run ${unobserved.runId} is not in the observed history of issue #${unobserved.issue}; nothing is selected. Refresh after the writer records it; no lookup is guessed.`}</Text>}
     <ObservationView connected={props.connected} foreground={props.foreground} {...query} theme={props.theme} repair>{rows => <View>
       {!rows.length && <Text style={text}>No attributed runs in this observed scope.</Text>}
-      {rows.map(row => <Pressable key={JSON.stringify([row.deploymentId, row.repo, row.issue, row.runId])} accessibilityRole="button" accessibilityLabel={`Inspect run ${row.issue} ${row.runId}`} onPress={() => { setPending(null); select({ issue: row.issue, runId: row.runId }); setUnobserved(null); }}><Summary row={row} theme={props.theme} /></Pressable>)}
+      {rows.map(row => row.runId === null ? <Summary key={row.issue} row={row} theme={props.theme} /> : <Pressable key={JSON.stringify([row.deploymentId, row.repo, row.issue, row.runId])} accessibilityRole="button" accessibilityLabel={`Inspect run ${row.issue} ${row.runId}`} onPress={() => { setPending(null); select({ issue: row.issue, runId: row.runId! }); setUnobserved(null); }}><Summary row={row} theme={props.theme} /></Pressable>)}
     </View>}</ObservationView>
     {selected && <Detail key={`${props.hostId}:${props.deploymentId}:${props.repo}:${selected.issue}:${selected.runId}`} {...props} input={selected} />}
   </View>;
