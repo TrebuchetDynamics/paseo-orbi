@@ -517,7 +517,7 @@ export function HostServices({ hostId, hostLabel, theme, compact, connected, for
     {copies.map(copy => <Text key={copy} style={text}>{copy}</Text>)}
     {repositoryBlock}
     {families.map(group => <ServiceRow key={`${hostId}:${group.label}`} group={group} name={names.get(group.label)!}
-      theme={theme} entries={entries} openScreen={openScreen} showUnlinked={!unconfigured} lastSeen={lastSeen}
+      theme={theme} entries={entries} openScreen={openScreen} showUnlinked={!unconfigured && catalogEvidence === 'confirmed'} lastSeen={lastSeen}
       onDetails={() => onSelect(group.label)} />)}
   </View>;
 }

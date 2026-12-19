@@ -184,7 +184,7 @@ export function Shell({ route, openScreen, ...props }: PluginScreenProps & {
       onSelect={label => setSelectedService(label)}
       onBack={() => { restoreList.current = true; setSelectedService(null); }} />
       : route === 'fleet' ? <>
-        <Work key={workKey} {...props} openScreen={openScreen} catalog={catalog ?? null}
+        <Work key={workKey} {...props} openScreen={openScreen} catalog={catalog ?? null} catalogEvidence={catalogEvidence}
           connected={connected} foreground={foreground} query={inventory} />
         {catalog?.state === 'configured' && <View testID="orbi-fleet">
           <ConfiguredRepositories key={`${props.host.id}:${props.params.deploymentId ?? ''}`} {...props} entries={catalog.entries} observedIds={observedIds}
