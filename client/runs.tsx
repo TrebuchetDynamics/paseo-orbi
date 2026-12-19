@@ -58,23 +58,25 @@ export function Runs(props: Props) {
   const observed = query.observation?.data;
   useEffect(() => {
     if (!pending || !observed) return;
+    const found = observed.some(row => row.issue === pending.issue && row.runId === pending.runId);
+    if (!found && query.observation?.state !== 'available') return;
     setPending(null);
-    if (observed.some(row => row.issue === pending.issue && row.runId === pending.runId)) select(pending);
+    if (found) select(pending);
     else setUnobserved(pending);
-  }, [pending, observed]);
+  }, [pending, observed, query.observation?.state]);
   const text = { color: props.theme.colors.foreground };
   const valid = /^[1-9][0-9]*$/.test(issueText) && Number.isSafeInteger(Number(issueText));
   return <View style={{ gap: 12 }}>
     <Text style={text}>Read-only observations, not proof a process is alive. Stage checks are not test results. External Pi sessions are not Paseo agents: no attachment or steering.</Text>
     <Text style={text}>Summary refresh: 30 seconds while foreground/connected. Active scope requires complete GitHub membership; selected issue history is separate.</Text>
     <TextInput accessibilityLabel="Issue number for history" value={issueText} onChangeText={setIssueText} keyboardType="number-pad" style={{ ...text, borderColor: props.theme.colors.foreground, borderWidth: 1 }} />
-    <Pressable accessibilityRole="button" accessibilityLabel="Inspect issue history" disabled={!valid} onPress={() => { select(null); setUnobserved(null); setIssue(Number(issueText)); }}><Text style={text}>Inspect issue history</Text></Pressable>
-    <Pressable accessibilityRole="button" accessibilityLabel="Show active scope" onPress={() => { select(null); setUnobserved(null); setIssue(undefined); }}><Text style={text}>Show active scope</Text></Pressable>
+    <Pressable accessibilityRole="button" accessibilityLabel="Inspect issue history" disabled={!valid} onPress={() => { setPending(null); select(null); setUnobserved(null); setIssue(Number(issueText)); }}><Text style={text}>Inspect issue history</Text></Pressable>
+    <Pressable accessibilityRole="button" accessibilityLabel="Show active scope" onPress={() => { setPending(null); select(null); setUnobserved(null); setIssue(undefined); }}><Text style={text}>Show active scope</Text></Pressable>
     <Text style={text}>{issue ? `Issue #${issue} history — not active membership` : 'Observed active issue scope — no current/live run inferred'}</Text>
     {unobserved && <Text style={text}>{`Requested run ${unobserved.runId} is not in the observed history of issue #${unobserved.issue}; nothing is selected. Refresh after the writer records it; no lookup is guessed.`}</Text>}
     <ObservationView {...query} theme={props.theme} repair>{rows => <View>
       {!rows.length && <Text style={text}>No attributed runs in this observed scope.</Text>}
-      {rows.map(row => <Pressable key={JSON.stringify([row.deploymentId, row.repo, row.issue, row.runId])} accessibilityRole="button" accessibilityLabel={`Inspect run ${row.issue} ${row.runId}`} onPress={() => { select({ issue: row.issue, runId: row.runId }); setUnobserved(null); }}><Summary row={row} theme={props.theme} /></Pressable>)}
+      {rows.map(row => <Pressable key={JSON.stringify([row.deploymentId, row.repo, row.issue, row.runId])} accessibilityRole="button" accessibilityLabel={`Inspect run ${row.issue} ${row.runId}`} onPress={() => { setPending(null); select({ issue: row.issue, runId: row.runId }); setUnobserved(null); }}><Summary row={row} theme={props.theme} /></Pressable>)}
     </View>}</ObservationView>
     {selected && <Detail key={`${props.hostId}:${props.deploymentId}:${props.repo}:${selected.issue}:${selected.runId}`} {...props} input={selected} />}
   </View>;
