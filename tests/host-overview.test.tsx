@@ -712,6 +712,22 @@ describe('host states and authority', () => {
     expect(text(renderer)).not.toContain('SECRET');
   });
 
+  it('shows the unavailable reread cause beside retained services until Refresh succeeds', async () => {
+    host.readInventory.mockResolvedValue(hostA);
+    const { renderer, press } = await render();
+    host.readInventory.mockResolvedValueOnce(inventory({ state: 'unavailable', observedAt: '2026-11-19T18:01:00.000Z',
+      problems: [{ source: 'runtime', code: 'process_failed' }] }));
+    await press('Refresh services');
+    expect(text(renderer)).toContain('Stale · current activity unknown');
+    expect(text(renderer)).toContain(`Last success: ${localStamp}`);
+    expect(rowPage(renderer, 'orbi')).toContain(`Last seen ${localStamp}`);
+    expect(text(renderer)).toContain('runtime: process_failed');
+    expect(text(renderer)).toContain('Read failed · check systemd/DBus access.');
+    await press('Refresh services');
+    expect(text(renderer)).not.toMatch(/Last seen|process_failed|Read failed/);
+    expect(text(renderer)).toContain('1 of 5 groups needs attention');
+  });
+
   it('retains this host rows as stale after a failed refresh, without current counts', async () => {
     host.readInventory.mockResolvedValue(hostA);
     const { renderer, press } = await render();

@@ -101,6 +101,7 @@ export function useForeground() {
 export function useObservationQuery<T>(options: {
   hostId: string; deploymentId: string; selector: string; connected: boolean; foreground: boolean;
   read: () => Promise<Observation<T>>; poll?: boolean;
+  retainData?: (previous: T, unavailable: T) => T;
 }) {
   const client = useQueryClient();
   const key = ['paseo-orbi', options.hostId, options.deploymentId, options.selector] as const;
@@ -138,7 +139,10 @@ export function useObservationQuery<T>(options: {
       if (signal.aborted) throw new Error('disposed');
       // Collectors can return an unavailable diagnostic snapshot instead of
       // throwing. It must not replace previously successful data with blanks.
-      if ((next.data === null || (next.state === 'unavailable' && previous?.lastSuccessfulAt != null)) && previous?.data != null) return { ...next, state: 'stale', data: previous.data, lastSuccessfulAt: previous.lastSuccessfulAt };
+      if ((next.data === null || (next.state === 'unavailable' && previous?.lastSuccessfulAt != null)) && previous?.data != null) {
+        const data = next.data !== null && options.retainData ? options.retainData(previous.data, next.data) : previous.data;
+        return { ...next, state: 'stale', data, lastSuccessfulAt: previous.lastSuccessfulAt };
+      }
       return next;
     },
   });

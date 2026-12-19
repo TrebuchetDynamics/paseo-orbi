@@ -195,6 +195,19 @@ describe('host_service_inventory', () => {
     expect(hostInventory).toHaveBeenCalledTimes(4);
   });
 
+  it.each(['unavailable', 'partial'])('retries %s snapshots immediately after process_limit', async state => {
+    const lists: Record<'runtime' | 'installed', string | Error> = {
+      runtime: new ReadError('process_limit'),
+      installed: state === 'partial' ? installed : new ReadError('process_limit'),
+    };
+    const { read, calls } = reader(lists);
+    expect((await read({})).state).toBe(state);
+    lists.runtime = runtime;
+    lists.installed = installed;
+    expect((await read({})).state).toBe('complete');
+    expect(calls).toEqual(['runtime', 'installed', 'runtime', 'installed']);
+  });
+
   it('discards the cached snapshot on invalidation and reads the host again', async () => {
     let currentRuntime = 'orbi-demo@1.service loaded active running Orbi Runner\n';
     const hostInventory = vi.fn(async (operation: 'runtime' | 'installed') =>
