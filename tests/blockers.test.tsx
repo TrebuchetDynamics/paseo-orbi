@@ -13,10 +13,11 @@ describe('Blockers', () => {
     for (const reason_code of reasons) for (const action_code of actions) {
       const failure = Failure.parse({ schema: 1, outcome: 'blocked', reason_code, action_code, retry_safe: true });
       const guidance = failureGuidance({ status: 'available', data: failure, attribution: { repo: 'Example/project', issue: 4, commentId: 1, updatedAt: '2026-01-01T00:00:00Z' } });
-      expect(guidance).toContain('Reported');
+      expect(guidance).toContain('Orbi reported a blocked delivery.');
+      expect(guidance).not.toContain('_');
       expect(guidance).toContain(expected.reasons[reason_code]);
       expect(guidance).toContain(expected.actions[action_code]);
-      expect(guidance).toContain('never permission');
+      expect(guidance).toContain('not permission to retry');
       expect(guidance).not.toContain('CANARY');
     }
     for (const status of ['missing', 'invalid', 'unsupported'] as const) expect(failureGuidance({ status, attribution: null })).toContain(status);
@@ -265,7 +266,7 @@ it('renders_each_formal_guidance_with_provenance_and_no_recovery_controls', asyn
     await act(async () => renderer.update(evidence(data)));
     const text = JSON.stringify(renderer.toJSON());
     expect(text).toContain(guidance.reasons[reason_code]); expect(text).toContain(guidance.actions[action_code]);
-    expect(text).toContain('never permission'); expect(text).toContain('issuecomment-1'); expect(text).toContain(formatLocalTime(stamp));
+    expect(text).toContain('Orbi did not mark a retry as safe.'); expect(text).toContain('issuecomment-1'); expect(text).toContain(formatLocalTime(stamp));
     // The only control is the reported-run navigation; nothing recovers or retries.
     expect(renderer.root.findAll(node => node.props.accessibilityRole === 'button').map(node => node.props.accessibilityLabel)).toEqual([`Inspect run ${run} in Runs`]);
   }
@@ -277,8 +278,8 @@ it('renders_each_formal_guidance_with_provenance_and_no_recovery_controls', asyn
   for (const status of ['missing', 'invalid', 'unsupported'] as const) {
     const data = safeBlocker(); data.reports.failure = { status, attribution: null };
     await act(async () => renderer.update(evidence(data)));
-    expect(JSON.stringify(renderer.toJSON())).toContain(`metadata ${status}`);
-    expect(JSON.stringify(renderer.toJSON())).toContain('No prose fallback');
+    expect(JSON.stringify(renderer.toJSON())).toContain(`report is ${status}`);
+    expect(JSON.stringify(renderer.toJSON())).toContain('Ask the operator for the failure report.');
   }
   expect(openScreen).not.toHaveBeenCalled();
 });

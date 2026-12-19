@@ -1,0 +1,103 @@
+import type { ReportSelection } from './issues';
+
+function lookup(table: Record<string, string>, code: string): string {
+  return Object.hasOwn(table, code) ? table[code] : `Unknown reason (${code})`;
+}
+
+const labels = {
+  queue: 'Queued', in_progress: 'In progress', pr_opened: 'Pull request open', fix_needed: 'Fix needed',
+  merged: 'Merged', blocked: 'Blocked', awaiting_merge: 'Waiting for merge', priority: 'High priority',
+  epic: 'Epic', release: 'Release', content_only: 'Content only', ops_only: 'Operations only',
+  human_review: 'Human review', needs_detail: 'Needs more detail',
+};
+export const labelText = (role: string) => lookup(labels, role);
+
+const stages = {
+  starting: 'Starting', implement: 'Making changes', review: 'Reviewing changes', checks: 'Checking the pull request',
+  merge: 'Merging', release: 'Releasing',
+};
+export const stageText = (step: string | null) => step === null ? 'Stage unknown' : lookup(stages, step);
+
+const failures = {
+  github_transient: 'GitHub was temporarily unavailable.',
+  tests_failed: 'Tests failed.',
+  review_budget_exhausted: 'Orbi reached its review limit.',
+  human_decision_required: 'A person needs to decide how to proceed.',
+  credential_missing: 'GitHub or provider credentials are missing or were rejected.',
+  provider_quota: 'The model provider quota is used up.',
+  base_branch_missing: 'The configured base branch does not exist.',
+  base_branch_changed: 'The repository changed its base branch.',
+  base_ci_red: 'The same check also fails on the base branch. Fix it there first.',
+  checks_permission_missing: 'The installation owner must allow Orbi to read checks.',
+  release_failed: 'The release failed.',
+  no_commit_delivered: 'The task ended without a commit.',
+  no_file_change: 'The commits changed no files.',
+  provider_balance: 'The model provider account is out of funds.',
+  attachment_unavailable: 'Orbi could not read an issue attachment.',
+  pr_body_fixes_missing: 'The pull request description no longer closes the issue on merge.',
+  unclassified: 'Orbi could not identify the cause.',
+};
+export const failureText = (reason: string) => lookup(failures, reason);
+
+const actions = {
+  requeue: 'Ask the operator whether to put the issue back in the queue.',
+  fix_ticket: 'Review the issue and fix the underlying problem.',
+  decide: 'Decide what should happen next.',
+  check_credentials: 'Check access permissions and credentials.',
+  wait_quota: 'Wait for the provider quota to reset.',
+  top_up_balance: 'Top up the model provider account.',
+};
+export const actionText = (action: string) => lookup(actions, action);
+
+export function failureGuidance(failure: ReportSelection['failure']): string {
+  if (failure.status !== 'available') return `The failure report is ${failure.status}. The cause, next step and retry safety are unknown. Ask the operator for the failure report.`;
+  const { outcome, reason_code, action_code, retry_safe } = failure.data;
+  const result = outcome === 'blocked' ? 'Orbi reported a blocked delivery.' : 'Orbi reported that a fix is needed.';
+  const retry = retry_safe ? 'Orbi marked a retry as safe, but this is not permission to retry.' : 'Orbi did not mark a retry as safe.';
+  return `${result} ${failureText(reason_code)} ${actionText(action_code)} ${retry}`;
+}
+
+const reasons = {
+  closed: 'The issue is closed.',
+  not_queued: 'The issue is not in the queue.',
+  in_delivery: 'Delivery has already started.',
+  outside_active_milestone: 'This issue is outside the active milestone.',
+  held_by_live_runner: 'A worker is already handling this issue.',
+  epic_not_claimed: 'Orbi skips epics because they only group related issues.',
+  release_milestone_incomplete: 'The release milestone still has open issues.',
+  blocked_by: 'Other issues must be resolved first.',
+  no_local_run_state: 'This host has no working copy for the run.',
+  other_executor_live: 'Another account started a run that has not reported an end.',
+  waiting_for_idle_runner: 'The issue is waiting for a free worker.',
+  checks_pending: 'Pull request checks have not finished.',
+  scene_human_review_wait: 'The pull request is waiting for human review.',
+  scene_pending: 'Orbi is waiting to recover the saved state.',
+  no_valid_run_state: 'The working copy has no valid run record.',
+  repo_config_invalid: 'The repository settings are invalid.',
+  scene_invalid: 'The saved state is missing or invalid.',
+  terminally_retained: 'Only a failed run remains, and it cannot resume.',
+};
+export function explainReasonText(reason: string | { code: string }): string {
+  const code = typeof reason === 'string' ? reason : reason.code;
+  if (!Object.hasOwn(reasons, code) && /^scene_[a-z0-9_]+$/.test(code)) return 'Orbi cannot resume from the saved state.';
+  return lookup(reasons, code);
+}
+
+const questions = {
+  pick_best: 'Choose the option best supported by the evidence.',
+  missing_info: 'Orbi needs information only you can provide.',
+  authority: 'A person must approve this decision.',
+};
+export const questionClassText = (decision: string) => lookup(questions, decision);
+
+const statusWords = {
+  available: 'Current', complete: 'Current', partial: 'Partial', stale: 'Stale',
+  unavailable: 'Unavailable', loading: 'Loading', off: 'Off',
+};
+export const statusWord = (state: keyof typeof statusWords, reach = true) => reach ? statusWords[state] : 'Offline';
+
+// The view supplies relative time so this formatter never reads the clock.
+export function freshnessText(claim: { state: keyof typeof statusWords; reach: boolean }, observedAt: string | null): string {
+  const word = statusWord(claim.state, claim.reach);
+  return observedAt ? `${word} · Updated ${observedAt}` : word;
+}
