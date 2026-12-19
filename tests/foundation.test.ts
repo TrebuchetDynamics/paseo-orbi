@@ -55,7 +55,7 @@ describe('config_and_compatibility', () => {
     await expect(ports.read('demo', 'health')).rejects.toThrow('deployment_unavailable');
     expect(JSON.stringify(await rpc(f.authorization))).not.toMatch(/SECRET_CANARY|publisher-canary|configPath|engineSourcePath|repoDir|deployHome/);
   });
-  it.each(['release', 'installed', 'v0748', 'v0765'] as const)('tracked %s pinned bytes reproduce approved fingerprint', async profile => {
+  it.each(['release', 'installed', 'v0748', 'v0765', 'v0793'] as const)('tracked %s pinned bytes reproduce approved fingerprint', async profile => {
     const f = await setup(profile);
     expect(await fingerprint(f.source, f.entry.adapter as keyof typeof profiles)).toBe(profiles[f.entry.adapter as keyof typeof profiles].fingerprint);
     expect((await rpc(f.authorization)).entries[0].status).toBe('available');

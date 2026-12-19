@@ -657,7 +657,7 @@ it.each(pins)('source_profile $fixture fails closed before telemetry', async pin
   expect(processPort).not.toHaveBeenCalled(); expect(reads).not.toHaveBeenCalled();
 });
 
-it.each(['v0748', 'v0765'] as const)('%s deployment answers every Work, Services, Issues, Runs and Blockers read', async profile => {
+it.each(['v0748', 'v0765', 'v0793'] as const)('%s deployment answers every Work, Services, Issues, Runs and Blockers read', async profile => {
   vi.stubEnv('PASEO_ORBI_HOST_INVENTORY', '1');
   const f = await fixture(profile); cleanups.push(f.cleanup);
   await mkdir(join(f.repoDir, '.orbi'));
@@ -678,7 +678,7 @@ it.each(['v0748', 'v0765'] as const)('%s deployment answers every Work, Services
     : 'orbi-demo@1.service enabled\norbi-demo@1.timer enabled\n');
   const handlers = new Map<string, (input: any) => Promise<any>>();
   cleanups.push(serverEntry({ handle: (c: any, h: any) => handlers.set(c.name, h) } as unknown as PluginServerContext));
-  const adapter = profile === 'v0748' ? 'orbi-0.7.48-release' : 'orbi-0.7.65-release';
+  const adapter = profile === 'v0748' ? 'orbi-0.7.48-release' : profile === 'v0793' ? 'orbi-0.7.93-release' : 'orbi-0.7.65-release';
   expect((await handlers.get('deployments.list')!({})).entries[0]).toMatchObject({ id: 'demo', repo: 'Example/project', adapter, status: 'available' });
   // Work: the configured-repository detail and its issue rows.
   expect(await handlers.get('fleet.read')!({ deploymentId: 'demo' })).toMatchObject({ state: 'available', data: { repo: 'Example/project', profile: adapter } });

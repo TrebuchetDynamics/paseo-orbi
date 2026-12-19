@@ -22,5 +22,11 @@
     "adapter": "orbi-0.7.65-release",
     "commit": "a37c005cd2ff1657715ea11426ea1d8bbf9d09b2",
     "fingerprint": "d1410b7b18ef41b838f9a1ec4aba4d807c6c0a8a8f348f37a358e8bea887040d"
+  },
+  {
+    "fixture": "v0793",
+    "adapter": "orbi-0.7.93-release",
+    "commit": "69e9cfe84fe52429e25ea5ddb1d02b4646dc4a09",
+    "fingerprint": "d8f45289fe0ca3327e213399f65245ec23c0345664f22ff14d94769f3eb16294"
   }
 ]

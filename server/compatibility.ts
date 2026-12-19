@@ -1,6 +1,5 @@
 import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
-import { latestEngineCommit } from '../shared/compatibility';
 import { readBytes } from './read-ports';
 
 const basePaths = ['docs/public-contracts.mdx', ...[
@@ -23,7 +22,15 @@ export const profiles = {
     paths: [...v0748Paths].sort(),
   },
   'orbi-0.7.65-release': {
-    commit: latestEngineCommit, fingerprint: 'd1410b7b18ef41b838f9a1ec4aba4d807c6c0a8a8f348f37a358e8bea887040d',
+    commit: 'a37c005cd2ff1657715ea11426ea1d8bbf9d09b2', fingerprint: 'd1410b7b18ef41b838f9a1ec4aba4d807c6c0a8a8f348f37a358e8bea887040d',
+    paths: [...v0765Paths].sort(),
+  },
+  // v0.7.93 changes none of the inspected producers' roles: the same 19 paths,
+  // rebuilt from the tagged commit's immutable Git blobs. Its DISPOSITIONS gain
+  // two reasons (base_branch_changed, pr_body_fixes_missing) whose action codes
+  // are already closed values of shared/issues.ts.
+  'orbi-0.7.93-release': {
+    commit: '69e9cfe84fe52429e25ea5ddb1d02b4646dc4a09', fingerprint: 'd8f45289fe0ca3327e213399f65245ec23c0345664f22ff14d94769f3eb16294',
     paths: [...v0765Paths].sort(),
   },
 } as const;

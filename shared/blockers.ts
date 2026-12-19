@@ -26,6 +26,7 @@ export const reasonText = {
   credential_missing: 'Missing or rejected credential reported. The operator repairs credentials externally; this plugin does not validate them.',
   provider_quota: 'Provider quota exhausted. Wait for the provider quota window outside this plugin.',
   base_branch_missing: 'Configured base branch is missing. The operator repairs repository/configuration externally.',
+  base_branch_changed: 'Reported reason base_branch_changed: a legacy disposition kept only so older comments still parse; Orbi no longer produces it. A human assesses the situation externally.',
   base_ci_red: 'Base CI is red. Repair belongs to the base, not a plain requeue of this delivery. Orbi owns same-run recovery.',
   checks_permission_missing: 'Check-read permission is missing. An installation owner approves permissions externally; Orbi can then resume.',
   release_failed: 'The release failed. Inspect the release failure externally.',
@@ -33,6 +34,7 @@ export const reasonText = {
   no_file_change: 'The task delivered commits but no file change. Review the expected changes externally.',
   provider_balance: 'Reported reason provider_balance: the model provider account has no balance.',
   attachment_unavailable: 'Reported reason attachment_unavailable: an Issue attachment could not be read.',
+  pr_body_fixes_missing: 'Reported reason pr_body_fixes_missing: the delivery PR body lost its Fixes #N closing keyword, so merging would not close the source Issue. The operator repairs the PR externally.',
   unclassified: 'Unclassified failure. An operator must investigate externally; no diagnostic prose is interpreted.',
 } as const;
 export const actionText = {
@@ -70,7 +72,7 @@ export type BlockerPage = z.infer<typeof BlockerPage>;
 export const artifactNames = ['worktree', '.orbi/run-state.json', '.orbi/test.log', '.orbi/plan.md', '.orbi/verify.md'] as const;
 export const ArtifactMetadata = z.object({ name: z.enum(artifactNames), status: z.enum(['present', 'missing', 'unreadable', 'invalid', 'unattributed']), size: z.number().int().nonnegative().nullable(), modifiedAt: z.iso.datetime().nullable() }).strict();
 export type ArtifactMetadata = z.infer<typeof ArtifactMetadata>;
-export const Retention = z.object({ profile: z.enum(['orbi-0.7.41-release', 'orbi-0.7.41-1a8b2f96', 'orbi-0.7.48-release', 'orbi-0.7.65-release']), worktreeRetainHours: z.number().positive(), keepFailedWorktrees: z.boolean().nullable() }).strict();
+export const Retention = z.object({ profile: z.enum(['orbi-0.7.41-release', 'orbi-0.7.41-1a8b2f96', 'orbi-0.7.48-release', 'orbi-0.7.65-release', 'orbi-0.7.93-release']), worktreeRetainHours: z.number().positive(), keepFailedWorktrees: z.boolean().nullable() }).strict();
 export const BlockerDetails = Blocker.extend({ artifacts: z.array(ArtifactMetadata), retention: Retention }).strict();
 export type BlockerDetails = z.infer<typeof BlockerDetails>;
 const selector = z.object({ deploymentId: DeploymentId, issue: z.number().int().positive() }).strict();

@@ -7,6 +7,7 @@
     "credential_missing": "Missing or rejected credential reported",
     "provider_quota": "Provider quota exhausted",
     "base_branch_missing": "Configured base branch is missing",
+    "base_branch_changed": "a legacy disposition kept only so older comments still parse",
     "base_ci_red": "Repair belongs to the base",
     "checks_permission_missing": "installation owner approves permissions externally",
     "release_failed": "Inspect the release failure externally",
@@ -14,6 +15,7 @@
     "no_file_change": "The task delivered commits but no file change",
     "provider_balance": "Reported reason provider_balance: the model provider account has no balance.",
     "attachment_unavailable": "Reported reason attachment_unavailable: an Issue attachment could not be read.",
+    "pr_body_fixes_missing": "the delivery PR body lost its Fixes #N closing keyword",
     "unclassified": "Unclassified failure"
   },
   "actions": {

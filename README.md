@@ -52,12 +52,13 @@ NOT_RUN (#23).
 
 ### Supported Orbi engine releases
 
-The deployment's `adapter` selects one of four engine releases whose inspected
+The deployment's `adapter` selects one of five engine releases whose inspected
 source subset matches a pinned fingerprint: `orbi-0.7.41-release`,
-`orbi-0.7.41-1a8b2f96`, `orbi-0.7.48-release` and `orbi-0.7.65-release` (current).
-Any other engine release is rejected as `unsupported_source_profile` — that
-includes v0.7.49 through v0.7.64, so upgrade the checkout to v0.7.65 or use a
-pinned v0.7.48. Commit ids, subset digests and the retention each profile
+`orbi-0.7.41-1a8b2f96`, `orbi-0.7.48-release`, `orbi-0.7.65-release` and
+`orbi-0.7.93-release` (current). Any other engine release is rejected as
+`unsupported_source_profile` — that includes v0.7.49 through v0.7.64 and
+v0.7.66 through v0.7.92, so upgrade the checkout to v0.7.93 or use a pinned
+v0.7.65 / v0.7.48. Commit ids, subset digests and the retention each profile
 supports are in the
 [operator guide](https://github.com/TrebuchetDynamics/paseo-orbi/blob/main/docs/operator-guide.md#setup).
 

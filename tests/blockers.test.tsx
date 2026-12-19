@@ -72,7 +72,7 @@ async function setup(profile: FixtureProfile = 'release') {
 }
 
 it('retention_and_artifact_metadata', async () => {
-  for (const profile of ['release', 'installed', 'v0748', 'v0765'] as const) {
+  for (const profile of ['release', 'installed', 'v0748', 'v0765', 'v0793'] as const) {
     const f = await setup(profile);
     const scene = join(f.repoDir, '.worktrees', `orbi-Example-project-issue-4-${run}`);
     const directory = join(scene, '.orbi');
@@ -122,7 +122,7 @@ it('retention_and_artifact_metadata', async () => {
 });
 
 it('validates_only_profile_supported_retention_values', async () => {
-  for (const profile of ['release', 'installed', 'v0748', 'v0765'] as const) {
+  for (const profile of ['release', 'installed', 'v0748', 'v0765', 'v0793'] as const) {
     const f = await fixture(profile); cleanups.push(f.cleanup);
     for (const value of ['true', '0', '-1', '"72"', 'nan', 'inf']) {
       await fs.writeFile(f.configPath, f.toml + `worktree_retain_hours = ${value}\n`);
@@ -252,7 +252,7 @@ it('opens_failure_schema_dispositions_under_the_pinned_v1_label', async () => {
   const { renderer } = await renderScreen();
   const link = renderer.root.find(node => node.props.accessibilityRole === 'link' && node.props.children === 'Failure schema source (pinned v1)');
   await act(async () => link.props.onPress());
-  expect(openURL).toHaveBeenCalledExactlyOnceWith('https://github.com/orbi-build/orbi/blob/a37c005cd2ff1657715ea11426ea1d8bbf9d09b2/src/orbi/failure.py#L321');
+  expect(openURL).toHaveBeenCalledExactlyOnceWith('https://github.com/orbi-build/orbi/blob/69e9cfe84fe52429e25ea5ddb1d02b4646dc4a09/src/orbi/failure.py#L318');
 });
 
 it('matches_the_failure_schema_commit_to_the_newest_supported_release', () => {

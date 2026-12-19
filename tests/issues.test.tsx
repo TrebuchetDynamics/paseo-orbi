@@ -259,6 +259,12 @@ describe('trusted_report_selection', () => {
     const data = { ...reports.failure, reason_code, action_code: 'fix_ticket', retry_safe: false };
     expect(select([comment(1, `${marker()}\n${kind('failure')}\n${block('failure', data)}`)]).failure).toMatchObject({ status: 'available', data });
   });
+  // The two reasons v0.7.93 added to DISPOSITIONS, each with the action code
+  // the engine actually pairs with it.
+  it.each([['base_branch_changed', 'decide'], ['pr_body_fixes_missing', 'fix_ticket']])('accepts formal failure reason %s with action %s', (reason_code, action_code) => {
+    const data = { ...reports.failure, reason_code, action_code, retry_safe: false };
+    expect(select([comment(1, `${marker()}\n${kind('failure')}\n${block('failure', data)}`)]).failure).toMatchObject({ status: 'available', data });
+  });
   it('reads base CI before the exact final fix-issues receipt, not as PR identity', () => {
     const prefix = `${marker()}\n${kind('failure')}\n${block('failure', reports.failure)}\n\nReadable diagnostics\n\n`;
     const base = block('base-ci-red', reports.baseCi);
