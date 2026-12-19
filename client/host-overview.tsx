@@ -32,6 +32,8 @@ export function useHostServicesQuery(options: { hostId: string; connected: boole
   return useObservationQuery<ServiceInventory>({
     hostId: options.hostId, deploymentId: 'host', selector: 'services.inventory',
     connected: options.connected, foreground: options.foreground,
+    // Inventory diagnostics belong to the latest attempt, even when the rows are retained.
+    retainData: (previous, unavailable) => ({ ...previous, problems: unavailable.problems }),
     read: async (): Promise<Observation<ServiceInventory>> => {
       const data = await read({});
       const observedAt = data.observedAt ?? new Date().toISOString();

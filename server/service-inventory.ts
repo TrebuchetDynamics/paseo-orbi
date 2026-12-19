@@ -206,7 +206,7 @@ export function createServiceInventory(options: {
         if (revoked()) return offAndDiscard();
         // A read that started before an invalidation carries pre-action data:
         // waiting callers may still receive it, but it must not be cached.
-        if (generation === startedAtGeneration) {
+        if (generation === startedAtGeneration && value.state === 'complete') {
           cached = value; cachedAt = options.port.clock().getTime();
         }
         return value;
