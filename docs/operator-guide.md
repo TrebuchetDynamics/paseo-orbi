@@ -18,7 +18,7 @@ Monitoring stays read-only: no merging, unapproved Orbi commands, Git commands, 
 
 Baseline: Linux, Node **22.19.0**, Paseo daemon and app **0.15.4**. The manifest declares admission `>0.15.0`; that check only gates installing/loading, and installed 0.15.1, 0.15.4, 0.16.0-beta.2 and 0.16.0 rows remain NOT_RUN (#23). Issues uses the daemon user's existing authenticated GitHub CLI. Fleet uses existing user systemd units and Orbi status, which reads GitHub; Issues never invokes systemd. No provider/model/auth changes are required or performed.
 
-An operator supplies an existing JSON file via the daemon environment's absolute `PASEO_ORBI_CONFIG`. That variable must be visible to the running daemon/plugin subprocess at startup: exporting it in a later CLI shell does not change an already running daemon's environment. Arrange it through the daemon's existing operator-managed launch environment; the plugin does not alter that launcher or activate services. Authorization, TOML, source compatibility and retention settings are read once at plugin startup; changes require an explicitly authorized plugin reload. **Refresh does not reload configuration.** The plugin does not write configuration or discover repositories. All paths and logins below are placeholders.
+An operator supplies an existing JSON file via the daemon environment's absolute `PASEO_ORBI_CONFIG`. That variable must be visible to the running daemon/plugin subprocess at startup: exporting it in a later CLI shell does not change an already running daemon's environment. Arrange it through the daemon's existing operator-managed launch environment; the plugin does not alter that launcher or activate services. Authorization, TOML, public labels and retention settings are read once at plugin startup; changes require an explicitly authorized plugin reload. **Refresh does not reload configuration.** The plugin does not write configuration or discover repositories. All paths and logins below are placeholders.
 
 ```json
 {
@@ -28,7 +28,6 @@ An operator supplies an existing JSON file via the daemon environment's absolute
     "label": "Example deployment",
     "repo": "owner/repository",
     "configPath": "/srv/example/orbi.toml",
-    "engineSourcePath": "/srv/orbi-source",
     "repoDir": "/srv/example/repo",
     "deployHome": "/srv/example/home",
     "trustedPublisherLogins": ["trusted-publisher"],
@@ -49,25 +48,16 @@ max_concurrency = 2
 
 Paths must be absolute in the JSON, canonical and free of symlink components or environment expansion. TOML paths resolve against its directory and must match those exact roots. One `source_repos` repository must match; capacity is 1..5. `unit_name` is optional (default Orbi units); when present, use letters, numbers, `_` or `-` (maximum 80 characters). IDs match `^[a-z][a-z0-9-]{0,63}$`; labels have 1..80 printable characters. At most 16 deployments; IDs and GitHub repositories are unique (repositories case-insensitively). No credentials belong in the authorization file. Unknown JSON fields are rejected. An optional per-deployment `controls` object grants service actions; without it that deployment stays read-only.
 
-Only these source checkout subsets are supported:
-
-| Adapter | Upstream commit | Subset SHA-256 |
-| --- | --- | --- |
-| `orbi-0.7.41-release` | `fbafd09fe49a20299e96565f100633bca61ae2af` | `ff662193032fc0caf59e2742a3892c31af90a6d66726f38b2ac2256cb663140e` |
-| `orbi-0.7.41-1a8b2f96` | `1a8b2f9603f6258cb105293f238a8d3f775f3393` | `ae5bd552aef7e1689b7352d99794f6dc0a04e257cf3668cad08be9473b9d859d` |
-| `orbi-0.7.48-release` | `f405e1dc4ff938ab99ec0742cfd3459d45e26948` | `f7d966479d4121b3cebecc116dd723eb0d0c7e2198d535b460230d06e118678e` |
-| `orbi-0.7.65-release` | `a37c005cd2ff1657715ea11426ea1d8bbf9d09b2` | `d1410b7b18ef41b838f9a1ec4aba4d807c6c0a8a8f348f37a358e8bea887040d` |
-
-Every other engine release is rejected with `unsupported_source_profile`, including v0.7.49 through v0.7.64: each of those releases changed parts of the inspected subset and does not match a pinned manifest. Upgrade the engine checkout to v0.7.65 (or use v0.7.48) to be accepted. `server/compatibility.ts` enumerates the finite inspected files and manifest hashing algorithm. The v0.7.48 and v0.7.65 digests were computed from immutable Git blobs at the tagged commits; the earlier digests were reproduced from the pinned upstream commits; compressed raw-file fixtures in `tests/helpers/` exercise the real reader. This is compatibility evidence for that subset, **not authentication of the engine**, and neither version strings nor Git metadata grant trust. The plugin never imports or executes engine source.
+Install the public label document at `src/orbi/labels.toml` relative to the directory containing `orbi.toml` (`/srv/example/src/orbi/labels.toml` above). It must contain `[[label]]` entries with unique roles and valid names. No Python files or checkout are needed. Legacy `engineSourcePath` strings are accepted but ignored. `adapter` is a name, not a release allowlist. Each feature checks the version of the document it consumes, so an engine upgrade that preserves these contracts needs no plugin release.
 
 ### Failure and repair
 
 - Missing `PASEO_ORBI_CONFIG`: `unconfigured`, no entries; UI explains operator setup.
 - Malformed file, invalid identity, duplicate ID/repository, or over 16 entries: global `invalid`, no entries. Repair the operator-owned authorization and reload.
 - Mismatched TOML, missing/unsafe roots: entry-local `invalid_config` with a safe code. Correct the exact authorization/TOML; do not broaden access to make it pass.
-- Unknown/missing/modified source subset: entry-local `unsupported_source_profile`. Use a supported unmodified source checkout or wait for a separately qualified adapter, then reload. Other valid entries remain usable.
+- Missing or invalid public labels: entry-local `invalid_config` with `labels: read_failed` or `labels: config_mismatch`. Restore the public label file or correct its TOML and reload. Other valid entries remain usable.
 
-The RPC returns only IDs, labels, repository names, adapter names, status and allowlisted problem codes. It never returns private roots, publisher logins, environment values or raw error prose. Invalid entries cannot resolve into read capabilities. No `.orbi/env`, provider, Git metadata or lock reads are permitted. Config, TOML, source and approved JSON reads are bounded to 256 KiB and a 10-second caller deadline, and reject nonregular files and symlinks, with opened-file identity checks to narrow check/use races. Startup directory checks use the same 10-second deadline. Disposal aborts initialization as well as pending port reads, clears their deadlines, and closes handles; a stuck kernel filesystem operation itself cannot be forcibly cancelled, so late completions are discarded and late-opened handles closed.
+The RPC returns only IDs, labels, repository names, adapter names, status and allowlisted problem codes. It never returns private roots, publisher logins, environment values or raw error prose. Invalid entries cannot resolve into read capabilities. No `.orbi/env`, provider, Git metadata or lock reads are permitted. Config, TOML, labels and approved JSON reads are bounded to 256 KiB and a 10-second caller deadline, and reject nonregular files and symlinks, with opened-file identity checks to narrow check/use races. Startup directory checks use the same 10-second deadline. Disposal aborts initialization as well as pending port reads, clears their deadlines, and closes handles; a stuck kernel filesystem operation itself cannot be forcibly cancelled, so late completions are discarded and late-opened handles closed.
 
 Existing telemetry process ports use fixed `systemctl show`, bounded `journalctl`, and GitHub.com `gh api --method GET` forms. Shell is off, stdin ignored, two children maximum, 10 seconds and 1 MiB combined output per child; timeout and disposal kill each operation's isolated Linux process group (including helpers holding output pipes), then reap the direct child. Internal raw output is not a public RPC. The GitHub reader validates and projects it before transport; future collectors must do the same. Caches are memory-only. Client observations poll mounted foreground/connected surfaces every 30 seconds, coalesce refreshes, retain failed data as stale, mark it stale after 60 seconds without success, and guard cancelled host/deployment generations.
 
@@ -83,7 +73,7 @@ For `process_failed`, check the executable, permissions and configuration. For `
 
 The operator authorization grants narrow read capabilities inside this plugin; it is **not an OS sandbox**. Server and preparation code run with the daemon user's filesystem/process/network access, and client code runs in connected Paseo apps. Trust the code, dependency and future updates before consenting to installation.
 
-Local authorization/TOML/source, Orbi status, session records, fixed systemd properties and bounded journal data are projected on the daemon. Only validated fields travel over Paseo RPC to the selected host's clients; observations/cursors are memory-only. GitHub.com receives fixed read-only API requests via the daemon user's existing `gh` authentication. That identity needs repository metadata, issues/comments/dependencies, PR and checks read access for the selected repositories; no new token or write permission is requested. Private-repository access must already be authorized. Authentication repair is external, not a plugin action.
+Local authorization/TOML/labels, Orbi status, session records, fixed systemd properties and bounded journal data are projected on the daemon. Only validated fields travel over Paseo RPC to the selected host's clients; observations/cursors are memory-only. GitHub.com receives fixed read-only API requests via the daemon user's existing `gh` authentication. That identity needs repository metadata, issues/comments/dependencies, PR and checks read access for the selected repositories; no new token or write permission is requested. Private-repository access must already be authorized. Authentication repair is external, not a plugin action.
 
 Preparation downloads only the locked runtime TOML parser (`smol-toml` 1.9.1) from npm, with project/dependency lifecycle scripts disabled. Runtime observation downloads/installs no software and sends no prompts or tool results to agent providers. There is no plugin-owned persistent cache, telemetry service or raw-log transport. Read-only means no runtime/config/GitHub mutation by this implementation, not a promise that trusted plugin code lacks the user's underlying privileges.
 
@@ -158,10 +148,7 @@ For a complete, valid, exact-run scene with nonconflicting repository PR identit
 
 Retention settings are inert startup observations, not promises:
 
-| Profile | Supported settings/defaults | Limit |
-| --- | --- | --- |
-| `orbi-0.7.41-release` | `worktree_retain_hours = 72` (finite positive number); `keep_failed_worktrees` unsupported and ignored | Official v0.7.41 may delete terminally failed worktrees |
-| `orbi-0.7.41-1a8b2f96`, `orbi-0.7.48-release`, `orbi-0.7.65-release` | `worktree_retain_hours = 72`; `keep_failed_worktrees = true` (strict boolean) | Failed-worktree retention is a policy, not a presence guarantee |
+`worktree_retain_hours` defaults to 72 and must be finite and positive. `keep_failed_worktrees` defaults to true and must be boolean, except for the legacy `orbi-0.7.41-release` adapter which ignores that setting.
 
 Invalid supported values reject that deployment as `invalid_config`; repair configuration externally and authorize a reload. **72 hours does not imply automatic reclamation of an open blocked scene.** Only observed presence is reported. Source: [release cleanup](https://github.com/orbi-build/orbi/blob/fbafd09fe49a20299e96565f100633bca61ae2af/src/orbi/runner.py#L1121) and [installed retention profile](https://github.com/orbi-build/orbi/tree/1a8b2f9603f6258cb105293f238a8d3f775f3393).
 
@@ -181,7 +168,7 @@ There is no row accordion, chevron or hidden inventory: every observed group is 
 
 Observed unit activity is not an active delivery, and this section attributes no issue: **Unlinked** means the configured catalog confirms no authorized match. Reported PR/issue history is never converted into a process status. The Services attention line describes observed service problems, not repository blockers, and performs no per-repository read.
 
-Association is display-only. A family whose unit prefix uniquely and exactly matches one validated, available configured deployment says so and offers **View repository**, which opens Issues with that deployment selected in one activation; Runs and Blockers keep that selection on the same host/repository. Unit origin is not verified. A configured declaration rejected only for an unsupported source profile is explained as a compatibility limit — not a broken runner — and grants no detail. Duplicate claims are explained as ambiguous. Every other discovered family is explained as discovery-only, with **no disabled action** pretending to be a repair. A matched prefix whose deployment is missing from the current authorized catalog offers no action until authorization is restored, because missing, invalid and rejected catalogs still block every privileged read on every route (and never hide opted-in host inventory).
+Association is display-only. A family whose unit prefix uniquely and exactly matches one validated, available configured deployment says so and offers **View repository**, which opens Issues with that deployment selected in one activation; Runs and Blockers keep that selection on the same host/repository. Unit origin is not verified. Duplicate claims are explained as ambiguous. Every other discovered family is explained as discovery-only, with **no disabled action** pretending to be a repair. A matched prefix whose deployment is missing from the current authorized catalog offers no action until authorization is restored, because missing, invalid and rejected catalogs still block every privileged read on every route (and never hide opted-in host inventory).
 
 **Configured repositories** contains the existing rich Fleet section. It is collapsed by default and does not mount or poll Fleet while closed. An explicit `deploymentId` deep link opens it initially; it can still be collapsed. Its state resets on host or deployment selection changes. When expanded, configured deployments stay listed even when this host check did not observe them, marked **Not observed in this host service check** (or **Observed in this host service check**). That observation marker appears only for a check that produced host evidence (`complete`/`partial`). A check that is off, denied or unavailable makes no observed/not-observed claim, and its attempt time is never reported as this host's last successful check or reused as a retained successful observation. While **Configured repositories** is open, only one deployment detail loads: the selected `deploymentId` or the expanded row. Other repositories are listed without a read.
 
@@ -234,7 +221,7 @@ The literal globs are single argv elements; shell is off, stdin ignored, and `LC
 
 Rows are parsed from validated `ID LOAD ACTIVE SUB` (loaded runtime state) and unit-file `ID state` (installed names) only; descriptions, vendor presets, paths, environment and stderr are never stored or transported. Service and timer sightings are deduplicated by ID while keeping per-source availability, and runtime and installed facts stay separately nullable: a timer schedule is never reported as runner execution, and an installed name is not a running service. Units are grouped by sanitized unit-family prefix with kind `runner-family`, `auxiliary` (the known `orbi-exporter`) or `other` (other safe orbi-prefixed names). Default/named templates and their observed slots stay in one group; unpaired service/timer records are retained; no slot, occupancy or authentication claim is synthesized.
 
-Association is display-only. A group is `matched` (and only then carries a deployment ID) only when its prefix uniquely and exactly equals the expected runner prefix of one validated, available deployment declaration. A configured declaration whose sole rejection is an unsupported source profile shows `incompatible` with no selectable deployment ID and its observed units are still listed. Duplicate prefixes — including a supported/unsupported collision — are `ambiguous`; other, auxiliary, unmatched or out-of-profile names stay `unmatched`; none grants repository authority or bypasses `ConfigRepository.resolve`.
+Association is display-only. A group is `matched` (and only then carries a deployment ID) only when its prefix uniquely and exactly equals the expected runner prefix of one validated, available deployment declaration. Duplicate prefixes are `ambiguous`; other, auxiliary, unmatched or out-of-profile names stay `unmatched`; none grants repository authority or bypasses `ConfigRepository.resolve`.
 
 The response is `off`, `complete`, `partial` or `unavailable` with observation time, per-source completeness/observation times and fixed problem codes (`malformed_record`, `process_failed`, `process_timeout`, `process_limit`, `read_limit`, `row_limit`, `deadline`, `disposed`). At most 256 accepted rows are retained per inventory, sorted deterministically before display; a cap or any failed source is incomplete rather than a confirmed empty result, and no total is invented. A `complete` empty group list is the only confirmed "no Orbi-named user units observed" result. One host-level snapshot is coalesced across concurrent callers and cached in memory for at most 30 seconds with no disk state and no repeated reads per family or viewer. A successful **Start**, **Stop** or **Restart** action discards that snapshot, so the next **Refresh services** or 30-second check reads the host again and shows the state after the action; `failed`, `unknown`, `pending` and `denied` outcomes keep the existing snapshot.
 
@@ -260,7 +247,6 @@ A deployment is **read-only unless the operator grants controls on it**. The gra
     "label": "Example deployment",
     "repo": "owner/repository",
     "configPath": "/srv/example/orbi.toml",
-    "engineSourcePath": "/srv/orbi-source",
     "repoDir": "/srv/example/repo",
     "deployHome": "/srv/example/home",
     "trustedPublisherLogins": ["trusted-publisher"],

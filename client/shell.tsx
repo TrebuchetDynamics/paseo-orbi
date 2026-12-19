@@ -164,7 +164,7 @@ export function Shell({ route, openScreen, ...props }: PluginScreenProps & {
       {catalog.entries.filter(entry => entry.status !== 'available').map(entry => <View key={entry.id}>
         <Text style={text}>{entry.label} ({entry.repo}): {entry.status}</Text>
         {entry.problems.map((p, i) => <Text key={i} style={text}>{p.source}: {p.code}</Text>)}
-        <Text style={text}>Ask the operator to repair the authorized configuration/source profile and reload this plugin.</Text>
+        <Text style={text}>Ask the operator to repair the authorized configuration and reload this plugin.</Text>
       </View>)}
     </>}
   </View>;

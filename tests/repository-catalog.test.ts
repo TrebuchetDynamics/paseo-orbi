@@ -26,11 +26,6 @@ const matchedUnavailable = {
   note: 'Associated deployment is not in the current authorized catalog.',
   detail: 'Associated deployment is not in the current authorized catalog. Repository detail stays unavailable until the operator restores authorization and reloads.',
 } as const;
-const incompatible = {
-  classification: 'incompatible',
-  note: 'Source profile unsupported for repository detail.',
-  detail: 'A configured deployment claims this unit prefix, but its source profile is unsupported for repository detail. This compatibility limit does not mean the runner is broken.',
-} as const;
 const ambiguous = {
   classification: 'ambiguous',
   note: 'Multiple configured deployments claim this unit prefix.',
@@ -64,12 +59,6 @@ describe('one classification returns both association sentences', () => {
     // A settled read that confirmed nothing is unavailable, never an absence claim.
     expect(associationOf(family('matched', 'demo'), null, 'unavailable')).toEqual(unconfirmed);
     expect(associationOf(family('matched', 'demo'), null, 'pending')).toEqual(pending);
-  });
-  it('classifies an incompatible association', () => {
-    // A stray entry or an unreadable catalog cannot change this sentence.
-    for (const catalog of evidence) for (const entry of [null, demo]) {
-      expect(associationOf(family('incompatible'), entry, catalog)).toEqual(incompatible);
-    }
   });
   it('classifies an ambiguous association', () => {
     for (const catalog of evidence) for (const entry of [null, demo]) {

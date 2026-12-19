@@ -38,8 +38,8 @@ export const InventoryGroup = z.object({
   kind: z.enum(['runner-family', 'auxiliary', 'other']),
   units: z.array(InventoryUnit).max(256),
   // 'matched' is the only state that carries repo authority (a unique exact
-  // prefix of an available deployment). 'incompatible' is display-only.
-  association: z.enum(['matched', 'incompatible', 'unmatched', 'ambiguous']),
+  // prefix of an available deployment).
+  association: z.enum(['matched', 'unmatched', 'ambiguous']),
   deploymentId: DeploymentId.nullable(),
 }).strict();
 export type InventoryGroup = z.infer<typeof InventoryGroup>;

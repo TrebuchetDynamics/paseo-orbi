@@ -52,7 +52,7 @@ const inventory = (value: Partial<ServiceInventory> & Pick<ServiceInventory, 'st
 const hostA = inventory({ state: 'complete', groups: [
   family('orbi-demo', 'matched', 'demo', [unit('orbi-demo@1.service', 'service', 'inactive', 'dead'), unit('orbi-demo@1.timer', 'timer', 'active', 'waiting')]),
   family('orbi', 'unmatched', null, [unit('orbi@1.service', 'service', 'failed', 'failed'), unit('orbi@1.timer', 'timer', 'active', 'waiting')]),
-  family('orbi-core', 'incompatible', null, [unit('orbi-core@1.service', 'service', 'activating', 'start')]),
+  family('orbi-core', 'unmatched', null, [unit('orbi-core@1.service', 'service', 'activating', 'start')]),
 ] });
 const props = (id = 'host-a'): PluginScreenProps => ({
   theme: { colors: { surface0: '#111', surface1: '#222', surface2: '#2a2a2a', border: '#555', foreground: '#eee', foregroundMuted: '#aaa', accent: '#abc', accentForeground: '#000', statusSuccess: '#0f0', statusWarning: '#ff0', statusDanger: '#f00' } },

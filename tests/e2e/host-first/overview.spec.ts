@@ -155,15 +155,12 @@ test(titles[3], async ({ page, lease }) => {
 
 test(titles[4], async ({ page, lease }) => {
   const host = lease.hosts[0];
-  await setScenario(host, 'available'); await configureHost(host, 'unsupported');
+  await setScenario(host, 'available'); await configureHost(host, 'new-adapter');
   await openServices(page, host);
-  await expect(page.getByText('Demo (Example/project): unsupported_source_profile', { exact: true })).toBeVisible();
-  await expect(page.getByText(/Ask the operator to repair the authorized configuration\/source profile/)).toBeVisible();
   await pressEnter(page, 'button', 'Details for Example/project');
-  await expect(page.getByText('Source profile unsupported for repository detail.', { exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: /^View repository / })).toHaveCount(0);
   await pressEnter(page, 'button', 'View diagnostics');
-  await expect(page.getByText(/its source profile is unsupported for repository detail\. This compatibility limit does not mean the runner is broken\./)).toBeVisible();
+  await pressEnter(page, 'button', 'View repository Demo');
+  await expect(page.getByText('Issues · Demo (Example/project)', { exact: true })).toBeVisible();
 });
 
 test(titles[5], async ({ page, lease }) => {

@@ -36,7 +36,7 @@ function parseUnit(id: string, output: string): UnitSnapshot {
 export async function readFleet(repository: ConfigRepository, ports: Pick<ReadPorts, 'clock' | 'status' | 'process'>, input: { deploymentId: string }): Promise<Observation<FleetSnapshot>> {
   const deployment = repository.resolve(input.deploymentId);
   const data: FleetSnapshot = {
-    deploymentId: deployment.id, repo: deployment.repo, profile: deployment.sourceProfile,
+    deploymentId: deployment.id, repo: deployment.repo, profile: deployment.adapter,
     configuredCapacity: deployment.capacity, units: [], status: null,
   };
   const problems: Problem[] = [];

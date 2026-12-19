@@ -36,7 +36,7 @@ const hostA = inventory({ state: 'complete', groups: [
   family('orbi', 'unmatched', null, [unit('orbi@1.service', 'service', 'failed', 'failed'), unit('orbi@1.timer', 'timer', 'active', 'waiting'), unit('orbi@2.service', 'service', 'active', 'running')]),
   family('orbi-demo', 'matched', 'demo', [unit('orbi-demo@1.service', 'service', 'inactive', 'dead'), unit('orbi-demo@1.timer', 'timer', 'active', 'waiting')]),
   family('orbi-aux', 'unmatched', null, [unit('orbi-aux@.service', 'service', null, null)]),
-  family('orbi-core', 'incompatible', null, [unit('orbi-core@1.service', 'service', 'activating', 'start')]),
+  family('orbi-core', 'unmatched', null, [unit('orbi-core@1.service', 'service', 'activating', 'start')]),
   family('orbi-clash', 'ambiguous', null, [unit('orbi-clash@1.service', 'service', 'active', 'exited')]),
 ] });
 const hostB = inventory({ state: 'complete', groups: [family('orbi', 'unmatched', null, [unit('orbi@1.service', 'service', 'active', 'running')])] });
@@ -1009,7 +1009,7 @@ describe('operator-authorized service controls on the diagnostic view', () => {
     host.readCatalog.mockResolvedValue(catalog([controlled]));
     host.readInventory.mockResolvedValue(hostA);
     const { renderer, press } = await render();
-    // Unlinked, ambiguous and incompatible rows never gain control actions.
+    // Unlinked and ambiguous rows never gain control actions.
     for (const [label, name] of [['orbi', 'orbi'], ['orbi-clash', 'orbi-clash'], ['orbi-core', 'orbi-core'], ['orbi-aux', 'orbi-aux']] as const) {
       await press(`Details for ${name}`);
       expect(renderer.root.findAllByProps({ accessibilityLabel: 'Actions for ' + label })).toHaveLength(0);

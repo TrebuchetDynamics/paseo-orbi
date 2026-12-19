@@ -37,12 +37,12 @@ for (const view of views) {
     }
   });
 }
-test('invalid and missing configuration, unknown source profile refuse telemetry', async ({ page, lease }) => {
+test('invalid, missing and mismatched configuration refuse telemetry', async ({ page, lease }) => {
   const host = lease.hosts[0];
-  for (const mode of ['invalid', 'unconfigured', 'rejected-profile']) {
+  for (const mode of ['invalid', 'unconfigured', 'mismatched-repo']) {
     const before = (await readFile(host.calls, 'utf8')).length;
     await configure(host, mode); await page.goto(host.url); await navigate(page, 'fleet');
-    await expect(page.getByText(mode === 'rejected-profile' ? /unsupported_source_profile/ : /Invalid configuration: ask the operator/).first()).toBeVisible();
+    await expect(page.getByText(mode === 'mismatched-repo' ? /invalid_config/ : /Invalid configuration: ask the operator/).first()).toBeVisible();
     expect((await readFile(host.calls, 'utf8')).length).toBe(before);
   }
   await configure(host, 'available'); await page.reload(); await assertState(page, 'fleet', 'available');

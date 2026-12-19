@@ -88,16 +88,13 @@ function merge(runtime: Parsed | null, installed: Parsed | null): Row[] {
   }));
 }
 // A unique exact prefix of one validated declaration is the only association
-// that carries authority. Duplicate claims (including supported/unsupported
-// collisions) are ambiguous; unsupported profiles stay display-only.
+// that carries authority. Duplicate claims are ambiguous.
 function associate(base: string, kind: InventoryGroup['kind'], claims: readonly UnitFamilyClaim[]): Pick<InventoryGroup, 'association' | 'deploymentId'> {
   if (kind !== 'runner-family') return { association: 'unmatched', deploymentId: null };
   const matches = claims.filter(claim => (claim.unitName === null ? 'orbi' : `orbi-${claim.unitName}`) === base);
   if (matches.length === 0) return { association: 'unmatched', deploymentId: null };
   if (matches.length > 1) return { association: 'ambiguous', deploymentId: null };
-  return matches[0].status === 'available'
-    ? { association: 'matched', deploymentId: matches[0].id }
-    : { association: 'incompatible', deploymentId: null };
+  return { association: 'matched', deploymentId: matches[0].id };
 }
 function toGroups(rows: readonly Row[], claims: readonly UnitFamilyClaim[]): InventoryGroup[] {
   const families = new Map<string, { kind: InventoryGroup['kind']; units: InventoryUnit[] }>();

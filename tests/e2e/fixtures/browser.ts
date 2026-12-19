@@ -20,7 +20,7 @@ export async function configure(host: LeaseHost, kind: string) {
   // Missing path is represented by a nonexistent authorization path only via removing generated data.
   const { rm } = await import('node:fs/promises');
   if (kind === 'unconfigured') await rm(host.data.authorization, { force: true });
-  else await writeFile(host.data.authorization, kind === 'invalid' ? '{}' : JSON.stringify({ schema: 1, deployments: [kind === 'rejected-profile' ? { ...(host.data.entry as object), adapter: 'unknown-source-profile' } : host.data.entry] }));
+  else await writeFile(host.data.authorization, kind === 'invalid' ? '{}' : JSON.stringify({ schema: 1, deployments: [kind === 'mismatched-repo' ? { ...(host.data.entry as object), repo: 'Other/repository' } : host.data.entry] }));
   await cli(host, 'reload', 'paseo-orbi');
 }
 export const test = base.extend<{ lease: Lease; errors: string[]; network: { blocked: Set<number>; sockets: WebSocketRoute[] } }>({
@@ -104,7 +104,7 @@ export async function theme(page: Page, url: string, mode: string) {
 }
 export async function assertState(page: Page, view: string, scenario: string) {
   if (view === 'catalog') {
-    await expect(page.getByText(scenario === 'unconfigured' ? /Unconfigured: ask the operator/ : /unsupported_source_profile/).first()).toBeVisible(); return;
+    await expect(page.getByText(scenario === 'unconfigured' ? /Unconfigured: ask the operator/ : /invalid_config/).first()).toBeVisible(); return;
   }
   const status = scenario === 'stale' ? 'Stale' : scenario === 'unavailable' ? 'Unavailable' : scenario === 'partial' ? 'Partial' : 'Current';
   // Scope to the actual feature, never a catalog-relative observation index.

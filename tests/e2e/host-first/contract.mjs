@@ -22,7 +22,7 @@ export const hostFirstTitles = [
   'services: unique repository drill-down and keyboard-only diagnostics with Back',
   'services: no configured repository keeps discovered families unlinked and refuses detail',
   'services: inventory off keeps the authorized repository reachable',
-  'services: unsupported source profile refuses repository detail without calling the runner broken',
+  'services: new adapter without a source checkout permits repository detail',
   'services: partial denied read stays visible and is never published as empty',
   'services: same-label host switch shows the selected host without stale carryover',
   'services: late host-switch response is discarded and offline states never publish absence',
