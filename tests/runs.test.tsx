@@ -765,3 +765,32 @@ it('omits journal timestamps outside the RPC timestamp range instead of breaking
   expect(projected.events).toEqual([]);
   expect(projected.problems).toContainEqual({ source: 'journal', code: 'invalid_response' });
 });
+
+it('shows Offline for uncached Runs history until the host can read again', async () => {
+  vi.useFakeTimers();
+  host.hosts = [{ serverId: 'host-a', label: 'Host A', status: 'online' }];
+  host.readCatalog.mockReset().mockResolvedValue({ state: 'configured', entries: [{ id: 'demo', label: 'Demo', repo, status: 'available', problems: [] }], problems: [] });
+  host.readRuns.mockReset().mockResolvedValueOnce(observation([row])).mockImplementation(() => new Promise(() => {}));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const tree = () => <QueryClientProvider client={client}><Shell {...screenProps} /></QueryClientProvider>;
+  let renderer!: ReactTestRenderer;
+  await act(async () => { renderer = create(tree()); });
+  cleanups.push(async () => { await act(async () => renderer.unmount()); client.clear(); });
+  const status = () => renderer.root.findByProps({ testID: 'orbi-runs' }).find(node => node.props.accessibilityLabel?.startsWith('Observation status:')).props.accessibilityLabel;
+  await act(async () => { await vi.advanceTimersByTimeAsync(2); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(2); });
+  expect(status()).toBe('Observation status: Current');
+  host.hosts[0].status = 'offline';
+  await act(async () => renderer.update(tree()));
+  await act(async () => renderer.root.findByProps({ accessibilityLabel: 'Issue number for history' }).props.onChangeText('420'));
+  await act(async () => renderer.root.findByProps({ accessibilityLabel: 'Inspect issue history' }).props.onPress());
+  expect(status()).toBe('Observation status: Offline');
+  await act(async () => { for (const listener of host.listeners) listener('background'); });
+  host.hosts[0].status = 'online';
+  await act(async () => renderer.update(tree()));
+  expect(status()).toBe('Observation status: Unavailable');
+  expect(host.readRuns).toHaveBeenCalledTimes(1);
+  await act(async () => { for (const listener of host.listeners) listener('active'); });
+  expect(host.readRuns).toHaveBeenLastCalledWith({ deploymentId: 'demo', issue: 420 });
+  expect(status()).toBe('Observation status: Loading');
+});

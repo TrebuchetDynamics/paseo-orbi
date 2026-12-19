@@ -31,7 +31,7 @@ function Detail({ input, ...props }: Props & { input: { issue: number; runId: st
   const query = useObservationQuery<RunDetails>({ ...props, poll: false, selector: `runs.read:${props.repo}:${input.issue}:${input.runId}`,
     read: () => read({ deploymentId: props.deploymentId, ...input }) });
   const text = { color: props.theme.colors.foreground };
-  return <ObservationView {...query} theme={props.theme} repair>{data => <View>
+  return <ObservationView connected={props.connected} foreground={props.foreground} {...query} theme={props.theme} repair>{data => <View>
     <Text style={text}>Detail evidence — loaded only on selection or manual Refresh. Bounded journal window; gaps/rotation may omit events.</Text>
     <Summary row={data.summary} theme={props.theme} />
     <Text style={text}>PR identity: {data.prIdentity.status}</Text>
@@ -74,7 +74,7 @@ export function Runs(props: Props) {
     <Pressable accessibilityRole="button" accessibilityLabel="Show active scope" onPress={() => { setPending(null); select(null); setUnobserved(null); setIssue(undefined); }}><Text style={text}>Show active scope</Text></Pressable>
     <Text style={text}>{issue ? `Issue #${issue} history — not active membership` : 'Observed active issue scope — no current/live run inferred'}</Text>
     {unobserved && <Text style={text}>{`Requested run ${unobserved.runId} is not in the observed history of issue #${unobserved.issue}; nothing is selected. Refresh after the writer records it; no lookup is guessed.`}</Text>}
-    <ObservationView {...query} theme={props.theme} repair>{rows => <View>
+    <ObservationView connected={props.connected} foreground={props.foreground} {...query} theme={props.theme} repair>{rows => <View>
       {!rows.length && <Text style={text}>No attributed runs in this observed scope.</Text>}
       {rows.map(row => <Pressable key={JSON.stringify([row.deploymentId, row.repo, row.issue, row.runId])} accessibilityRole="button" accessibilityLabel={`Inspect run ${row.issue} ${row.runId}`} onPress={() => { setPending(null); select({ issue: row.issue, runId: row.runId }); setUnobserved(null); }}><Summary row={row} theme={props.theme} /></Pressable>)}
     </View>}</ObservationView>

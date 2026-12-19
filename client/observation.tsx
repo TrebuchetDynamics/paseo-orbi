@@ -61,8 +61,7 @@ export const readingEvidence = (state: unknown) => state === 'complete' || state
 // The one readable word set for evidence freshness on every screen. The claim
 // decides the state; this only names it for an operator. `reach` is whether the
 // host is connected at all: a disconnected host is Offline whatever evidence it
-// retained. The shared observation panel has no connectivity input, so it keeps
-// naming its envelope's own word.
+// retained.
 const statusWords: Record<ClaimState, string> = {
   available: 'Current', complete: 'Current', partial: 'Partial', stale: 'Stale',
   unavailable: 'Unavailable', loading: 'Loading', off: 'Off',
@@ -164,14 +163,15 @@ export function useObservationQuery<T>(options: {
     refresh: () => enabled ? query.refetch({ cancelRefetch: false }) : Promise.resolve(undefined) };
 }
 
-export function ObservationView<T>({ observation, refreshing, canRefresh, refresh, theme, refreshLabel = 'Refresh', repair = false, children }: {
+export function ObservationView<T>({ connected, foreground, observation, refreshing, canRefresh, refresh, theme, refreshLabel = 'Refresh', repair = false, children }: Reach & {
   observation?: Observation<T>; refreshing: boolean; canRefresh: boolean; refresh: () => unknown;
   theme: PluginHostProps['theme']; refreshLabel?: string;
   // Opt in only where a reported problem has an operator repair step to show.
   repair?: boolean; children: (data: T) => React.ReactNode;
 }) {
   const text = { color: theme.colors.foreground };
-  const status = statusWord(observation?.state ?? 'loading');
+  const { state } = claimOf(observation, { connected, foreground });
+  const status = statusWord(state, connected);
   const problems = observation?.problems.map(p => `${p.source}: ${p.code}`).join('; ') ?? '';
   const repairs = repair ? [...new Set((observation?.problems ?? []).flatMap(({ code }) => repairGuidance[code] ?? []))] : [];
   return <View>
