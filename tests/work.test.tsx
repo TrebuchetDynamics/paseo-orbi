@@ -159,6 +159,7 @@ describe('Work first screen', () => {
           selectedRunId: null, attribution: null, complete: false, problems: [],
           progress: { status: 'missing', attribution: null }, failure: { status: 'missing', attribution: null },
           scene: { status: 'missing', attribution: null }, baseCi: { status: 'missing', attribution: null },
+          question: { status: 'missing', attribution: null }, answer: { status: 'missing', attribution: null },
           mergedReceipt: { status: 'missing', attribution: null }, prIdentity: { status: 'missing' },
         },
         dependencies: { complete: true, observedAt: stamp, records: [], problems: [] },

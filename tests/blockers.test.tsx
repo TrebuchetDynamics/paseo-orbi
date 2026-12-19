@@ -223,7 +223,7 @@ const theme = { colors: { foreground: '#eee', foregroundMuted: '#aaa', surface0:
 const props = { theme, host: { id: 'host-a', label: 'Host A' }, layout: { compact: true, platform: 'web' }, params: { deploymentId: 'demo' }, route: 'blockers', openScreen: vi.fn() } as unknown as React.ComponentProps<typeof Shell>;
 function safeBlocker(number = 4): Blocker {
   const r = reports();
-  return { issue: issue(number), attention: 'manual_attention', reports: { selectedRunId: run, attribution: r.attribution, complete: true, failure: r.failure, scene: r.scene, baseCi: r.baseCi.status === 'available' ? { ...r.baseCi, data: { state: r.baseCi.data.state, pr: r.baseCi.data.pr } } : r.baseCi } };
+  return { issue: issue(number), attention: 'manual_attention', reports: { selectedRunId: run, attribution: r.attribution, complete: true, failure: r.failure, question: r.question, answer: r.answer, scene: r.scene, baseCi: r.baseCi.status === 'available' ? { ...r.baseCi, data: { state: r.baseCi.data.state, pr: r.baseCi.data.pr } } : r.baseCi } };
 }
 const available = <T,>(data: T) => ({ state: 'available' as const, data, observedAt: stamp, lastSuccessfulAt: stamp, problems: [] });
 const realSetTimeout = globalThis.setTimeout;
@@ -422,6 +422,7 @@ it('looks_up_a_non_candidate_issue_without_page_membership_or_has_next_change', 
     issue: { ...issue(number, []), title },
     attention: 'not_candidate',
     reports: { selectedRunId: null, attribution: null, complete: false, failure: { status: 'missing', attribution: null },
+      question: { status: 'missing', attribution: null }, answer: { status: 'missing', attribution: null },
       scene: { status: 'missing', attribution: null }, baseCi: { status: 'missing', attribution: null } },
     artifacts: artifactNames.map(name => ({ name, status: 'unattributed', size: null, modifiedAt: null })),
     retention: { profile: 'orbi-0.7.41-release', worktreeRetainHours: 72, keepFailedWorktrees: null },
@@ -473,6 +474,7 @@ it('ignores a late blocker lookup for a previous issue number', async () => {
     issue: { ...issue(number, []), title },
     attention: 'not_candidate',
     reports: { selectedRunId: null, attribution: null, complete: false, failure: { status: 'missing', attribution: null },
+      question: { status: 'missing', attribution: null }, answer: { status: 'missing', attribution: null },
       scene: { status: 'missing', attribution: null }, baseCi: { status: 'missing', attribution: null } },
     artifacts: artifactNames.map(name => ({ name, status: 'unattributed', size: null, modifiedAt: null })),
     retention: { profile: 'orbi-0.7.41-release', worktreeRetainHours: 72, keepFailedWorktrees: null },
@@ -647,4 +649,37 @@ it('shows resume and retained worktree facts for the selected blocker only', asy
   await act(async () => renderer.root.findByProps({ accessibilityLabel: 'Inspect blocker 4' }).props.onPress()); await settle(); await settle();
   expect(host.explain).toHaveBeenCalledWith({ deploymentId: 'demo', issue: 4 });
   expect(JSON.stringify(renderer.toJSON())).toMatch(/waiting for checks.*worktree: present/is);
+});
+
+it('shows the stop, automatic decision and unsupported version beside other evidence', async () => {
+  const question = { schema: 1, decision_class: 'pick_best', question: { id: 'q1', summary: 'Conflict', question: 'Which change?', options: [
+    { label: 'Fix', description: 'Use local policy', action: 'amend_requeue', recommended: true, reason: 'Safer' },
+    { label: 'Drop', description: 'Close work', action: 'close_all' },
+  ] } };
+  const answer = { q: 'q1', action: 'accept', value: 'Fix', by: 'orbi' };
+  const f = await setup('v0765');
+  const read = f.process.getMockImplementation()!;
+  let renderer!: ReactTestRenderer;
+  const render = async (body: string) => {
+    f.advance();
+    f.process.mockImplementation(async (id, op) => op.kind === 'gh-api-get' && op.resource === 'comments'
+      ? response([{ ...comments()[0], body }]) : read(id, op));
+    const page = blockersList.output.parse(await f.reader.list({ deploymentId: 'demo', page: 1 }));
+    const data = page.data!.records[0];
+    await act(async () => { renderer = create(<BlockerEvidence data={data} theme={theme} deploymentId="demo" openScreen={vi.fn()} />); });
+    const text = JSON.stringify(renderer.toJSON());
+    await act(async () => renderer.unmount());
+    return text;
+  };
+  const prefix = `<!-- orbi:run=${run} -->\n`;
+  const failure = `${prefix}<!-- orbi:comment=failure -->\n${block('failure', guidance.failure)}\n\nReadable stop\n\n`;
+  const pending = await render(failure + block('question', question));
+  for (const value of ['Which change?', 'pick_best', 'Fix', 'amend_requeue', 'close_all', 'No answer recorded']) expect(pending).toContain(value);
+  const auto = await render(`${prefix}<!-- orbi:comment=requeued -->\nAutomatic choice\n\n${block('question', question)}\n${block('answer', answer)}\n\n<!-- runner=0.7.48 -->`);
+  expect(auto).toContain('Answered by orbi: accept — Fix (amend_requeue)');
+  const compact = await render(`${prefix}<!-- orbi:comment=requeued -->\n${block('question', question)}\n${block('answer', answer)}`);
+  expect(compact).toContain('Answered by orbi: accept — Fix (amend_requeue)');
+  const unsupported = await render(failure + block('question', question, 2));
+  expect(unsupported).toContain('Stop question: unsupported');
+  expect(unsupported).toContain(guidance.failure.reason_code);
 });

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { Progress, Failure, Scene, BaseCi, Receipt, type ReportSelection } from '../shared/issues';
+import { Progress, Failure, StopAction, StopQuestion, Answer, Scene, BaseCi, Receipt, type ReportSelection } from '../shared/issues';
 
 // Contracts checked against Orbi v0.7.48: public-contracts, journal, progress_summary,
 // comment_kind, failure, scene, base_ci_red and delivery_comment. No prose fallback.
@@ -9,6 +9,29 @@ const RunId = z.string().regex(/^[0-9a-f]{8}$/);
 const SceneInput = z.object({ schema: z.literal(1), run_id: RunId, base_branch: z.string().min(1), base_sha: z.string().min(1), pr_url: z.string().min(1), external: z.string(), review_round: z.number().int().nonnegative(), base_advance_round: z.number().int().nonnegative().optional(), verdict_head_unknown_round: z.number().int().nonnegative().optional() }).strict();
 const ProgressInput = Progress.extend({ activity: z.object({ at: z.iso.datetime().nullable(), kind: z.enum(['read', 'edit', 'command', 'analysis']), target: z.string().nullable() }).strict().nullable() });
 const BaseInput = z.object({ schema: z.literal(1), state: z.enum(['waiting', 'resuming', 'merged', 'stale']), base_branch: z.string().min(1), base_sha: z.string().min(1), pr: z.number().int(), failing_checks: z.array(z.string().min(1)) }).strict();
+
+// Orbi 69e9cfe, question.py: validate the full stop but keep diagnostics,
+// criteria, answer reasons and option URLs out of the read model.
+const Text = z.string().trim().min(1);
+const Option = z.strictObject({
+  label: Text, description: Text, action: StopAction, url: Text.optional(), consequence: Text.optional(),
+  recommended: z.boolean().optional(), reason: Text.optional(),
+}).refine(o => o.action !== 'link' || o.url).transform(o => ({ ...o, recommended: o.recommended ?? o.label.endsWith('(Recommended)') }))
+  .refine(o => !o.recommended || o.reason);
+const prompt = { id: Text, summary: Text, question: Text, details: Text.optional(), header: Text.optional() };
+const QuestionInput = z.strictObject({
+  schema: z.literal(1), decision_class: StopQuestion.shape.decision_class,
+  question: z.union([
+    z.strictObject({ ...prompt, kind: z.literal('choice').optional(), options: z.array(Option).min(2).max(4).refine(list => list.filter(o => o.recommended).length <= 1) }),
+    z.strictObject({ ...prompt, kind: z.literal('confirm'), action: StopAction.exclude(['link']), criterion: Text.optional() }).refine(q => q.action !== 'amend_requeue' || q.criterion),
+    z.strictObject({ ...prompt, kind: z.literal('text').optional() }),
+  ]),
+}).transform(({ decision_class, question: q }) => ({
+  decision_class, id: q.id, question: q.question,
+  options: 'options' in q ? q.options.map(({ label, action }) => ({ label, action })) : [],
+  action: 'action' in q ? q.action : undefined,
+}));
+const AnswerInput = Answer.extend({ reason: Text.optional() }).transform(({ q, action, value, by }) => ({ q, action, value, by }));
 
 export function repositoryPr(repo: string, url: string): number | null {
   const prefix = `https://github.com/${repo}/pull/`;
@@ -29,15 +52,16 @@ function unquoted(body: string, omitted: string[] = []): string {
     return !fence && !/^\s*>/.test(line) && !/^ {4}|^\t/.test(line) ? [line] : omitted;
   }).join('\n');
 }
-type Formal = { comment: Comment; run: string; kind: string | null; prefix: string };
+type Formal = { comment: Comment; run: string | null; kind: string | null; prefix: string };
 function formal(comment: Comment): Formal | null {
   const run = comment.body.match(/^<!-- orbi:run=([0-9a-f]{8}) -->(?:\r?\n|$)/);
-  if (!run) return null;
-  const rest = comment.body.slice(run[0].length);
+  // Human answers have their own prefix, and cannot establish a run.
+  if (!run && !comment.body.startsWith('<!-- orbi:answer:')) return null;
+  const rest = comment.body.slice(run?.[0].length ?? 0);
   const kind = rest.match(/^<!-- orbi:comment=([a-z-]+) -->(?:\r?\n|$)/);
   if (rest.startsWith('<!-- orbi:comment=') && (!kind || !['started', 'failure', 'review-round', 'merged', 'requeued'].includes(kind[1]))) return null;
-  // The requeue writer publishes attribution and readable text, no report payload.
-  if (kind?.[1] === 'requeued') return { comment, run: run[1], kind: kind[1], prefix: '' };
+  // Automatic requeue decisions are read separately, never as scene or progress.
+  if (kind?.[1] === 'requeued') return { comment, run: run?.[1] ?? null, kind: kind[1], prefix: '' };
   // Only contiguous hidden blocks are official. Never scan prose/fences for metadata.
   let prefix = '', remaining = rest;
   while (remaining.startsWith('<!-- orbi:')) {
@@ -48,11 +72,11 @@ function formal(comment: Comment): Formal | null {
     if (!remaining.startsWith('\n') && !remaining.startsWith('\r\n')) break;
     remaining = remaining.replace(/^\r?\n/, '');
   }
-  return { comment, run: run[1], kind: kind?.[1] ?? null, prefix };
+  return { comment, run: run?.[1] ?? null, kind: kind?.[1] ?? null, prefix };
 }
 export function selectReports(repo: string, issue: number, raw: unknown[], trusted: readonly string[], complete: boolean): ReportSelection {
   const missing = () => ({ status: 'missing' as const, attribution: null });
-  const result: ReportSelection = { selectedRunId: null, attribution: null, complete, problems: complete ? [] : [{ source: 'github', code: 'incomplete' }], progress: missing(), failure: missing(), scene: missing(), baseCi: missing(), mergedReceipt: missing(), prIdentity: { status: 'missing' } };
+  const result: ReportSelection = { selectedRunId: null, attribution: null, complete, problems: complete ? [] : [{ source: 'github', code: 'incomplete' }], progress: missing(), failure: missing(), question: missing(), answer: missing(), scene: missing(), baseCi: missing(), mergedReceipt: missing(), prIdentity: { status: 'missing' } };
   // Initial incomplete reads cannot establish a current run.
   if (!complete) return result;
   const records = raw.flatMap(value => {
@@ -60,15 +84,15 @@ export function selectReports(repo: string, issue: number, raw: unknown[], trust
     if (!parsed.success || !trusted.some(login => login.toLowerCase() === parsed.data.user.login.toLowerCase())) return [];
     const record = formal(parsed.data); return record ? [record] : [];
   }).sort((a, b) => Date.parse(b.comment.updated_at) - Date.parse(a.comment.updated_at) || b.comment.id - a.comment.id);
-  if (!records.length) return result;
-  result.selectedRunId = records[0].run;
+  const latest = records.find(r => r.run);
+  if (!latest) return result;
+  result.selectedRunId = latest.run;
   const current = records.filter(r => r.run === result.selectedRunId);
   const attribution = (r: Formal) => ({ repo, issue, commentId: r.comment.id, updatedAt: r.comment.updated_at });
-  result.attribution = attribution(records[0]);
+  result.attribution = attribution(latest);
   function block<T>(name: string, schema: z.ZodType<T>, eligible: (r: Formal) => boolean = () => true) {
     const r = current.find(r => eligible(r) && (name === 'failure' || name === 'base-ci-red' || (name === 'scene' && r.kind === 'review-round') || r.prefix.includes(`<!-- orbi:${name}:`)));
     if (!r) return missing();
-    const attr = attribution(r);
     let source = r.prefix;
     // base_ci_red.comment_body ends with the block, optionally followed by
     // the engine's fix-issues receipt. Strip only that literal final paragraph
@@ -79,6 +103,10 @@ export function selectReports(repo: string, issue: number, raw: unknown[], trust
         .replace(/\n\n<!-- orbi-base-ci-red-fix-issues scene=[0-9a-f]{16} -->$/, '');
       if (/\n<!-- orbi:base-ci-red:[^\n]*$/.test(tail)) source = tail.split('\n').filter(line => line.startsWith('<!-- orbi:base-ci-red:')).join('\n');
     }
+    return parseBlock(name, schema, r, source);
+  }
+  function parseBlock<T>(name: string, schema: z.ZodType<T>, r: Formal, source: string) {
+    const attr = attribution(r);
     if (!source.includes(`<!-- orbi:${name}:`)) return { status: 'missing' as const, attribution: attr };
     const tokens = source.match(new RegExp(`<!-- orbi:${name}:[^\\n]*`, 'g')) ?? [];
     if (tokens.length !== 1) return { status: 'invalid' as const, attribution: attr };
@@ -93,6 +121,38 @@ export function selectReports(repo: string, issue: number, raw: unknown[], trust
   const progress = block('progress', ProgressInput, r => r.kind === null && r.prefix.startsWith('<!-- orbi:progress:'));
   result.progress = progress.status === 'available' ? { ...progress, data: { ...progress.data, activity: progress.data.activity ? { ...progress.data.activity, target: null } : null } } : progress;
   result.failure = block('failure', Failure, r => r.kind === 'failure');
+  const stop = current.find(r => r.kind === 'failure' || r.kind === 'requeued');
+  if (stop) {
+    // failure_report + stop_comment append the question before the help line;
+    // question.py ends an automatic requeue with a question/answer pair.
+    // comment_format.with_runner_marker appends a final paragraph on GitHub.
+    const tail = unquoted(stop.comment.body, ['#']).trimEnd()
+      .replace(/\n\n<!-- runner=[^>\n]+ -->$/, '');
+    const automatic = stop.kind === 'requeued'
+      ? tail.match(/\n(<!-- orbi:question:[^\n]*)\n(<!-- orbi:answer:[^\n]*)$/) : null;
+    let source = stop.prefix.includes('<!-- orbi:question:') ? stop.prefix : automatic?.[1];
+    if (stop.kind === 'failure' && result.failure.status === 'available') {
+      const final = tail.replace(/\n\n(?:Need help\? Join the Orbi community: |需要帮助？加入 Orbi 用户群：)https:\/\/t\.me\/\+kJRTTpFGBRU0M2Y9$/, '')
+        .match(/\n\n(<!-- orbi:question:[^\n]*)$/);
+      if (final) source = (source ?? '') + final[1];
+    }
+    const question = source ? parseBlock('question', QuestionInput, stop, source) : missing();
+    result.question = question;
+    if (question.status === 'available') {
+      for (const r of records) {
+        if (r.run && r.run !== stop.run) continue;
+        const reply = r === stop ? automatic?.[2] : r.kind === null ? r.prefix : undefined;
+        if (reply?.startsWith('<!-- orbi:answer:')) {
+          const answer = parseBlock('answer', AnswerInput, r, reply);
+          if (answer.status !== 'available' || answer.data.q === question.data.id) {
+            result.answer = answer;
+            break;
+          }
+        }
+        if (r === stop) break;
+      }
+    }
+  }
   const scene = block('scene', SceneInput);
   result.scene = scene.status === 'available'
     ? scene.data.run_id !== result.selectedRunId || !repositoryPr(repo, scene.data.pr_url) ? { status: 'invalid', attribution: scene.attribution }

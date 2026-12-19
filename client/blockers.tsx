@@ -33,6 +33,10 @@ function AttentionSummary({ records, complete, theme }: { records: readonly Bloc
 export function BlockerEvidence({ data, theme, deploymentId, openScreen }: { data: Blocker | BlockerDetails; theme: Props['theme']; deploymentId: string; openScreen: PluginClientContext['openScreen'] }) {
   const text = { color: theme.colors.foreground };
   const reports = data.reports;
+  const { question, answer } = reports;
+  const chosen = question.status === 'available' && answer.status === 'available' && answer.data.action === 'accept'
+    ? question.data.options.find(option => option.label === answer.data.value)?.action
+    : undefined;
   // Only a complete report establishes the current run; any other read stays inert text.
   const reportedRun = reports.complete ? reports.selectedRunId : null;
   const link = (url: string, label: string) => <Text style={text} accessibilityRole="link" onPress={() => { void Linking.openURL(url).catch(() => undefined); }}>{label}: {url}</Text>;
@@ -49,9 +53,19 @@ export function BlockerEvidence({ data, theme, deploymentId, openScreen }: { dat
       : <Text style={text}>Reported run: {reports.selectedRunId ?? 'unknown'}; {reports.complete ? 'complete report read' : 'incomplete — retained evidence may be stale; current run not established'}</Text>}
     <Text style={text}>{failureGuidance(reports.failure)}</Text>
     {reports.failure.status === 'available' && <Text style={text}>Reason: {reports.failure.data.reason_code}; action: {reports.failure.data.action_code}</Text>}
+    {question.status === 'available' ? <View style={{ gap: 4 }}>
+      <Text style={text}>Stop question: {question.data.question}</Text>
+      <Text style={text}>Decision class: {question.data.decision_class}</Text>
+      {question.data.options.length ? question.data.options.map((option, index) =>
+        <Text key={index} style={text}>{option.label}: {option.action}</Text>)
+        : <Text style={text}>{question.data.action ? `Yes: ${question.data.action}; No: decline` : 'Free text answer'}</Text>}
+      <Text style={text}>{answer.status === 'available'
+        ? `Answered by ${answer.data.by}: ${answer.data.action} — ${answer.data.value}${chosen ? ` (${chosen})` : ''}`
+        : answer.status === 'missing' ? 'No answer recorded' : `Answer: ${answer.status}`}</Text>
+    </View> : question.status !== 'missing' && <Text style={text}>{`Stop question: ${question.status}`}</Text>}
     <Text style={text}>Scene metadata: {reports.scene.status}; Base CI metadata: {reports.baseCi.status}</Text>
     {reports.baseCi.status === 'available' && <Text style={text}>{waitGuidance(reports.baseCi.data.state)}</Text>}
-    {(['attribution', 'failure', 'scene', 'baseCi'] as const).map(key => {
+    {(['attribution', 'failure', 'question', 'answer', 'scene', 'baseCi'] as const).map(key => {
       const attr = key === 'attribution' ? reports.attribution : reports[key].attribution;
       return attr ? <View key={key}><Text style={text}>{key}: {attr.repo}#{attr.issue}; comment {attr.commentId}; updated {formatLocalTime(attr.updatedAt)}</Text>{link(`https://github.com/${attr.repo}/issues/${attr.issue}#issuecomment-${attr.commentId}`, 'Report source')}</View> : null;
     })}

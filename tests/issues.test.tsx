@@ -1317,3 +1317,45 @@ it('runs explain v3 for the authorized issue and projects only public facts', as
   await write({ ...explain, claim: null, resume: { state: 'waiting', reasons: [{ code: 'checks_pending' }], keep: { worktree: '/private', pr_url: null } } });
   expect((await read()).problems).toEqual([{ source: 'orbi', code: 'invalid_response' }]);
 });
+
+describe('stop decisions', () => {
+  const prompt = { id: 'q1', summary: 'Missing policy', question: 'Which policy?' };
+  const question = { schema: 1, decision_class: 'missing_info', question: prompt };
+  const answer = { q: 'q1', action: 'accept', value: 'Local', by: 'runner' };
+  const stop = `${marker()}\n${kind('failure')}\n${block('failure', reports.failure)}\n`;
+  const first = comment(2, stop + block('question', question));
+  it('matches only newer trusted formal answers to the selected stop', () => {
+    const reply = block('answer', answer);
+    const ignored = [comment(1, reply), comment(4, reply, 'attacker'), comment(5, `> ${reply}`), comment(6, `~~~\n${reply}\n~~~`), comment(7, block('answer', { ...answer, q: 'q2' }))];
+    expect(select([first, ...ignored]).answer.status).toBe('missing');
+    expect(select([first, comment(3, reply), ...ignored]).answer).toMatchObject({ status: 'available', attribution: { commentId: 3 }, data: answer });
+    expect(select([first, comment(3, reply), comment(4, `${marker()}\n${block('answer', { ...answer, action: 'cancel', value: false })}`)]).answer).toMatchObject({ data: { action: 'cancel', value: false } });
+    for (const newer of [stop, stop + '> ' + block('question', question), stop + '~~~\n' + block('question', question) + '\n~~~', marker('abcd1234')]) {
+      expect(select([first, comment(3, newer)]).question.status).toBe('missing');
+    }
+  });
+  it('recognizes the pinned failure writer tail without accepting copied or duplicate markers', () => {
+    const token = block('question', question);
+    const tail = `Readable question\n\n${token}\n\nNeed help? Join the Orbi community: https://t.me/+kJRTTpFGBRU0M2Y9`;
+    expect(select([comment(1, stop + tail)]).question.status).toBe('available');
+    expect(select([comment(1, stop + tail + '\n\n<!-- runner=69e9cfe8 -->')]).question.status).toBe('available');
+    expect(select([comment(1, stop + tail, 'attacker')]).question.status).toBe('missing');
+    expect(select([comment(1, stop + `Example:\n${token}`)]).question.status).toBe('missing');
+    expect(select([comment(1, stop + `${token}\n${token}`)]).question.status).toBe('invalid');
+  });
+  it('validates stop variants and isolates unsupported or invalid records', () => {
+    const confirm = { ...prompt, kind: 'confirm', action: 'amend_requeue', criterion: 'Use local policy' };
+    const read = (payload: unknown) => select([comment(1, stop + block('question', payload))]).question.status;
+    expect(read({ ...question, question: confirm })).toBe('available');
+    expect(read({ ...question, decision_class: 'other' })).toBe('invalid');
+    const option = { label: 'Policy', description: 'Local', action: 'amend_requeue' };
+    for (const invalid of [
+      { ...confirm, action: 'other' }, { ...confirm, criterion: '' }, { ...prompt, kind: 'choice', options: [] },
+      { ...prompt, options: [option, { ...option, action: 'other' }] },
+      { ...prompt, options: [option, { ...option, action: 'link' }] },
+      { ...prompt, options: [option, { ...option, recommended: true }] },
+    ]) expect(read({ ...question, question: invalid })).toBe('invalid');
+    expect(select([first, comment(3, block('answer', { ...answer, action: 'other' }))]).answer.status).toBe('invalid');
+    expect(select([first, comment(3, block('answer', answer, 2))]).answer.status).toBe('unsupported');
+  });
+});
