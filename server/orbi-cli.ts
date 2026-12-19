@@ -61,3 +61,13 @@ export class OrbiCli {
     } catch { return failure('invalid_response'); }
   }
 }
+
+// Config v1 reports policy diagnostics with a document even on exits 1 and 3.
+export function policyExit(code: number | null, text: string): boolean {
+  if (code !== 1 && code !== 3) return false;
+  try {
+    const { version, repositories } = JSON.parse(text);
+    const state = code === 3 ? 'invalid' : 'read_failed';
+    return version === 1 && Array.isArray(repositories) && repositories.some(row => row?.policy?.state === state);
+  } catch { return false; }
+}
