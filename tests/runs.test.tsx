@@ -494,6 +494,23 @@ it('navigation_params_preselect_history_and_open_only_an_observed_run_once', asy
   expect(host.readRun).toHaveBeenCalledTimes(1);
   expect(visible()).toContain('Detail evidence — loaded only on selection');
 
+  // A manual choice supersedes the pending link before another list can resolve it.
+  host.readRun.mockClear();
+  host.readRuns.mockResolvedValueOnce(partial);
+  await mount({ deploymentId: 'demo', issue: '42', runId: '22222222' });
+  await press('Show active scope');
+  expect(visible()).toContain('Inspect run 42 22222222');
+  expect(host.readRun).not.toHaveBeenCalled();
+  expect(visible()).not.toContain('Requested run');
+
+  host.readRuns.mockResolvedValueOnce({ ...partial, data: [{ ...row, runId: '33333333', membership: 'history' }] });
+  await mount({ deploymentId: 'demo', issue: '42', runId: '22222222' });
+  await press('Inspect run 42 33333333');
+  await act(async () => { await vi.advanceTimersByTimeAsync(30001); });
+  await settle(); await settle();
+  expect(host.readRun).toHaveBeenCalledTimes(1);
+  expect(host.readRun).toHaveBeenCalledWith({ deploymentId: 'demo', issue: 42, runId: '33333333' });
+
   // Absent or invalid params render today's Runs screen and select nothing.
   host.readRun.mockClear();
   for (const params of [
