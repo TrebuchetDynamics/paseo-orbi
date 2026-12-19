@@ -97,3 +97,30 @@ export const issuesList = defineRpc({ name: 'issues.list', input: z.object({
   label: z.string().max(100).refine(validIssueLabel).optional(),
 }).strict(), output: observationSchema(IssuePage) });
 export const issuesGet = defineRpc({ name: 'issues.get', input: z.object({ deploymentId: DeploymentId, issue: z.number().int().positive() }).strict(), output: observationSchema(IssueDetail) });
+
+// Public explain v3. Strip unknown keys at every level, including reason facts.
+const issueNumbers = z.array(z.number().int().positive());
+const reason = z.union([
+  z.object({ code: z.literal('blocked_by'), issues: issueNumbers }),
+  z.object({ code: z.literal('not_queued'), queue: z.string(), needs_detail: z.union([z.string(), z.boolean()]).optional() }),
+  z.object({ code: z.literal('in_delivery'), label: z.string() }),
+  z.object({ code: z.literal('outside_active_milestone'), milestone: z.string().nullable(), active: z.string() }),
+  z.object({ code: z.literal('release_milestone_incomplete'), milestone: z.string(), open_issues: z.union([issueNumbers, z.number().int()]) }),
+  z.object({ code: z.enum(['held_by_live_runner', 'waiting_for_idle_runner']), slot: z.number().int() }),
+  z.object({ code: z.literal('other_executor_live'), by: z.string(), run: z.string() }),
+  z.object({ code: z.literal('scene_invalid'), branch: z.enum(['blocked', 'external_route']) }),
+  z.object({ code: z.enum(['closed', 'epic_not_claimed', 'no_local_run_state', 'checks_pending', 'no_valid_run_state', 'repo_config_invalid', 'terminally_retained']) }),
+  z.object({ code: z.string().regex(/^scene_(?!invalid$)[a-z0-9_]+$/) }),
+]);
+const reasons = z.array(reason);
+const pr_url = z.string().regex(/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/[1-9]\d*$/).nullable();
+export const Explanation = z.object({
+  claim: z.object({ claimable: z.boolean(), reasons }).nullable(),
+  resume: z.object({ state: z.enum(['running', 'not_resumable', 'waiting', 'to_dispatch_blocked', 'resumable']), reasons,
+    keep: z.object({ pr_url, worktree: z.boolean() }) }).nullable(),
+  attempts: z.array(z.object({ by: z.string().nullable(), run_id: z.string().nullable(), started_at: z.string().nullable(),
+    ended: z.enum(['failed', 'merged', 'requeued', 'yielded']).nullable(), reason_code: z.string().nullable(), pr_url,
+    review_rounds: z.number().int().nonnegative().nullable() })),
+}).refine(data => (data.claim === null) !== (data.resume === null));
+export type Explanation = z.infer<typeof Explanation>;
+export const issuesExplain = defineRpc({ name: 'issues.explain', input: issuesGet.input.extend({ manualRefresh: z.boolean().optional() }), output: observationSchema(Explanation) });

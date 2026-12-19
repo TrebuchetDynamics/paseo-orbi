@@ -634,3 +634,17 @@ it('shows_no_attention_counts_on_an_empty_complete_page', async () => {
   expect(text()).not.toContain('Manual attention:');
   expect(renderer.root.findAll(node => typeof node.props.accessibilityLabel === 'string' && node.props.accessibilityLabel.includes('records on this observed page'))).toHaveLength(0);
 });
+
+it('shows resume and retained worktree facts for the selected blocker only', async () => {
+  vi.useFakeTimers(); vi.setSystemTime(stamp); catalog();
+  host.readBlockers.mockResolvedValue(available({ repo, page: 1, hasNextPage: false, complete: true, records: [safeBlocker()] }));
+  host.readBlocker.mockResolvedValue(available(safeBlocker()));
+  host.explain.mockClear().mockResolvedValueOnce(available({ claim: null, attempts: [], resume: {
+    state: 'waiting', reasons: [{ code: 'checks_pending' }], keep: { worktree: true, pr_url: null },
+  } }));
+  const { renderer, settle } = await renderScreen();
+  expect(host.explain).not.toHaveBeenCalled();
+  await act(async () => renderer.root.findByProps({ accessibilityLabel: 'Inspect blocker 4' }).props.onPress()); await settle(); await settle();
+  expect(host.explain).toHaveBeenCalledWith({ deploymentId: 'demo', issue: 4 });
+  expect(JSON.stringify(renderer.toJSON())).toMatch(/waiting for checks.*worktree: present/is);
+});
