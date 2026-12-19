@@ -125,7 +125,9 @@ export function selectReports(repo: string, issue: number, raw: unknown[], trust
   if (stop) {
     // failure_report + stop_comment append the question before the help line;
     // question.py ends an automatic requeue with a question/answer pair.
-    const tail = unquoted(stop.comment.body, ['#']).trimEnd();
+    // comment_format.with_runner_marker appends a final paragraph on GitHub.
+    const tail = unquoted(stop.comment.body, ['#']).trimEnd()
+      .replace(/\n\n<!-- runner=[^>\n]+ -->$/, '');
     const automatic = stop.kind === 'requeued'
       ? tail.match(/\n(<!-- orbi:question:[^\n]*)\n(<!-- orbi:answer:[^\n]*)$/) : null;
     let source = stop.prefix.includes('<!-- orbi:question:') ? stop.prefix : automatic?.[1];

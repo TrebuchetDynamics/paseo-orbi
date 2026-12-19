@@ -675,7 +675,7 @@ it('shows the stop, automatic decision and unsupported version beside other evid
   const failure = `${prefix}<!-- orbi:comment=failure -->\n${block('failure', guidance.failure)}\n\nReadable stop\n\n`;
   const pending = await render(failure + block('question', question));
   for (const value of ['Which change?', 'pick_best', 'Fix', 'amend_requeue', 'close_all', 'No answer recorded']) expect(pending).toContain(value);
-  const auto = await render(`${prefix}<!-- orbi:comment=requeued -->\nAutomatic choice\n\n${block('question', question)}\n${block('answer', answer)}`);
+  const auto = await render(`${prefix}<!-- orbi:comment=requeued -->\nAutomatic choice\n\n${block('question', question)}\n${block('answer', answer)}\n\n<!-- runner=0.7.48 -->`);
   expect(auto).toContain('Answered by orbi: accept — Fix (amend_requeue)');
   const compact = await render(`${prefix}<!-- orbi:comment=requeued -->\n${block('question', question)}\n${block('answer', answer)}`);
   expect(compact).toContain('Answered by orbi: accept — Fix (amend_requeue)');

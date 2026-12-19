@@ -1338,6 +1338,7 @@ describe('stop decisions', () => {
     const token = block('question', question);
     const tail = `Readable question\n\n${token}\n\nNeed help? Join the Orbi community: https://t.me/+kJRTTpFGBRU0M2Y9`;
     expect(select([comment(1, stop + tail)]).question.status).toBe('available');
+    expect(select([comment(1, stop + tail + '\n\n<!-- runner=69e9cfe8 -->')]).question.status).toBe('available');
     expect(select([comment(1, stop + tail, 'attacker')]).question.status).toBe('missing');
     expect(select([comment(1, stop + `Example:\n${token}`)]).question.status).toBe('missing');
     expect(select([comment(1, stop + `${token}\n${token}`)]).question.status).toBe('invalid');
