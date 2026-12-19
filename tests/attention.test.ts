@@ -14,8 +14,10 @@ function failure(reason_code: string, state?: string) {
   const block = (name: string, data: unknown) => `<!-- orbi:${name}:v1 ${JSON.stringify(data)} -->`;
   const failure = block('failure', { schema: 1, outcome: 'blocked', reason_code, action_code: 'fix_ticket', retry_safe: false });
   const base = state ? block('base-ci-red', { schema: 1, state, base_branch: 'main', base_sha: 'a'.repeat(40), pr: 42, failing_checks: ['test'] }) : '';
+  const receipt = state === 'waiting' ? '\n\n<!-- orbi-base-ci-red-fix-issues scene=0123456789abcdef -->' : '';
+  const footer = '\n\nNeed help? Join the Orbi community: https://t.me/+kJRTTpFGBRU0M2Y9\n\n<!-- runner=69e9cfe8 -->';
   return [{ id: 1, updated_at: issue(1).updated_at, user: { login: 'publisher-canary' },
-    body: `<!-- orbi:run=86b57234 -->\n<!-- orbi:comment=failure -->\n${failure}\n${base}` }];
+    body: `<!-- orbi:run=86b57234 -->\n<!-- orbi:comment=failure -->\n${failure}${base ? `\n\nRepair instructions\n\n${base}${receipt}${footer}` : '\n'}` }];
 }
 const cleanups: (() => unknown)[] = [];
 afterEach(async () => {
