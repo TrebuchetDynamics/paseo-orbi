@@ -2,8 +2,8 @@ import { defineRpc } from '@getpaseo/plugin';
 import { z } from 'zod';
 import { DeploymentId, Problem, observationSchema } from './common';
 import { PrIdentity, Progress, Failure } from './issues';
-
-export const RunId = z.string().regex(/^[0-9a-f]{8}$/);
+import { RunId, StatusActivity } from './status';
+export { RunId };
 const issue = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 const sha = z.string().regex(/^[0-9a-f]{40}$/);
 export const SessionActivity = z.object({
@@ -13,16 +13,15 @@ export const SessionActivity = z.object({
 }).strict();
 export type SessionActivity = z.infer<typeof SessionActivity>;
 export const RunSummary = z.object({
-  deploymentId: DeploymentId, repo: z.string(), issue, runId: RunId,
+  deploymentId: DeploymentId, repo: z.string(), issue, runId: RunId.nullable(),
   membership: z.enum(['scope', 'history']), lifecycle: z.string().nullable(),
   stage: Progress.shape.step, failure: Failure.nullable(),
-  branch: z.string().max(256).nullable(), createdAt: z.iso.datetime().nullable(),
-  pushedHead: sha.nullable(), reviewedHead: sha.nullable(),
+  observations: z.array(StatusActivity),
   sessions: z.array(SessionActivity).max(16), problems: z.array(Problem),
 }).strict();
 export type RunSummary = z.infer<typeof RunSummary>;
 export const RunEvent = z.object({
-  at: z.iso.datetime(), event: z.enum(['run_start', 'run_end', 'worktree_cleaned', 'worktree_retained']), runId: RunId, issue,
+  at: z.iso.datetime(), event: z.enum(['run_start', 'run_end']), runId: RunId, issue,
 }).strict();
 export type RunEvent = z.infer<typeof RunEvent>;
 const Check = z.object({ name: z.string().max(1024), status: z.string(), conclusion: z.string().nullable(), url: z.string().nullable() }).strict();

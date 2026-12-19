@@ -2,15 +2,15 @@ import { test as base, expect, type Page, type WebSocketRoute } from '@playwrigh
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { join, dirname } from 'node:path';
 import { command, environment, sanitize, assertListenerOwned, type Identity } from '../harness';
+import { statusDocument } from '../../helpers/status';
 import { provenance, pngSize, sha256 } from '../evidence.mjs';
 
 export type LeaseHost = { initial: Identity; alias: string; profile: string; port: number; url: string; host: string; home: string; state: string; calls: string; env: NodeJS.ProcessEnv; cli: string; candidate: string; data: { authorization: string; entry: unknown } };
 export type Lease = { root: string; input: { output: string; sha: string }; hosts: LeaseHost[] };
 export async function state(host: LeaseHost, scenario: string) {
   const previous = JSON.parse(await readFile(host.state, 'utf8'));
-  await writeFile(host.state, JSON.stringify({ ...previous, scenario }));
-  const entry = host.data.entry as { repoDir: string };
-  await writeFile(join(entry.repoDir, '.orbi/health.json'), ['partial', 'unavailable', 'stale'].includes(scenario) ? '{}' : JSON.stringify({ runs: scenario === 'empty' ? [] : [{ repo: 'Example/project', issue: 42, run_id: '84360d31', outcome: 'pr_opened', fingerprint: 'synthetic', ts: Date.now() / 1000 }], last_pickup_ts: Date.now() / 1000, alerted: [] }));
+  const status = statusDocument('Example/project', scenario === 'empty' ? [] : [[42, '84360d31']]);
+  await writeFile(host.state, JSON.stringify({ ...previous, scenario, status }));
 }
 export const cli = async (host: LeaseHost, ...args: string[]) => {
   await assertListenerOwned(host);
@@ -116,7 +116,7 @@ export async function assertState(page: Page, view: string, scenario: string) {
   await expect(observation).toBeVisible();
   const stamps = feature.getByText(/Observed: .*Last success:/);
   await expect(view === 'issues' && scenario === 'partial' ? stamps.last() : stamps.first()).toBeVisible();
-  if (scenario === 'empty') await expect(page.getByText(view === 'fleet' ? 'No recorded runs in the validated health history.' : view === 'issues' ? 'No issues on this observed page.' : view === 'runs' ? 'No attributed runs in this observed scope.' : 'No blockers in the complete observed scope.', { exact: true })).toBeVisible();
+  if (scenario === 'empty') await expect(page.getByText(view === 'fleet' ? 'Active deliveries: 0' : view === 'issues' ? 'No issues on this observed page.' : view === 'runs' ? 'No attributed runs in this observed scope.' : 'No blockers in the complete observed scope.', { exact: true })).toBeVisible();
   if (scenario === 'available') await expect(page.getByText(view === 'fleet' ? /Configured capacity: 2/ : view === 'runs' ? /run 84360d31/ : new RegExp(`host-a synthetic issue ${view === 'blockers' ? 43 : 42}`)).first()).toBeVisible();
 }
 export async function capture(page: Page, lease: Lease, browserVersion: string, c: { id: string; view: string; theme: string; scenario: string; viewport: { width: number; height: number }; supplemental?: boolean }) {

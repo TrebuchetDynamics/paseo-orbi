@@ -9,6 +9,7 @@ import { createServer } from 'node:net';
 import { mkdtemp, mkdir, readFile, writeFile, realpath, lstat, readdir, rm, chmod, symlink, readlink, access, stat, rename } from 'node:fs/promises';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
+import { statusDocument } from '../helpers/status';
 import { fixture } from '../helpers/fixtures';
 
 const exec = promisify(execFile);
@@ -222,12 +223,17 @@ export async function prepareTelemetry(root: string, alias: string, profile: 're
   const guidance = JSON.parse(await readFile(new URL('../fixtures/blockers/guidance.json', import.meta.url), 'utf8'));
   const scene = join(data.repoDir, '.worktrees/orbi-Example-project-issue-42-84360d31');
   await mkdir(join(scene, '.orbi'), { recursive: true }); await mkdir(join(scene, '.pi-session'));
-  await writeFile(join(scene, '.orbi/run-state.json'), JSON.stringify({ repo: 'Example/project', issue: 42, run_id: '84360d31', branch: 'orbi/Example-project-issue-42', created_at: new Date().toISOString() }));
   await writeFile(join(scene, '.pi-session/one.jsonl'), [records.session, records.message].map(r => JSON.stringify(r)).join('\n') + '\n');
+  const bin = join(data.deployHome, '.orbi/bin');
+  await mkdir(bin, { recursive: true });
+  await writeFile(join(bin, 'orbi'), `#!${process.execPath}
+if (process.argv.slice(2).join(' ') !== 'status --json') process.exit(64);
+const data = JSON.parse(require('node:fs').readFileSync(${JSON.stringify(state)}, 'utf8'));
+if (['unavailable', 'stale'].includes(data.scenario)) process.exit(1);
+console.log(JSON.stringify(data.status));`, { mode: 0o700 });
   const setState = async (scenario: string) => {
-    await writeFile(state, JSON.stringify({ scenario, alias, records, guidance }));
-    await mkdir(join(data.repoDir, '.orbi'), { recursive: true });
-    await writeFile(join(data.repoDir, '.orbi/health.json'), ['unavailable', 'partial', 'stale'].includes(scenario) ? '{}' : JSON.stringify({ runs: scenario === 'empty' ? [] : [{ repo: 'Example/project', issue: 42, run_id: '84360d31', outcome: 'pr_opened', fingerprint: 'synthetic', ts: Date.now() / 1000 }], last_pickup_ts: Date.now() / 1000, alerted: [] }));
+    const status = statusDocument('Example/project', scenario === 'empty' ? [] : [[42, '84360d31']]);
+    await writeFile(state, JSON.stringify({ scenario, alias, records, guidance, status }));
   };
   await setState('available');
   return { data, registry, calls, state, setState };

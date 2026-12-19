@@ -118,8 +118,14 @@ function DeploymentDetail({ entry, connected, foreground, ...props }: Props & {
       const grouped = slots(data.units);
       return <View style={{ gap: 8 }}>
         <Text style={text}>Profile: {data.profile}</Text>
-        <Text style={text}>Configured capacity: {data.configuredCapacity}; Occupancy: unknown</Text>
-        <Text style={text}>Active deliveries: unknown</Text>
+        <Text style={text}>Configured capacity: {data.configuredCapacity}; Occupancy: {data.status ? `${data.status.slots.filter(slot => slot.held).length} of ${data.status.capacity}` : 'unknown'}</Text>
+        {data.status ? <View>
+          {data.status.slots.map(slot => <Text key={slot.slot} style={text}>Slot {slot.slot} · {slot.held ? `Held${slot.issue ? ` for #${slot.issue}` : ''}${slot.repo ? ` · ${slot.repo}` : ''}` : 'Free'}</Text>)}
+          <Text style={text}>Active deliveries: {data.status.active.length}</Text>
+          {data.status.active.map(row => <Text key={row.number} style={text}>#{row.number} {row.title} · {row.state}</Text>)}
+          <Text style={text}>Next ready: {data.status.ready ? `#${data.status.ready.number} ${data.status.ready.title}` : 'none'}</Text>
+          <Text style={text}>Last result: {data.status.result ? `#${data.status.result.number} ${data.status.result.title} · ${data.status.result.url}` : 'none'}</Text>
+        </View> : <Text style={text}>Status unavailable. Check orbi status --json, then Refresh.</Text>}
         {data.units.length > 0 && <Text style={text}>Worker and timer are separate units: a waiting timer does not guarantee that a worker starts or picks up an issue.</Text>}
         {grouped.ordered.map(({ key, slot, service, timer }) => {
           const timerFact = timerState(timer);
@@ -130,12 +136,6 @@ function DeploymentDetail({ entry, connected, foreground, ...props }: Props & {
           </View>;
         })}
         {grouped.unpaired.map(unit => <UnitDetail key={unit.id} unit={unit} style={text} />)}
-        <Text style={text}>Recorded health (not current service health)</Text>
-        {data.health === null ? <Text style={text}>Health unavailable. Ask the operator to check the health writer/file, then Refresh.</Text> : <View>
-          <Text style={text}>Last pickup: {data.health.lastPickupAt === null ? 'unavailable' : formatLocalTime(data.health.lastPickupAt)}</Text>
-          {data.health.recentRuns.length === 0 && <Text style={text}>No recorded runs in the validated health history.</Text>}
-          {data.health.recentRuns.map((run, i) => <Text key={i} style={text}>{run.repo} #{run.issue} · {run.runId} · Reported outcome: {run.outcome} · {formatLocalTime(run.at)}</Text>)}
-        </View>}
       </View>;
     }}</ObservationView>
     <Text style={text}>Effective Orbi settings</Text>

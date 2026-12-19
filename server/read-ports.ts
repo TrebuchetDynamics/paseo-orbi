@@ -2,6 +2,7 @@ import { constants } from 'node:fs';
 import { lstat, realpath, stat, open, opendir } from 'node:fs/promises';
 import { dirname, isAbsolute, normalize, relative, resolve, sep } from 'node:path';
 import { spawn, type ChildProcess } from 'node:child_process';
+import { StatusReader } from './status';
 import { OrbiCli, orbiFailure, policyExit } from './orbi-cli';
 import type { ConfigRepository, ValidatedDeployment } from './config';
 import { artifactNames, type ArtifactMetadata } from '../shared/blockers';
@@ -177,6 +178,7 @@ export class ReadPorts {
   // plugin instance, with its own 1000 ms budget and capacity hold.
   private readonly shortcuts = new WorkspaceShortcutInspector();
   readonly orbi: OrbiCli;
+  readonly status: StatusReader;
   constructor(private readonly repository: ConfigRepository) {
     this.orbi = new OrbiCli(repository, async (binary, args, orbi) => {
       try {
@@ -188,16 +190,9 @@ export class ReadPorts {
         return { source: 'orbi', code: code === 'read_failed' || code === 'unsafe_path' ? 'process_failed' : code };
       }
     });
+    this.status = new StatusReader(repository, this.orbi, () => this.clock());
   }
   clock() { return new Date(); }
-  async read(id: string, selector: 'health') {
-    this.assertActive();
-    const deployment = this.repository.resolve(id);
-    if (selector !== 'health') throw new ReadError('unsafe_path');
-    const result = await readBytes(deployment.repoDir, resolve(deployment.repoDir, '.orbi/health.json'), this.lifetime.signal);
-    this.assertActive();
-    return result;
-  }
   // Only these attributed selectors can reach worktree files. No path/cursor RPC.
   private tree(id: string, issue: number, runId: string) {
     this.assertActive();
@@ -236,10 +231,6 @@ export class ReadPorts {
     }, 200);
     return names.map(name => { const match = parse(name)!; return { issue: Number(match[1]), runId: match[2] }; });
   }
-  async runState(id: string, issue: number, runId: string) {
-    const tree = this.tree(id, issue, runId);
-    return readBytes(tree.root, resolve(tree.path, '.orbi/run-state.json'), this.lifetime.signal);
-  }
   async sessions(id: string, issue: number, runId: string) {
     const tree = this.tree(id, issue, runId);
     return this.names(tree.root, resolve(tree.path, '.pi-session'), (name, directory) => !directory && /^[A-Za-z0-9_.-]{1,200}\.jsonl$/.test(name), 16);
@@ -248,14 +239,6 @@ export class ReadPorts {
     const tree = this.tree(id, issue, runId);
     if (!/^[A-Za-z0-9_.-]{1,200}\.jsonl$/.test(name) || !Number.isSafeInteger(start) || start < 0 || !Number.isInteger(length) || length < 1 || length > FILE_LIMIT) throw new ReadError('unsafe_path');
     return await boundedOperation(lifetime => checkedFile(tree.root, resolve(tree.path, '.pi-session', name), false, lifetime, { start, length }), this.lifetime.signal) as { bytes: Buffer; size: number; identity: string; mtimeMs: number };
-  }
-  async stat(id: string, selector: 'health') {
-    this.assertActive();
-    const deployment = this.repository.resolve(id);
-    if (selector !== 'health') throw new ReadError('unsafe_path');
-    const result = await boundedFile(deployment.repoDir, resolve(deployment.repoDir, '.orbi/health.json'), true, this.lifetime.signal);
-    this.assertActive();
-    return result as { size: number; mtimeMs: number };
   }
   // Narrow metadata capability for one configured leaf: presence and type only.
   // No client path, no target read/follow/compare, no enumeration and no write.
