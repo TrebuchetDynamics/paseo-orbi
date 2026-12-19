@@ -57,7 +57,7 @@ export function waitGuidance(state: 'waiting' | 'resuming' | 'merged' | 'stale')
   }[state];
 }
 // Exclude progress targets, diagnostics, check names and arbitrary scene paths.
-export const BlockerReports = ReportSelection.pick({ selectedRunId: true, attribution: true, complete: true, failure: true, scene: true }).extend({
+export const BlockerReports = ReportSelection.pick({ selectedRunId: true, attribution: true, complete: true, failure: true, question: true, answer: true, scene: true }).extend({
   baseCi: z.discriminatedUnion('status', [
     z.object({ status: z.literal('available'), data: z.object({ state: z.enum(['waiting', 'resuming', 'merged', 'stale']), pr: z.number().int() }).strict(), attribution: ReportSelection.shape.attribution.unwrap() }).strict(),
     z.object({ status: z.enum(['missing', 'unsupported', 'invalid']), attribution: ReportSelection.shape.attribution }).strict(),

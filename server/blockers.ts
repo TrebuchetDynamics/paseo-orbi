@@ -10,7 +10,7 @@ function record(issue: IssueSummary, reports: ReportSelection): Blocker {
   const base = reports.baseCi;
   return { issue, attention: attention(issue), reports: {
     selectedRunId: reports.selectedRunId, attribution: reports.attribution, complete: reports.complete,
-    failure: reports.failure, scene: reports.scene,
+    failure: reports.failure, question: reports.question, answer: reports.answer, scene: reports.scene,
     baseCi: base.status === 'available' ? { ...base, data: { state: base.data.state, pr: base.data.pr } } : base,
   } };
 }
