@@ -243,10 +243,23 @@ it('looks up only trusted exact-repo PR identity and qualifies only checks for t
   for (const [check, state] of [
     [{ ...records.check, head_sha: 'b'.repeat(40) }, 'stale_head'],
     [{ ...records.check, status: 'in_progress', conclusion: null }, 'pending'],
-    [{ ...records.check, conclusion: 'failure' }, 'failed'],
     [{ ...records.check, head_sha: undefined }, 'missing'],
   ] as const) {
     f.setChecks([check]); expect((await f.reader.read(input)).data?.pr?.checksState).toBe(state);
+  }
+  for (const [conclusion, state] of [
+    ['success', 'passed'],
+    ['skipped', 'passed'],
+    ['neutral', 'passed'],
+    ['failure', 'failed'],
+    ['timed_out', 'failed'],
+    ['cancelled', 'failed'],
+    ['action_required', 'failed'],
+    ['startup_failure', 'failed'],
+    ['stale', 'failed'],
+  ] as const) {
+    f.setChecks([records.check, { ...records.check, id: records.check.id + 1, conclusion }]);
+    expect((await f.reader.read(input)).data?.pr?.checksState, conclusion).toBe(state);
   }
   // The documented notice conclusion must not reject the page as inaccessible.
   f.setChecks([{ ...records.check, conclusion: 'notice' }]);
