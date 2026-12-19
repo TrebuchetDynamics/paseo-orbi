@@ -475,6 +475,25 @@ it('navigation_params_preselect_history_and_open_only_an_observed_run_once', asy
   await press('Inspect run 42 22222222'); // an explicit selection still loads detail evidence
   expect(host.readRun).toHaveBeenCalledTimes(2);
 
+  const partial = { ...observation([]), state: 'partial', lastSuccessfulAt: null, problems: [{ source: 'github', code: 'network_failed' }] };
+  host.readRun.mockClear();
+  host.readRuns.mockResolvedValueOnce(partial);
+  await mount({ deploymentId: 'demo', issue: '42', runId: '22222222' });
+  expect(visible()).toContain('github: network_failed');
+  expect(visible()).not.toContain('Requested run');
+  expect(host.readRun).not.toHaveBeenCalled();
+  await act(async () => { await vi.advanceTimersByTimeAsync(30001); });
+  await settle(); await settle();
+  expect(host.readRun).toHaveBeenCalledTimes(1);
+  expect(visible()).toContain('Detail evidence — loaded only on selection');
+
+  host.readRun.mockClear();
+  host.readRuns.mockResolvedValueOnce({ ...partial, data: [{ ...row, membership: 'history' }] });
+  await mount({ deploymentId: 'demo', issue: '42', runId: '22222222' });
+  expect(visible()).toContain('github: network_failed');
+  expect(host.readRun).toHaveBeenCalledTimes(1);
+  expect(visible()).toContain('Detail evidence — loaded only on selection');
+
   // Absent or invalid params render today's Runs screen and select nothing.
   host.readRun.mockClear();
   for (const params of [

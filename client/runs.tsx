@@ -58,10 +58,12 @@ export function Runs(props: Props) {
   const observed = query.observation?.data;
   useEffect(() => {
     if (!pending || !observed) return;
+    const found = observed.some(row => row.issue === pending.issue && row.runId === pending.runId);
+    if (!found && query.observation?.state !== 'available') return;
     setPending(null);
-    if (observed.some(row => row.issue === pending.issue && row.runId === pending.runId)) select(pending);
+    if (found) select(pending);
     else setUnobserved(pending);
-  }, [pending, observed]);
+  }, [pending, observed, query.observation?.state]);
   const text = { color: props.theme.colors.foreground };
   const valid = /^[1-9][0-9]*$/.test(issueText) && Number.isSafeInteger(Number(issueText));
   return <View style={{ gap: 12 }}>
