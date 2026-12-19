@@ -26,6 +26,8 @@ export const reasonText = {
   credential_missing: 'Missing or rejected credential reported. The operator repairs credentials externally; this plugin does not validate them.',
   provider_quota: 'Provider quota exhausted. Wait for the provider quota window outside this plugin.',
   base_branch_missing: 'Configured base branch is missing. The operator repairs repository/configuration externally.',
+  base_branch_changed: 'The repository base branch changed. Check the delivery target.',
+  pr_body_fixes_missing: 'The PR body is missing the closing reference to the source issue.',
   base_ci_red: 'Base CI is red. Repair belongs to the base, not a plain requeue of this delivery. Orbi owns same-run recovery.',
   checks_permission_missing: 'Check-read permission is missing. An installation owner approves permissions externally; Orbi can then resume.',
   release_failed: 'The release failed. Inspect the release failure externally.',

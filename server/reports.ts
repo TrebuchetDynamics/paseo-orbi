@@ -3,7 +3,7 @@ import { Progress, Failure, StopAction, StopQuestion, Answer, Scene, BaseCi, Rec
 
 // Contracts checked against Orbi v0.7.48: public-contracts, journal, progress_summary,
 // comment_kind, failure, scene, base_ci_red and delivery_comment. No prose fallback.
-export const Comment = z.object({ id: z.number().int().positive(), updated_at: z.iso.datetime(), user: z.object({ login: z.string() }), body: z.string() });
+export const Comment = z.object({ html_url: z.string().optional(), id: z.number().int().positive(), updated_at: z.iso.datetime(), user: z.object({ login: z.string() }), body: z.string() });
 export type Comment = z.infer<typeof Comment>;
 const RunId = z.string().regex(/^[0-9a-f]{8}$/);
 const SceneInput = z.object({ schema: z.literal(1), run_id: RunId, base_branch: z.string().min(1), base_sha: z.string().min(1), pr_url: z.string().min(1), external: z.string(), review_round: z.number().int().nonnegative(), base_advance_round: z.number().int().nonnegative().optional(), verdict_head_unknown_round: z.number().int().nonnegative().optional() }).strict();
@@ -27,8 +27,9 @@ const QuestionInput = z.strictObject({
     z.strictObject({ ...prompt, kind: z.literal('text').optional() }),
   ]),
 }).transform(({ decision_class, question: q }) => ({
-  decision_class, id: q.id, question: q.question,
-  options: 'options' in q ? q.options.map(({ label, action }) => ({ label, action })) : [],
+  decision_class, id: q.id, summary: q.summary, question: q.question, details: q.details,
+  kind: q.kind ?? ('options' in q ? 'choice' as const : 'text' as const),
+  options: 'options' in q ? q.options.map(({ url, ...option }) => option) : [],
   action: 'action' in q ? q.action : undefined,
 }));
 const AnswerInput = Answer.extend({ reason: Text.optional() }).transform(({ q, action, value, by }) => ({ q, action, value, by }));
@@ -76,7 +77,7 @@ function formal(comment: Comment): Formal | null {
 }
 export function selectReports(repo: string, issue: number, raw: unknown[], trusted: readonly string[], complete: boolean): ReportSelection {
   const missing = () => ({ status: 'missing' as const, attribution: null });
-  const result: ReportSelection = { selectedRunId: null, attribution: null, complete, problems: complete ? [] : [{ source: 'github', code: 'incomplete' }], progress: missing(), failure: missing(), question: missing(), answer: missing(), scene: missing(), baseCi: missing(), mergedReceipt: missing(), prIdentity: { status: 'missing' } };
+  const result: ReportSelection = { selectedRunId: null, attribution: null, complete, problems: complete ? [] : [{ source: 'github', code: 'incomplete' }], progress: missing(), failure: missing(), question: missing(), questionUrl: null, answer: missing(), scene: missing(), baseCi: missing(), mergedReceipt: missing(), prIdentity: { status: 'missing' } };
   // Initial incomplete reads cannot establish a current run.
   if (!complete) return result;
   const records = raw.flatMap(value => {
@@ -139,6 +140,7 @@ export function selectReports(repo: string, issue: number, raw: unknown[], trust
     const question = source ? parseBlock('question', QuestionInput, stop, source) : missing();
     result.question = question;
     if (question.status === 'available') {
+      result.questionUrl = stop.comment.html_url ?? null;
       for (const r of records) {
         if (r.run && r.run !== stop.run) continue;
         const reply = r === stop ? automatic?.[2] : r.kind === null ? r.prefix : undefined;

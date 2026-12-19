@@ -38,6 +38,9 @@ it('uses every status observation for the configured repo without guessing an un
   observed.observations.push({ ...observed.observations[0], session_id: 'other-session' });
   document.repositories.unshift(statusDocument('Other/repo', [[162, 'ffffffff']]).repositories[0]);
   vi.mocked(f.ports.orbi.run).mockResolvedValueOnce({ ok: true, data: document });
+  const status = await f.ports.status.read('demo');
+  expect(status.data).toMatchObject({ base: document.repositories[1].base, confirmed: null, active: [observed, unobserved] });
+  expect(JSON.stringify(status)).not.toContain('pid');
   const result = runsList.output.parse(await f.reader.list({ deploymentId: 'demo' }));
   expect(result.data).toMatchObject([
     { issue: 162, runId: 'c7aa0bbb', observations: observed.observations },

@@ -9,6 +9,8 @@ import { issuesList, issuesGet, issuesExplain, Explanation } from './shared/issu
 import { runsList, runsRead } from './shared/runs';
 import { RunsReader } from './server/runs';
 import { blockersList, blockersRead } from './shared/blockers';
+import { attentionList } from './shared/attention';
+import { AttentionReader } from './server/attention';
 import { BlockersReader } from './server/blockers';
 import { servicesInventory } from './shared/services';
 import { servicesControl } from './shared/service-control';
@@ -33,6 +35,8 @@ export default function contribute(server: PluginServerContext) {
   const github = Promise.all([repository, ports]).then(([config, reads]) => new GitHubReader(config, reads));
   const runs = Promise.all([repository, ports, github]).then(([config, reads, reports]) => new RunsReader(config, reads, reports));
   const blockers = Promise.all([repository, github, ports]).then(([config, reader, reads]) => new BlockersReader(config, reader, reads));
+  const attention = Promise.all([github, ports]).then(([reader, reads]) => new AttentionReader(reader, () => reads.clock()));
+  server.handle(attentionList, async input => (await attention).list(input));
   server.handle(blockersList, async input => (await blockers).list(input));
   server.handle(blockersRead, async input => (await blockers).read(input));
   server.handle(deploymentsList, async () => (await repository).catalog());

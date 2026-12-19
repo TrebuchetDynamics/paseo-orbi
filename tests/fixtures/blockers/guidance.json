@@ -7,6 +7,8 @@
     "credential_missing": "Missing or rejected credential reported",
     "provider_quota": "Provider quota exhausted",
     "base_branch_missing": "Configured base branch is missing",
+    "base_branch_changed": "repository base branch changed",
+    "pr_body_fixes_missing": "PR body is missing the closing reference",
     "base_ci_red": "Repair belongs to the base",
     "checks_permission_missing": "installation owner approves permissions externally",
     "release_failed": "Inspect the release failure externally",
