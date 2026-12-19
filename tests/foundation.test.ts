@@ -585,7 +585,7 @@ describe('bounded_reads_and_lifecycle client', () => {
   let current!: ReturnType<typeof useObservationQuery<Value>>;
   function Harness(options: Options) {
     current = useObservationQuery(options);
-    return React.createElement(ObservationView<Value>, { ...current, theme: props.theme, children: data => data.value });
+    return React.createElement(ObservationView<Value>, { ...current, connected: options.connected, foreground: options.foreground, theme: props.theme, children: data => data.value });
   }
   function success(value: string): Observation<Value> {
     const now = new Date().toISOString();
@@ -627,7 +627,8 @@ describe('bounded_reads_and_lifecycle client', () => {
     // A selected-host disconnect and backgrounding disable the real control;
     // direct callers also retain the hook's defensive no-read guard.
     await update(false, true); gate(true, false);
-    expect(status('Stale').children).toEqual(['Stale']);
+    expect(current.observation?.state).toBe('stale');
+    expect(status('Offline').children).toEqual(['Offline']);
     expect(alert().children).toEqual([]); // Offline is not a backend failure.
     await activate(); await act(async () => { await current.refresh(); });
     await update(true, false); gate(true, false);

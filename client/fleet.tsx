@@ -88,7 +88,7 @@ function DeploymentDetail({ entry, connected, foreground, ...props }: Props & {
   });
   const text = { color: props.theme.colors.foreground };
   return <View testID={`orbi-deployment-${entry.id}`} style={{ gap: 8 }}>
-    <ObservationView {...query} theme={props.theme}>{data => {
+    <ObservationView connected={connected} foreground={foreground} {...query} theme={props.theme}>{data => {
       const grouped = slots(data.units);
       return <View style={{ gap: 8 }}>
         <Text style={text}>Profile: {data.profile}</Text>

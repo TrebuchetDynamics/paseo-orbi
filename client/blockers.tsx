@@ -76,7 +76,7 @@ export function Blockers(props: Props) {
     <Text style={text} accessibilityRole="link" onPress={() => { void Linking.openURL(failureSchemaSourceUrl).catch(() => undefined); }}>Failure schema source (pinned v1)</Text>
     <TextInput accessibilityLabel="Issue number to inspect" value={issueText} onChangeText={setIssueText} keyboardType="number-pad" style={{ ...text, borderColor: props.theme.colors.foreground, borderWidth: 1 }} />
     <Pressable accessibilityRole="button" accessibilityLabel="Inspect issue by number" disabled={!lookup} onPress={() => { if (lookup) select(Number(issueText)); }}><Text style={text}>Inspect issue</Text></Pressable>
-    <ObservationView {...query} theme={props.theme} repair>{data => <View style={{ gap: 12 }}>
+    <ObservationView connected={props.connected} foreground={props.foreground} {...query} theme={props.theme} repair>{data => <View style={{ gap: 12 }}>
       <Text style={text}>{data.repo} — Blockers page {data.page}; scope {data.complete ? 'complete' : 'incomplete / retained membership'}</Text>
       {data.records.length === 0 && <Text style={text}>{data.complete ? data.page === 1 ? 'No blockers in the complete observed scope.' : 'No blockers on this page.' : 'Blocker membership unavailable; not an empty success.'}</Text>}
       {data.records.length > 0 && <AttentionSummary records={data.records} complete={data.complete} theme={props.theme} />}
@@ -89,7 +89,7 @@ export function Blockers(props: Props) {
     </View>}</ObservationView>
     {selected !== null && <View style={{ gap: 8 }}>
       <Text style={text}>Issue #{selected} — looked-up evidence; not blocker-scope membership or a page candidate claim.</Text>
-      <ObservationView {...detail} theme={props.theme} repair>{data => <BlockerEvidence data={data} theme={props.theme} deploymentId={props.deploymentId} openScreen={props.openScreen} />}</ObservationView>
+      <ObservationView connected={props.connected} foreground={props.foreground} {...detail} theme={props.theme} repair>{data => <BlockerEvidence data={data} theme={props.theme} deploymentId={props.deploymentId} openScreen={props.openScreen} />}</ObservationView>
     </View>}
   </View>;
 }
