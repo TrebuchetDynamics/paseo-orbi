@@ -1,7 +1,7 @@
 import { defineRpc } from '@getpaseo/plugin';
 import { z } from 'zod';
 import { DeploymentId, observationSchema } from './common';
-import { IssueSummary, ReportSelection, type ReportSelection as Reports } from './issues';
+import { IssueSummary, ReportSelection } from './issues';
 
 export const blockerLabels = ['ai-blocked', 'ai-needs-detail', 'ai-awaiting-merge', 'ai-fix-needed'] as const;
 export function attention(issue: Pick<z.infer<typeof IssueSummary>, 'githubState' | 'labels' | 'state'>) {
@@ -18,38 +18,7 @@ export const attentionText = {
   github_terminal: 'GitHub is terminal or reports merged; retained failure metadata is historical, not current execution.',
   not_candidate: 'No current blocker label observed. Retained reports are not proof of a current blocker.',
 } as const;
-export const reasonText = {
-  github_transient: 'GitHub transient failure reported. The operator can assess GitHub availability before considering recovery.',
-  tests_failed: 'Tests failed (legacy reported reason). The operator should inspect the code/ticket and CI evidence externally.',
-  review_budget_exhausted: 'Review budget exhausted. A human must decide how to proceed.',
-  human_decision_required: 'A human decision or external precondition is required.',
-  credential_missing: 'Missing or rejected credential reported. The operator repairs credentials externally; this plugin does not validate them.',
-  provider_quota: 'Provider quota exhausted. Wait for the provider quota window outside this plugin.',
-  base_branch_missing: 'Configured base branch is missing. The operator repairs repository/configuration externally.',
-  base_branch_changed: 'The repository base branch changed. Check the delivery target.',
-  pr_body_fixes_missing: 'The PR body is missing the closing reference to the source issue.',
-  base_ci_red: 'Base CI is red. Repair belongs to the base, not a plain requeue of this delivery. Orbi owns same-run recovery.',
-  checks_permission_missing: 'Check-read permission is missing. An installation owner approves permissions externally; Orbi can then resume.',
-  release_failed: 'The release failed. Inspect the release failure externally.',
-  no_commit_delivered: 'The task delivered no commit. Review the ticket and expected delivery externally.',
-  no_file_change: 'The task delivered commits but no file change. Review the expected changes externally.',
-  provider_balance: 'Reported reason provider_balance: the model provider account has no balance.',
-  attachment_unavailable: 'Reported reason attachment_unavailable: an Issue attachment could not be read.',
-  unclassified: 'Unclassified failure. An operator must investigate externally; no diagnostic prose is interpreted.',
-} as const;
-export const actionText = {
-  requeue: 'Reported action requeue: only Orbi/operator may decide whether to requeue externally.',
-  fix_ticket: 'Reported action fix_ticket: operator assesses and repairs code/ticket externally.',
-  decide: 'Reported action decide: a human decides the next step externally.',
-  check_credentials: 'Reported action check_credentials: operator checks/repairs credentials externally.',
-  wait_quota: 'Reported action wait_quota: wait for the provider quota window externally.',
-  top_up_balance: 'Reported action top_up_balance: operator tops up the provider account externally.',
-} as const;
-export function failureGuidance(failure: Reports['failure']): string {
-  if (failure.status !== 'available') return `Failure metadata ${failure.status}. Reason, action and retry safety are unknown; ask the operator for formal evidence. No prose fallback.`;
-  const f = failure.data;
-  return `Reported outcome ${f.outcome}. ${reasonText[f.reason_code]} ${actionText[f.action_code]} Reported retry_safe=${f.retry_safe}: metadata, never permission to retry.`;
-}
+export { failureGuidance } from './copy';
 export function waitGuidance(state: 'waiting' | 'resuming' | 'merged' | 'stale'): string {
   return {
     waiting: 'Base CI waiting: reported wait for base repair; Orbi owns recovery.',

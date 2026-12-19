@@ -3,6 +3,7 @@ import { AppState, Text, View } from 'react-native';
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import type { PluginHostProps } from '@getpaseo/plugin/client';
 import type { Observation, Problem } from '../shared/common';
+import { statusWord } from '../shared/copy';
 import { ActionButton } from './action-button';
 import { formatLocalTime } from './time';
 
@@ -58,15 +59,7 @@ const readingWord = (data: unknown): PayloadReading | null => {
 // only it may publish a count, and only a complete one may publish absence.
 export const readingEvidence = (state: unknown) => state === 'complete' || state === 'partial';
 
-// The one readable word set for evidence freshness on every screen. The claim
-// decides the state; this only names it for an operator. `reach` is whether the
-// host is connected at all: a disconnected host is Offline whatever evidence it
-// retained.
-const statusWords: Record<ClaimState, string> = {
-  available: 'Current', complete: 'Current', partial: 'Partial', stale: 'Stale',
-  unavailable: 'Unavailable', loading: 'Loading', off: 'Off',
-};
-export const statusWord = (state: ClaimState, reach = true) => reach ? statusWords[state] : 'Offline';
+export { statusWord };
 
 export function claimOf(observation: Observation<unknown> | undefined, reach: Reach): Claim {
   const envelope = observation?.state ?? null;
