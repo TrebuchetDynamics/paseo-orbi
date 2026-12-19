@@ -152,7 +152,7 @@ export class RunsReader {
     if (pr.checks.records.some(c => !c.head_sha)) return 'missing';
     if (pr.checks.records.some(c => c.head_sha !== pr.head)) return 'stale_head';
     if (pr.checks.records.some(c => c.status !== 'completed' || c.conclusion === null)) return 'pending';
-    return pr.checks.records.every(c => c.conclusion === 'success') ? 'passed' : 'failed';
+    return pr.checks.records.every(c => c.conclusion === 'success' || c.conclusion === 'skipped' || c.conclusion === 'neutral') ? 'passed' : 'failed';
   }
   async read(input: { deploymentId: string; issue: number; runId: string }): Promise<Observation<RunDetails>> {
     const { deploymentId: id, issue, runId } = input, deployment = this.repository.resolve(id);
