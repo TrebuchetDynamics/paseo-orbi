@@ -189,6 +189,10 @@ describe('package_and_registration boundaries', () => {
     for (const file of modules) {
       const source = ts.createSourceFile(file, read(file), ts.ScriptTarget.Latest, true);
       function visit(node: ts.Node) {
+        if (ts.isExportDeclaration(node) && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) {
+          const name = node.moduleSpecifier.text;
+          expect(name.startsWith('node:') || name.startsWith('@getpaseo/plugin'), `${file}: no capability re-export from ${name}`).toBe(false);
+        }
         if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier) && !node.importClause?.isTypeOnly) {
           const name = node.moduleSpecifier.text;
           if (name.startsWith('node:') || ['@getpaseo/plugin/server', '@getpaseo/plugin/client', '@getpaseo/plugin'].includes(name)) {
