@@ -99,18 +99,18 @@ export function useForeground() {
 }
 export function useObservationQuery<T>(options: {
   hostId: string; deploymentId: string; selector: string; connected: boolean; foreground: boolean;
-  read: () => Promise<Observation<T>>; poll?: boolean;
+  read: () => Promise<Observation<T>>; poll?: boolean | 'manual';
   retainData?: (previous: T, unavailable: T) => T;
 }) {
   const client = useQueryClient();
   const key = ['paseo-orbi', options.hostId, options.deploymentId, options.selector] as const;
   const enabled = options.connected && options.foreground;
   const query = useQuery({
-    // Detail evidence is selection/manual-only: becoming enabled again must not
-    // silently reload it. A fresh mount is an explicit selection, even if cached.
-    queryKey: key, enabled, retry: false, staleTime: options.poll === false ? Infinity : 30000, gcTime: 60000,
+    // poll: false treats mount as selection. Manual reads require an explicit
+    // refresh even on first mount, reconnect or return to the foreground.
+    queryKey: key, enabled: enabled && options.poll !== 'manual', retry: false, staleTime: options.poll === false ? Infinity : 30000, gcTime: 60000,
     refetchOnMount: options.poll === false ? 'always' : true,
-    refetchInterval: enabled && options.poll !== false ? 30000 : false, refetchIntervalInBackground: false,
+    refetchInterval: enabled && (options.poll ?? true) === true ? 30000 : false, refetchIntervalInBackground: false,
     refetchOnWindowFocus: false, refetchOnReconnect: false,
     queryFn: async ({ signal }): Promise<Observation<T>> => {
       const previous = client.getQueryData<Observation<T>>(key);
@@ -165,7 +165,7 @@ export function useObservationQuery<T>(options: {
 
 export function ObservationView<T>({ connected, foreground, observation, refreshing, canRefresh, refresh, theme, refreshLabel = 'Refresh', repair = false, children }: Reach & {
   observation?: Observation<T>; refreshing: boolean; canRefresh: boolean; refresh: () => unknown;
-  theme: PluginHostProps['theme']; refreshLabel?: string;
+  theme: PluginHostProps['theme']; refreshLabel?: string | null;
   // Opt in only where a reported problem has an operator repair step to show.
   repair?: boolean; children: (data: T) => React.ReactNode;
 }) {
@@ -180,7 +180,7 @@ export function ObservationView<T>({ connected, foreground, observation, refresh
     <Text accessibilityRole="alert" style={text}>{problems}</Text>
     {repairs.map((sentence, index) => <Text key={index} style={text}>{sentence}</Text>)}
     {observation?.data != null && children(observation.data)}
-    <ActionButton label={refreshing ? 'Refreshing' : 'Refresh'} accessibilityName={refreshLabel}
-      disabled={!canRefresh} busy={refreshing} theme={theme} onPress={() => { void refresh(); }} />
+    {refreshLabel !== null && <ActionButton label={refreshing ? 'Refreshing' : 'Refresh'} accessibilityName={refreshLabel}
+      disabled={!canRefresh} busy={refreshing} theme={theme} onPress={() => { void refresh(); }} />}
   </View>;
 }

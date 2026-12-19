@@ -1,0 +1,9 @@
+{
+  "version": 3, "repo": "Example/project",
+  "issue": { "number": 4, "title": "Example", "url": "https://github.com/Example/project/issues/4", "state": "open", "labels": ["ai-ready"] },
+  "claim": { "claimable": false, "reasons": [{ "code": "blocked_by", "issues": [12] }] }, "resume": null,
+  "attempts": [
+    { "by": "alice", "run_id": "11111111", "started_at": "2026-11-01T00:00:00Z", "ended": "failed", "reason_code": "checks_failed", "pr_url": "https://github.com/Example/project/pull/15", "review_rounds": null },
+    { "by": "bob", "run_id": "22222222", "started_at": "2026-11-02T00:00:00Z", "ended": "merged", "reason_code": null, "pr_url": "https://github.com/Example/project/pull/16", "review_rounds": 2 }
+  ]
+}
