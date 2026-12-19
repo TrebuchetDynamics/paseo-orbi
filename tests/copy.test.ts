@@ -22,6 +22,7 @@ it('explains every documented reason, action and decision in plain sentences', (
   expect(actionText('top_up_balance')).toBe('Top up the model provider account.');
   expect(explainReasonText({ code: 'scene_foo' })).toBe('Orbi cannot resume from the saved state.');
   expect(explainReasonText('scene_human_review_wait')).toMatch(/human review/i);
+  expect(explainReasonText('epic_not_claimed')).toContain('Orbi skips epics');
 });
 
 it('names all label roles and progress stages', () => {

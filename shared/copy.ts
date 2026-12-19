@@ -63,7 +63,7 @@ const reasons = {
   in_delivery: 'Delivery has already started.',
   outside_active_milestone: 'This issue is outside the active milestone.',
   held_by_live_runner: 'A worker is already handling this issue.',
-  epic_not_claimed: 'No worker has picked up the epic yet.',
+  epic_not_claimed: 'Orbi skips epics because they only group related issues.',
   release_milestone_incomplete: 'The release milestone still has open issues.',
   blocked_by: 'Other issues must be resolved first.',
   no_local_run_state: 'This host has no working copy for the run.',
