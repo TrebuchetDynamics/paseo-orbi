@@ -1034,6 +1034,25 @@ describe('operator-authorized service controls on the diagnostic view', () => {
     expect(text(renderer)).toContain('Start succeeded · Slot 1 · Running');
   });
 
+  it('rereads services after a successful start and shows the new slot state', async () => {
+    host.readCatalog.mockResolvedValue(catalog([controlled]));
+    host.readInventory.mockResolvedValue(hostA);
+    host.readControl.mockResolvedValue(answer());
+    const { renderer, press } = await render();
+    await openActions(press);
+    await press('Start slot 1');
+    expect(text(renderer)).toContain('Slot 1 · Worker idle · Timer waiting');
+    expect(host.readInventory).toHaveBeenCalledTimes(1);
+    host.readInventory.mockResolvedValue(inventory({ state: 'complete', groups: [
+      family('orbi-demo', 'matched', 'demo', [
+        unit('orbi-demo@1.service', 'service', 'active', 'running'), unit('orbi-demo@1.timer', 'timer', 'active', 'waiting'),
+      ]),
+    ] }));
+    await press('Confirm start slot 1');
+    expect(host.readInventory).toHaveBeenCalledTimes(2);
+    expect(text(renderer)).toContain('Slot 1 · Worker running · Timer waiting');
+  });
+
   it('names the operator\'s restart command, not the plugin, as the guard for an active slot', async () => {
     host.readCatalog.mockResolvedValue(catalog([controlled]));
     host.readInventory.mockResolvedValue(hostA);
@@ -1087,6 +1106,7 @@ describe('operator-authorized service controls on the diagnostic view', () => {
     await press('Confirm start slot 1');
     expect(text(renderer)).toContain(copy);
     expect(host.readControl).toHaveBeenCalledTimes(1);
+    expect(host.readInventory).toHaveBeenCalledTimes(1);
   });
 
   it('treats a failed transport as unknown and never retries it automatically', async () => {
@@ -1103,6 +1123,7 @@ describe('operator-authorized service controls on the diagnostic view', () => {
     expect(page).not.toContain('SECRET');
     expect(page).not.toContain('succeeded');
     expect(host.readControl).toHaveBeenCalledTimes(1);
+    expect(host.readInventory).toHaveBeenCalledTimes(1);
   });
 
   it('never publishes a pending result or action into another host', async () => {

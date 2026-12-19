@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { PluginClientContext, PluginHostProps } from '@getpaseo/plugin/client';
 import { useRpc } from '@getpaseo/plugin/client';
+import { useQueryClient } from '@tanstack/react-query';
 import { Text, View } from 'react-native';
 import type { ControlAction, DeploymentCatalog, Observation } from '../shared/common';
 import { servicesInventory, type InventoryGroup, type InventoryUnit, type ServiceInventory } from '../shared/services';
@@ -240,6 +241,7 @@ function FamilyActions({ hostId, hostLabel, entry, group, theme, stale }: {
   const text = { color: theme.colors.foreground };
   const secondary = { ...text, fontSize: 12 };
   const call = useRpc(servicesControl);
+  const queryClient = useQueryClient();
   const controls = entry.controls;
   const slots = controls === null ? [] : controlSlots(group, controls.slots);
   const [open, setOpen] = useState(false);
@@ -267,6 +269,9 @@ function FamilyActions({ hostId, hostLabel, entry, group, theme, stale }: {
     setSending({ action, slot });
     try {
       const result = await call({ deploymentId: entry.id, slot, action });
+      if (result.outcome === 'succeeded') {
+        void queryClient.invalidateQueries({ queryKey: ['paseo-orbi', hostId, 'host', 'services.inventory'], exact: true });
+      }
       if (!mounted.current) return;
       setFeedback({ action, slot, outcome: result.outcome, reason: result.reason, observed: result.observed, transport: false });
       setConfirming(null);
