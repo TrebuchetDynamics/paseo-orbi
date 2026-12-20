@@ -55,15 +55,16 @@ it('four_views_read_only_journey', async () => {
       for (const name of ['test.log', 'plan.md', 'verify.md']) await writeFile(join(scene, '.orbi', name), 'ARTIFACT_SECRET_CANARY');
     }
   }
-  const cli = vi.spyOn(OrbiCli.prototype, 'run').mockImplementation(async (id, command) => command.kind === 'status'
+  let partial = true;
+  const cli = vi.spyOn(OrbiCli.prototype, 'run').mockImplementation(async (id, command) => command.kind === 'status' && !(partial && id === 'second')
     ? { ok: true, data: statusDocument(id === 'demo' ? 'Example/project' : 'Other/repository', [[42, '22222222'], [420, '33333333']]) }
     : { ok: false, problem: { source: 'orbi', code: 'process_failed' } });
   const before = await Promise.all([snapshot(a.root), snapshot(b.root)]);
-  let failed = false, malformed = false, partial = false;
+  let failed = false, malformed = false;
   // Inject only the external process/network port. Configuration, hash gate,
   // filesystem ports, adapters, registrations, schemas and QueryClient are real.
   const processPort = vi.spyOn(ReadPorts.prototype, 'process').mockImplementation(async (id, op) => {
-    if (failed || (partial && op.kind === 'systemctl-show' && op.slot === 2 && op.unit === 'timer')) throw new ReadError('process_failed');
+    if (failed) throw new ReadError('process_failed');
     const repo = id === 'demo' ? 'Example/project' : 'Other/repository';
     if (op.kind === 'systemctl-show') return 'LoadState=loaded\nActiveState=inactive\nSubState=dead\nUnitFileState=static\nResult=success\nExecMainStatus=0\nEnvironment=ENV_SECRET_CANARY\n';
     if (op.kind === 'journalctl') return JSON.stringify({ ...records.journal, MESSAGE: records.journal.MESSAGE.replace('Example/project', repo) }) + '\n';
@@ -95,6 +96,11 @@ it('four_views_read_only_journey', async () => {
   });
   const dispose = vi.spyOn(ReadPorts.prototype, 'dispose');
   discoveryHost(a.entry, { ...b.entry, id: 'second' });
+  vi.spyOn(ReadPorts.prototype, 'search').mockImplementation(async q => {
+    const items = q.includes('label:"ai-blocked"') ? [{ number: 4, title: 'Issue 4', state: 'open', updated_at: stamp,
+      labels: [{ name: 'ai-blocked' }], repository_url: 'https://api.github.com/repos/example/project' }] : [];
+    return response({ items, total_count: items.length, incomplete_results: false });
+  });
   const handlers = new Map<string, (input: unknown) => Promise<unknown>>();
   const transported: unknown[] = [];
   const stopServer = serverEntry({ handle: (contract: any, handler: any) => {
@@ -104,7 +110,7 @@ it('four_views_read_only_journey', async () => {
     });
   } } as PluginServerContext);
   cleanups.push(stopServer);
-  for (const [name, mock] of Object.entries({ 'deployments.list': host.readCatalog, 'services.inventory': host.readInventory, 'fleet.read': host.readFleet, 'attention.list': host.readAttention, 'deployments.config': host.readConfig, 'issues.list': host.readIssues, 'issues.get': host.readIssue, 'runs.list': host.readRuns, 'runs.read': host.readRun, 'blockers.list': host.readBlockers, 'blockers.read': host.readBlocker, 'workspace.shortcut': host.readShortcut })) {
+  for (const [name, mock] of Object.entries({ 'home.overview': host.readOverview, 'deployments.list': host.readCatalog, 'services.inventory': host.readInventory, 'fleet.read': host.readFleet, 'attention.list': host.readAttention, 'deployments.config': host.readConfig, 'issues.list': host.readIssues, 'issues.get': host.readIssue, 'runs.list': host.readRuns, 'runs.read': host.readRun, 'blockers.list': host.readBlockers, 'blockers.read': host.readBlocker, 'workspace.shortcut': host.readShortcut })) {
     mock.mockReset().mockImplementation(input => handlers.get(name)!(input));
   }
   const screens = new Map<string, React.ComponentType<PluginScreenProps>>();
@@ -135,19 +141,17 @@ it('four_views_read_only_journey', async () => {
   const press = async (label: string) => { await act(async () => renderer.root.findByProps({ accessibilityLabel: label }).props.onPress()); await settle(); };
   await settle();
   expect(cli).toHaveBeenCalledWith('demo', { kind: 'status' }, [1]);
-  expect(text()).toContain('Capacity: 2'); expect(text()).toContain('project ▾'); expect(text()).not.toContain('Other/repository');
+  expect(cli).toHaveBeenCalledWith('second', { kind: 'status' }, [1]);
   expect(host.readShortcut).not.toHaveBeenCalled();
   expect(text().startsWith('Home\nIssues\nServices\n')).toBe(true);
   expect(host.readInventory).toHaveBeenCalledTimes(1);
-  expect(text()).toContain('Repository: project (Example/project)');
-  expect(text()).toMatch(/Needs you[\s\S]*#4 Issue 4[\s\S]*Running now[\s\S]*Slot 1 · #42 Issue 42[\s\S]*Waiting[\s\S]*#420 Issue 420/);
-  expect(text()).toContain('Scheduler: Unknown');
-  expect(renderer.root.findAllByProps({ accessibilityLabel: 'View services' })).toHaveLength(1);
+  expect(text()).not.toMatch(/Capacity:|Scheduler:|▾|View services|Open on GitHub|Current/);
+  expect(text()).toMatch(/Needs you.*#4 Issue 4.*project · .*Running now.*#42 Issue 42.*project · slot 1.*repository · slot 1.*Repositories/s);
   expect(renderer.root.findAllByProps({ testID: 'orbi-host-services' })).toHaveLength(0);
-  partial = true;
-  await act(async () => { await vi.advanceTimersByTimeAsync(31000); }); await settle();
+  expect(text()).toContain('repository · slot 1 · working');
   expect(text()).toContain('Partial'); expect(text()).toContain("Couldn't read from the host.");
-  expect(text()).toContain('Slot 1 · #42 Issue 42'); partial = false;
+  expect(text()).toContain('project · slot 1'); partial = false;
+  await act(async () => { await vi.advanceTimersByTimeAsync(31000); }); await settle();
   await press('Issues'); expect(openScreen).toHaveBeenCalledWith({ screenId: 'issues', params: { deploymentId: 'demo' } });
   await act(async () => renderer.update(tree('issues'))); await settle();
   expect(text()).toContain('#42 Issue 42');
@@ -315,7 +319,7 @@ it('runs_without_linked_repositories_shows_one_runs_notice_and_reads_no_runs', a
     handlers.set(contract.name, async input => contract.output.parse(await handler(contract.input.parse(input))));
   } } as PluginServerContext);
   cleanups.push(stopServer);
-  for (const [name, mock] of Object.entries({ 'deployments.list': host.readCatalog, 'runs.list': host.readRuns, 'runs.read': host.readRun })) {
+  for (const [name, mock] of Object.entries({ 'home.overview': host.readOverview, 'deployments.list': host.readCatalog, 'runs.list': host.readRuns, 'runs.read': host.readRun })) {
     mock.mockReset().mockImplementation(input => handlers.get(name)!(input));
   }
   const screens = new Map<string, React.ComponentType<PluginScreenProps>>();
@@ -342,9 +346,9 @@ it('runs_without_linked_repositories_shows_one_runs_notice_and_reads_no_runs', a
   expect(shown()).not.toContain('Selected host:');
   expect(renderer.root.findAllByProps({ accessibilityLabel: 'Setup guide' })).toHaveLength(0);
   expect(renderer.root.findAll(node => node.props.accessibilityLabel?.startsWith('Select '))).toHaveLength(0);
-  // A confirmed unconfigured host reads no runs and offers no catalog Refresh.
+  // A confirmed unconfigured host reads no runs and offers just the Home refresh.
   expect(host.readRuns).not.toHaveBeenCalled(); expect(host.readRun).not.toHaveBeenCalled();
-  expect(renderer.root.findAllByProps({ accessibilityLabel: 'Refresh' })).toHaveLength(0);
+  expect(renderer.root.findAllByProps({ accessibilityLabel: 'Refresh' })).toHaveLength(1);
   expect(host.readCatalog).toHaveBeenCalledTimes(1);
   expect(visible()).not.toContain('SECRET_CANARY');
   await act(async () => renderer.unmount());

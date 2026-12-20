@@ -961,26 +961,18 @@ describe('host states and authority', () => {
     expect(host.readFleet).not.toHaveBeenCalled();
   });
 
-  it('polls status only on Home and scopes the scheduler to the selected repository', async () => {
+  it('keeps scheduler and per-repository reads off Home while preserving Issues navigation', async () => {
     host.readCatalog.mockResolvedValue(catalog([demo, second]));
-    host.readInventory.mockResolvedValue(inventory({ state: 'complete', groups: [
-      family('orbi-demo', 'matched', 'demo', [unit('orbi-demo@1.timer', 'timer', 'active', 'waiting')]),
-      family('orbi-second', 'matched', 'second', [unit('orbi-second@1.timer', 'timer', 'failed', 'failed')]),
-    ] }));
-    const { renderer, press, openScreen, switchTo } = await render({}, 'fleet');
-    expect(text(renderer)).toContain('Scheduler: Timer waiting');
-    expect(text(renderer)).not.toContain('Timer failed');
-    expect(host.readFleet.mock.calls.map(([input]) => input.deploymentId)).toEqual(['demo']);
-    await press('Select Demo');
-    await press('Second, Other/repository');
-    expect(openScreen).toHaveBeenCalledWith({ screenId: 'fleet', params: { deploymentId: 'second' } });
-    await switchTo('host-a', 'fleet', { deploymentId: 'second' });
-    expect(text(renderer)).toContain('Scheduler: Timer failed');
+    host.readOverview.mockReset();
+    const { renderer, press, openScreen, switchTo } = await render({ deploymentId: 'second' }, 'fleet');
+    expect(text(renderer)).not.toMatch(/Scheduler:|Timer waiting|Timer failed|▾/);
+    expect(host.readOverview).toHaveBeenCalledWith({});
     await press('Issues');
     expect(openScreen).toHaveBeenCalledWith({ screenId: 'issues', params: { deploymentId: 'second' } });
     await switchTo('host-a', 'services');
     await act(async () => { await vi.advanceTimersByTimeAsync(61000); }); await settle();
-    for (const read of [host.readFleet, host.readRuns]) expect(read.mock.calls.map(([input]) => input.deploymentId)).toEqual(['demo', 'second']);
+    expect(host.readOverview).toHaveBeenCalledTimes(1);
+    for (const read of [host.readFleet, host.readRuns]) expect(read).not.toHaveBeenCalled();
   });
 });
 

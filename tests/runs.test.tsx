@@ -371,11 +371,10 @@ it('unconfigured_runs_shows_one_runs_notice_and_guide_without_a_selector_or_read
   expect(text()).not.toContain('select a repository to browse');
   expect(text()).not.toContain('Selected host:');
   expect(renderer.root.findAll(node => node.props.accessibilityLabel === 'Setup guide')).toHaveLength(0);
-  // A confirmed unconfigured host never reads runs, and rereading startup
-  // configuration cannot repair it, so no catalog Refresh is offered either.
+  // Bare Runs links resolve to Home: one host refresh, no runs reads.
   expect(host.readRuns).not.toHaveBeenCalled(); expect(host.readRun).not.toHaveBeenCalled();
   expect(host.readFleet).not.toHaveBeenCalled();
-  expect(renderer.root.findAllByProps({ accessibilityLabel: 'Refresh' })).toHaveLength(0);
+  expect(renderer.root.findAllByProps({ accessibilityLabel: 'Refresh' })).toHaveLength(1);
   expect(host.readCatalog).toHaveBeenCalledTimes(1);
   await act(async () => renderer.unmount()); client.clear();
   expect(host.listeners.size).toBe(0); expect(vi.getTimerCount()).toBe(0);
@@ -430,7 +429,7 @@ it('runs_catalog_loading_invalid_rejected_and_unavailable_are_never_mislabeled_u
   expect(host.listeners.size).toBe(0); expect(vi.getTimerCount()).toBe(0);
 });
 
-it('configured_runs_uses_the_only_available_repository_with_or_without_a_link', async () => {
+it('bare runs links use the host overview and issue links use the selected repository', async () => {
   vi.useFakeTimers();
   host.hosts = [{ serverId: 'host-a', label: 'Host A', status: 'online' }];
   host.readCatalog.mockReset().mockResolvedValue({ state: 'configured', entries: [
@@ -452,15 +451,16 @@ it('configured_runs_uses_the_only_available_repository_with_or_without_a_link', 
   };
   cleanups.push(async () => { if (renderer) { await act(async () => renderer.unmount()); client.clear(); } });
   const text = () => renderer.root.findAllByType('Text' as any).map(node => node.children.join('')).join('\n');
+  host.readOverview.mockClear();
   await mount({});
   expect(text()).not.toContain('select a repository to browse');
-  expect(renderer.root.findAll(node => node.props.accessibilityLabel?.startsWith('Select '))).toHaveLength(1);
-  expect(host.readRuns).toHaveBeenCalledWith({ deploymentId: 'demo' });
-  host.readRuns.mockClear();
+  expect(renderer.root.findAll(node => node.props.accessibilityLabel?.startsWith('Select '))).toHaveLength(0);
+  expect(host.readOverview).toHaveBeenCalledWith({});
   await mount({ deploymentId: 'demo', runId: '22222222' });
   expect(text()).toContain('Needs you');
+  expect(host.readOverview).toHaveBeenCalledTimes(2);
+  expect(host.readRuns).not.toHaveBeenCalled();
   expect(host.readRun).not.toHaveBeenCalled();
-  host.readRuns.mockClear();
   // A valid issue deep link opens detail for that repository.
   await mount({ deploymentId: 'demo', issue: '42' });
   expect(text()).toContain('Issue #42');

@@ -7,7 +7,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { PluginScreenProps } from '@getpaseo/plugin/client';
 import { Shell } from '../client/shell';
 import type { DeploymentCatalog } from '../shared/common';
-import { statusDocument } from './helpers/status';
+import { Overview } from '../shared/overview';
+import { ActionButton } from '../client/action-button';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const stamp = '2026-11-19T18:00:00.000Z';
@@ -39,100 +40,33 @@ async function render(params: PluginScreenProps['params'] = {}, route = 'fleet')
   return { renderer, press, switchTo, openScreen };
 }
 const text = (renderer: ReactTestRenderer) => renderer.root.findAllByType('Text' as any).map(node => node.children.join('')).join('\n');
-const blocked = { number: 5, title: 'Deploy', url: `https://github.com/${repo}/issues/5`, label: 'ai-blocked', class: 'needs_you', failure: { reason_code: 'provider_balance' } };
-const observed = (data: unknown) => ({ state: 'available', observedAt: stamp, lastSuccessfulAt: stamp, problems: [], data });
-const doc = statusDocument(repo, [[162, 'c7aa0bbb'], [7, '12345678']]);
-const fleet = observed({ configuredCapacity: 2, status: { ...doc.repositories[0], slots: doc.slots } });
+const ok = { state: 'available', observedAt: stamp, problems: [] };
+const origin = { deploymentId: 'generator-tridi-1', repoLabel: 'generator-tridi' };
+const other = { deploymentId: 'arenaton-2', repoLabel: 'arenaton' };
+const question = { id: 'align', decision_class: 'authority', question: 'Which?', summary: 'Pick an aligner', kind: 'choice', options: [
+  { label: 'Use WhisperX', recommended: true, action: 'amend_requeue', description: 'Whisper', consequence: 'Requires GPU' },
+  { label: 'Use MFA', recommended: false, action: 'amend_requeue', description: 'CPU only' },
+] };
+const issue = { ...origin, class: 'needs_you', updatedAt: stamp, url: '', number: 255, title: 'Measure mark timing', answered: false, reason: { question, labelRole: 'blocked', failure: { reason_code: 'provider_balance', action_code: 'top_up_balance', retry_safe: false } } };
+const overview = Overview.parse({
+  sections: { needsYou: ok, merged: ok, queued: ok, running: ok },
+  needsYou: [issue, { ...issue, ...other, reason: { labelRole: 'needs_detail' } },
+    { ...issue, number: 256, reason: { labelRole: 'needs_detail', question: { ...question, kind: 'text', options: [] } } }],
+  running: [{ ...other, slot: 1, issue: { number: 599, title: 'Landing hero' } }, { ...origin, slot: 2 }],
+  merged: Array.from({ length: 10 }, (_, i) => ({ ...other, number: i + 1, title: 'Done', closedAt: '2026-11-19T16:00:00Z' })),
+  repos: [other, origin, ...Array.from({ length: 12 }, (_, i) => ({ deploymentId: `repo${i}`, repoLabel: `repo${i}` }))]
+    .map(({ deploymentId, repoLabel }, i) => ({ deploymentId, label: repoLabel, repo: `Example/${repoLabel}`,
+      needsYou: [1, 2][i] ?? 0, running: i < 2 ? 1 : 0, queued: i ? 0 : 2 })),
+});
 beforeEach(() => {
   vi.clearAllMocks();
   host.readCatalog.mockResolvedValue({ state: 'configured', entries: [demo], problems: [] });
-  host.readAttention.mockResolvedValue({ complete: true, records: [blocked], problems: [] });
-  host.readFleet.mockResolvedValue(fleet);
-  host.readConfig.mockResolvedValue({ keys: { dispatch_label: { value: 'ai-ready' }, max_concurrency: { value: 3 } } });
-  host.readRuns.mockResolvedValue(observed([{ issue: 7, stage: 'checks', sessions: [], observations: [] },
-    { issue: 162, stage: 'review', sessions: [], observations: [{ kind: 'read', at: '2026-11-19T17:58:00Z' }] }]));
-  host.readIssues.mockResolvedValue(observed({ records: Array.from({ length: 6 }, (_, i) => ({ number: 90 + i, title: 'Done' })) }));
+  host.readOverview.mockResolvedValue(overview);
 });
 const headings = (r: ReactTestRenderer) => r.root.findAllByProps({ accessibilityRole: 'header' }).map(node => node.children.join(''));
-it('prioritizes operator action and occupied slots, then waiting, ready, five merges and deployment', async () => {
-  const { renderer, press, openScreen, switchTo } = await render();
-  expect(headings(renderer)).toEqual(['Needs you', 'Running now', 'Waiting', 'Next up', 'Recently merged', 'Deployment']);
-  const page = text(renderer);
-  expect(page).toContain('#5 Deploy\nThe model provider account is out of funds.');
-  expect(page).toContain('Slot 1 · #162 Issue 162\nReview · Read 2 min ago');
-  expect(page).toContain('1 slot idle');
-  expect(page.match(/#162/g)).toHaveLength(1);
-  expect(page).toMatch(/Waiting\n#7 Issue 7\n.*checks/i);
-  expect(page).toContain('#163 Next');
-  expect(page).toContain('#94 Done'); expect(page).not.toContain('#95 Done');
-  expect(page).toContain('Capacity: 3'); expect(page).toContain('Dispatch label: ai-ready');
-  expect(host.readIssues).toHaveBeenCalledWith({ deploymentId: 'demo', page: 1, state: 'closed', label: 'ai-merged' });
-  expect(host.readRuns).toHaveBeenCalledWith({ deploymentId: 'demo' });
-  expect(host.explain).not.toHaveBeenCalled();
-  await press('Open Example/project issue 5 on GitHub');
-  expect(host.openExternalUrl).toHaveBeenCalledWith(blocked.url);
-  await press('#5 Deploy, The model provider account is out of funds.');
-  expect(openScreen).toHaveBeenCalledWith({ screenId: 'issues', params: { deploymentId: 'demo', issue: '5' } });
-  const detail = openScreen.mock.lastCall![0];
-  await press('View services');
-  expect(openScreen).toHaveBeenCalledWith({ screenId: 'services', params: { deploymentId: 'demo' } });
-  host.readIssue.mockRejectedValue(new Error('unavailable'));
-  host.readIssues.mockResolvedValue(observed({ records: [] }));
-  await switchTo('host-a', detail.screenId, detail.params);
-  expect(host.readIssue).toHaveBeenCalledWith({ deploymentId: 'demo', issue: 5 });
-  expect(text(renderer)).toContain('Issue #5\nUnavailable');
-});
-it('groups idle slots and uses plain label copy when a report is missing', async () => {
-  host.readAttention.mockResolvedValue({ complete: true, records: [{ ...blocked, failure: null, label: 'ai-needs-detail', questionUrl: 'https://example.org' }], problems: [] });
-  const idle = statusDocument(repo, []);
-  host.readFleet.mockResolvedValue(observed({ status: { ...idle.repositories[0], slots: idle.slots } }));
-  const { renderer } = await render();
-  expect(text(renderer)).toContain('2 slots idle');
-  expect(text(renderer)).toContain('#5 Deploy\nNeeds more detail');
-  expect(renderer.root.findByType('ExternalLink' as any).props.href).toBe(blocked.url);
-});
-it('puts automatic base recovery under Waiting only', async () => {
-  host.readAttention.mockResolvedValue({ complete: true, records: [{ ...blocked, number: 6, class: 'recovering', failure: { reason_code: 'base_ci_red' } }], problems: [] });
-  const page = text((await render()).renderer);
-  expect(page).toContain('Nothing needs you.');
-  expect(page).toMatch(/Waiting\n[\s\S]*#6 Deploy\n.*base branch/);
-});
-it('keeps questions and links on partial reads without claiming absence', async () => {
-  const questionUrl = `${blocked.url}#issuecomment-123`;
-  host.readAttention.mockResolvedValue({ complete: false, records: [{ ...blocked, failure: null, question: { question: 'Which environment?' }, questionUrl }], problems: [] });
-  const { renderer } = await render();
-  expect(text(renderer)).toContain('Some issues could not be read');
-  expect(text(renderer)).toContain('Which environment?');
-  expect(renderer.root.findByType('ExternalLink' as any).props.href).toBe(questionUrl);
-  host.readAttention.mockResolvedValue({ complete: false, records: [], problems: [] });
-  await act(async () => { await vi.advanceTimersByTimeAsync(30000); }); await settle();
-  expect(text(renderer)).not.toContain('Nothing needs you.');
-  expect(text(renderer)).toContain('Some issues could not be read');
-});
-it('explains denied attention reads and retries without guessing why an unheld issue waits', async () => {
-  host.readAttention.mockResolvedValueOnce({ complete: false, records: [], problems: [{ source: 'github', code: 'auth_denied' }] });
-  host.readRuns.mockResolvedValue(observed([]));
-  const { renderer, press } = await render();
-  expect(text(renderer)).toContain('GitHub denied access.');
-  expect(text(renderer)).toContain('Ask the operator');
-  expect(text(renderer)).not.toContain('Nothing needs you.');
-  expect(text(renderer)).toContain('#7 Issue 7\nNo worker holds this issue. The reason is unknown.');
-  await press('Refresh Needs you');
-  expect(text(renderer)).toContain('#5 Deploy');
-  expect(text(renderer)).not.toContain("GitHub denied access.");
-});
-it('keeps attention independent when status is rate limited', async () => {
-  host.readFleet.mockResolvedValue({ ...fleet, state: 'stale', lastSuccessfulAt: '2026-11-19T17:58:00Z', problems: [{ source: 'orbi', code: 'rate_limited' }] });
-  const { renderer, press } = await render();
-  expect(text(renderer)).toContain('Running now\nStale · Updated 2 min ago');
-  expect(text(renderer)).toContain('#5 Deploy');
-  expect(text(renderer)).toContain("GitHub's limit was reached. Retrying in a minute.");
-  host.readFleet.mockResolvedValue(fleet); await press('Refresh Running now');
-  expect(text(renderer)).toContain('Running now\nRefresh');
-  expect(text(renderer)).not.toMatch(/Running now\n(Current|Stale|Updated)/);
-});
 it('names the empty host without a setup guide or repository reads', async () => {
   host.readCatalog.mockResolvedValue({ state: 'unconfigured', entries: [], problems: [] });
+  host.readOverview.mockResolvedValue({ ...overview, repos: [], needsYou: [], running: [], merged: [] });
   const { renderer, openScreen } = await render();
   expect(text(renderer)).toContain('No Orbi deployments found on Host A.');
   expect(text(renderer)).not.toContain('Setup guide');
@@ -145,21 +79,70 @@ it.each(['blockers', 'runs'])('renders bare or malformed %s links as Home in pla
   }
 });
 
-it('lists the first discovered repository and refreshes discovery when Running now is refreshed', async () => {
-  const entry = { ...demo, id: 'paseo-orbi-d83d9f85', label: 'paseo-orbi', repo: 'TrebuchetDynamics/paseo-orbi' };
-  host.readCatalog.mockResolvedValueOnce({ state: 'configured', entries: [entry], problems: [] });
-  const { renderer, press } = await render();
-  expect(renderer.root.findByProps({ accessibilityLabel: 'Select paseo-orbi' })).toBeDefined();
-  await press('Refresh Running now');
-  expect(host.readCatalog).toHaveBeenLastCalledWith({ manualRefresh: true });
-  expect(renderer.root.findByProps({ accessibilityLabel: 'Select Demo' })).toBeDefined();
+it('shows every repository without a selected deployment and routes by row', async () => {
+  host.readCatalog.mockResolvedValue({ state: 'configured', entries: [], problems: [] });
+  const { renderer, press, openScreen } = await render();
+  expect(headings(renderer)).toEqual(['Needs you', 'Running now', 'Recently merged', 'Repositories']);
+  const page = text(renderer);
+  expect(page).toMatch(/3 need you\s*·\s*2 running\s*·\s*14 repositories/);
+  expect(page).toContain('generator-tridi · Pick an aligner');
+  expect(page).toContain('arenaton · Needs more detail');
+  expect(page).toContain('#599 Landing hero\narenaton · slot 1');
+  expect(page).toContain('generator-tridi · slot 2 · working');
+  expect(page.match(/arenaton · merged 2 hr ago/g)).toHaveLength(5);
+  expect(page.match(/Idle/g)).toHaveLength(12);
+  expect(page).not.toMatch(/Current|Open on GitHub|Deployment|Scheduler|▾/);
+  await press('Show more'); expect(text(renderer).match(/Done/g)).toHaveLength(10);
+  await press('arenaton, 1 needs you · 1 running · 2 queued');
+  expect(openScreen).toHaveBeenLastCalledWith({ screenId: 'issues', params: { deploymentId: other.deploymentId } });
+  await press('Answer…');
+  expect(openScreen).toHaveBeenLastCalledWith({ screenId: 'issues', params: { deploymentId: origin.deploymentId, issue: '256' } });
+  for (const read of [host.readFleet, host.readConfig, host.readAttention, host.readIssues, host.readRuns]) expect(read).not.toHaveBeenCalled();
 });
-
-it('keeps a busy fleet code behind diagnostics', async () => {
-  host.readFleet.mockResolvedValue({ ...observed(null), state: 'unavailable', problems: [{ source: 'systemd', code: 'process_limit' }] });
+it('confirms a short choice before submitting to the originating deployment', async () => {
+  host.answer.mockResolvedValue({ ok: true });
   const { renderer, press } = await render();
+  expect(renderer.root.findAllByType(ActionButton).filter(b => b.props.label.startsWith('Use ')).map(b => b.props.variant)).toEqual(['primary', 'secondary']);
+  await press('Use MFA'); expect(text(renderer)).toContain('CPU only'); await press('Back');
+  await press('Use WhisperX'); expect(text(renderer)).toContain('Requires GPU'); expect(host.answer).not.toHaveBeenCalled();
+  await press('Confirm answer');
+  expect(host.answer).toHaveBeenCalledWith({ deploymentId: origin.deploymentId, issue: 255, questionId: 'align', action: 'accept', value: 'Use WhisperX' });
+  expect(text(renderer)).toContain('Answered — Orbi acts at its next check');
+  expect(text(renderer)).not.toContain('Use WhisperX');
+});
+it('retains stale rows independently, retries and refreshes inventory', async () => {
+  const { renderer, press } = await render();
+  host.readOverview.mockResolvedValueOnce({ ...overview, running: [], sections: { ...overview.sections,
+    running: { ...ok, state: 'unavailable', problems: [{ source: 'systemd', code: 'process_limit' }] } } });
+  await press('Refresh');
+  expect(host.readOverview).toHaveBeenLastCalledWith({ manualRefresh: true });
+  expect(host.readInventory).toHaveBeenCalledTimes(2);
   expect(text(renderer)).toContain('The host is busy. Retrying shortly.');
-  expect(text(renderer)).not.toContain('process_limit');
-  await press('Show diagnostics');
-  expect(text(renderer)).toContain('systemd: process_limit');
+  expect(text(renderer)).toMatch(/Running now.*Stale.*#599/s);
+  expect(text(renderer)).not.toMatch(/process_limit|Nothing running/);
+  expect(text(renderer)).toContain('Use WhisperX');
+  host.readOverview.mockResolvedValueOnce({ ...overview, running: [], needsYou: [{ ...issue, answered: true }] });
+  await press('Retry');
+  expect(text(renderer)).toContain('Nothing running.');
+  expect(text(renderer)).toContain('Answered — Orbi acts at its next check');
+  expect(text(renderer)).not.toMatch(/Stale|Retry|Use WhisperX/);
+});
+it('does not report a failed first read as zero running or an idle repository', async () => {
+  host.readOverview.mockResolvedValue({ ...overview, running: [], needsYou: [{ ...issue, reason: { ...issue.reason, question: undefined } }],
+    sections: { ...overview.sections, running: { ...ok, state: 'unavailable', problems: [{ source: 'systemd', code: 'process_limit' }] } } });
+  const { renderer } = await render();
+  expect(text(renderer)).toContain('generator-tridi · The model provider account is out of funds.');
+  expect(text(renderer)).toContain('The host is busy. Retrying shortly.');
+  expect(text(renderer)).not.toMatch(/0 running|Nothing running|Idle|systemd:|process_limit/);
+});
+it('opens detail rather than submitting a larger choice and explains a rejected short choice', async () => {
+  const options = ['A', 'B', 'C', 'D'].map(label => ({ ...question.options[0], label }));
+  host.readOverview.mockResolvedValue({ ...overview, needsYou: [issue, { ...issue, ...other, reason: { question: { ...question, options } } }] });
+  host.answer.mockResolvedValue({ ok: false, reason: 'stale' });
+  const { renderer, press, openScreen } = await render();
+  await press('Answer…');
+  expect(openScreen).toHaveBeenCalledWith({ screenId: 'issues', params: { deploymentId: other.deploymentId, issue: '255' } });
+  await press('Use MFA'); await press('Confirm answer');
+  expect(text(renderer)).toContain('Question changed or already answered. Refresh the issue.');
+  expect(text(renderer)).not.toContain('Answered —');
 });
