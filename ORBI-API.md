@@ -8,6 +8,8 @@ examples are anonymized as `orbi-project-01` … `orbi-project-08`.
 
 ## 0. Public read-only documents
 
+`deployments.list({manualRefresh?: boolean})` discovers up to 32 deployments from the [host inventory](docs/operator-guide.md#host-service-inventory). For each runner family the daemon reads `systemctl --user show <unit> -p WorkingDirectory -p Environment` (lowest loaded service instance, otherwise `@1`). It parses named properties, not positional values. Absolute `ORBI_CONFIG` wins over `WorkingDirectory/orbi.toml`. Only a validated single-repository deployment can be read by ID. Environment, configuration paths and CLI locations stay on the daemon. Local `<deploy_home>/.orbi/bin/orbi --version` supplies the retention profile once per home per discovery; failure yields `orbi-unknown` without disabling reads. Startup and manual refresh bypass the one-minute discovery interval.
+
 The plugin allows exactly these [public contracts](https://github.com/orbi-build/orbi/blob/69e9cfe84fe52429e25ea5ddb1d02b4646dc4a09/docs/public-contracts.mdx#machine-readable-output). `N` is a positive safe integer. Other commands below are host reference, **not** plugin permissions.
 
 | Invocation | Document | When a reader may request it |
@@ -20,7 +22,7 @@ Separately, `github.account({ manualRefresh?: boolean })` reads the host's `gh a
 
 Issues and Blockers use `issues.explain` for the selected issue. Configured repositories reads effective settings through the server runner. Each reader declares supported integer document versions, not an engine release. Require one JSON object and exit zero, except for config v1 policy diagnostics (exit 1 with `read_failed`, exit 3 with `invalid`). Any other nonzero exit (even with stdout), `*_failed`, timeout, output overflow, malformed response or unsupported version fails only that feature. Keep its last good observation stale with its timestamp. Never couple host systemd inventory to a command.
 
-Use the authorized deployment binary and configuration [described in setup](docs/operator-guide.md#setup). Share identical in-flight requests per deployment. A rate limit in a `*_failed ... reason=` line pauses all its commands for 60 seconds or until manual Refresh. Never send raw output, stderr, local paths or PIDs over RPC. Project documented fields only; path settings become set/unset. Monitoring writes no Orbi state, GitHub data, labels or files. Operator-granted service control remains separate.
+Use the discovered deployment binary and configuration [described in setup](docs/operator-guide.md#setup). Share identical in-flight requests per deployment. A rate limit in a `*_failed ... reason=` line pauses all its commands for 60 seconds or until manual Refresh. Never send raw output, stderr, local paths or PIDs over RPC. Project documented fields only; path settings become set/unset. Monitoring writes no Orbi state, GitHub data, labels or files. Service controls are disabled.
 
 ---
 

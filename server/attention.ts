@@ -1,12 +1,14 @@
 import { attentionLabels, reportLimit, type AttentionList } from '../shared/attention';
+import type { ConfigRepository, ValidatedDeployment } from './config';
 import type { GitHubReader } from './github';
 
 export class AttentionReader {
-  private readonly cache = new Map<string, { at: number; data: AttentionList }>();
-  constructor(private readonly github: Pick<GitHubReader, 'listIssueScope' | 'readIssueReports'>, private readonly clock: () => Date) {}
+  private readonly cache = new WeakMap<ValidatedDeployment, { at: number; data: AttentionList }>();
+  constructor(private readonly repository: Pick<ConfigRepository, 'resolve'>, private readonly github: Pick<GitHubReader, 'listIssueScope' | 'readIssueReports'>, private readonly clock: () => Date) {}
 
   async list({ deploymentId: id }: { deploymentId: string }): Promise<AttentionList> {
-    const cached = this.cache.get(id);
+    const deployment = this.repository.resolve(id);
+    const cached = this.cache.get(deployment);
     if (cached && this.clock().getTime() - cached.at < 30000) return cached.data;
     const scope = await this.github.listIssueScope(id);
     const candidates = scope.records.flatMap(issue => {
@@ -33,7 +35,7 @@ export class AttentionReader {
         failure: failure && { reason_code: failure.reason_code, action_code: failure.action_code, retry_safe: failure.retry_safe },
         question: current?.question.status === 'available' ? current.question.data : null, questionUrl: current?.questionUrl ?? null });
     }
-    this.cache.set(id, { at: this.clock().getTime(), data });
+    this.cache.set(deployment, { at: this.clock().getTime(), data });
     return data;
   }
 }

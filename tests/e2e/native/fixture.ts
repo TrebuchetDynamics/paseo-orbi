@@ -73,7 +73,7 @@ export function nativeEnvironment(input: { root: string; bin: string; home: stri
   displayNumber(input.display);
   return { PATH: input.bin, HOME: input.home, XDG_CONFIG_HOME: join(input.home, 'config'), XDG_DATA_HOME: join(input.home, 'data'), XDG_CACHE_HOME: join(input.home, 'cache'),
     TMPDIR: join(input.home, 'tmp'), LANG: 'C.UTF-8', TZ: 'UTC', CI: '1', NO_COLOR: '1', PASEO_HOME: input.appHome, PASEO_ELECTRON_USER_DATA_DIR: input.userData,
-    SHELL: input.shell, DISPLAY: input.display, PASEO_RELAY_ENABLED: 'false', PASEO_ORBI_E2E_OWNER: input.root };
+    SHELL: input.shell, DISPLAY: input.display, PASEO_RELAY_ENABLED: 'false', ORBI_E2E_OWNER: input.root };
 }
 
 export type DisplayEffects = {
@@ -94,7 +94,7 @@ export async function startDisplay(input: { root: string; display: string; serve
   const home = ownedPath(input.root, join(input.root, 'display'));
   await e.mkdir(home, { recursive: true });
   let log = '';
-  const child = e.spawn(server, [input.display, '-screen', '0', VIRTUAL_DISPLAY.screen, '-nolisten', 'tcp'], { env: { PATH: dirname(server), HOME: home, TMPDIR: home, PASEO_ORBI_E2E_OWNER: input.root }, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = e.spawn(server, [input.display, '-screen', '0', VIRTUAL_DISPLAY.screen, '-nolisten', 'tcp'], { env: { PATH: dirname(server), HOME: home, TMPDIR: home, ORBI_E2E_OWNER: input.root }, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
   child.stderr?.on('data', chunk => { log = (log + String(chunk)).slice(-8192); });
   const initial = child.pid ? await e.identity(child.pid) : null;
   if (!initial) throw new Error('Owned Xvfb failed to spawn');

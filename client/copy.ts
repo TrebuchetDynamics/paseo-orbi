@@ -12,7 +12,7 @@ export const slotOf = (group: InventoryGroup, unit: InventoryUnit) => {
 // Collapsed rows name the first observed failure. A numbered slot is only
 // claimed by exact family identity; otherwise the observed unit kind is named.
 const failedUnits = (group: InventoryGroup) => group.units
-  .filter(unit => isFailed(unit))
+  .filter(unit => !unit.auxiliary && isFailed(unit))
   .map(unit => ({ slot: slotOf(group, unit), kind: unit.kind === 'service' ? 'Worker' : 'Timer' }))
   .sort((left, right) => left.slot === null ? (right.slot === null ? 0 : 1) : right.slot === null ? -1 : compareSlots(left.slot, right.slot));
 function failureSummary(group: InventoryGroup): string | null {
@@ -42,7 +42,7 @@ export const isTemplate = (unit: InventoryUnit) => /@\.(service|timer)$/.test(un
 // Only a running service instance counts as a worker. A schedule, an
 // installed template or an active/exited process is not a running worker.
 export function serviceHealth(group: InventoryGroup) {
-  const instances = group.units.filter(unit => !isTemplate(unit));
+  const instances = group.units.filter(unit => !unit.auxiliary && !isTemplate(unit));
   const workers = instances.filter(unit => unit.kind === 'service');
   const timers = instances.filter(unit => unit.kind === 'timer');
   const running = workers.filter(({ runtime }) => runtime?.activeState === 'active' && runtime.subState === 'running').length;

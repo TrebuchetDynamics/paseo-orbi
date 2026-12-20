@@ -59,7 +59,7 @@ it('native environment stays allowlisted, separate from fixture daemon homes and
   for (const key of ['HOME', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_CACHE_HOME', 'TMPDIR', 'PASEO_HOME', 'PASEO_ELECTRON_USER_DATA_DIR', 'SHELL']) expect(env[key]).toMatch(/^\/.*app\//);
   expect(env.HOME).toBe(home); expect(env.PASEO_HOME).toBe(appHome); expect(env.SHELL).toBe(shell); expect(env.DISPLAY).toBe(':99');
   expect(env.PATH).toBe(join(root, 'app/bin')); expect(env.PATH).not.toMatch(/(?:^|:)\/(?:usr\/)?bin(?:$|:)/);
-  expect(env.PASEO_ORBI_E2E_OWNER).toBe(root); expect(env.PASEO_RELAY_ENABLED).toBe('false');
+  expect(env.ORBI_E2E_OWNER).toBe(root); expect(env.PASEO_RELAY_ENABLED).toBe('false');
   expect(SHELL_WRAPPER).toBe('#!/bin/bash\nexec /bin/bash --noprofile --norc "$@"\n');
   expect(() => nativeEnvironment({ root, bin: join(root, 'app/bin'), home: '/outside/home', appHome, userData: join(root, 'app/user-data'), shell, display: ':99' })).toThrow(/outside/);
   expect(() => displayNumber(':0')).toThrow(/display/); expect(displayNumber(':99')).toBe(99); expect(() => displayNumber(':1e3')).toThrow(/display/);
@@ -159,7 +159,7 @@ function nativeSeams(root?: string, overrides: Record<string, unknown> = {}): an
 function fakeHost() {
   return { initial: { pid: 8001, ppid: 1, pgid: 8001, start: '1' }, alias: 'host-a', profile: 'release', home: '/owned/host-a', state: '/owned/state.json', cli: '/owned/cli', candidate: '/owned/candidate',
     port: 4321, url: 'http://127.0.0.1:4321', host: 'tcp://127.0.0.1:4321', env: {}, registry: '/owned/registry.jsonl', calls: '/owned/calls.jsonl', startup: { deadline: Infinity },
-    data: { authorization: '/owned/auth.json', entry: {}, cleanup: async () => {} }, log: () => '', setState: async () => {}, cliCall: async () => '[]' } as unknown as Host;
+    data: { configPath: '/owned/orbi.toml', toml: '', cleanup: async () => {} }, log: () => '', setState: async () => {}, cliCall: async () => '[]' } as unknown as Host;
 }
 
 function png(width: number, height: number) {

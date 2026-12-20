@@ -1,3 +1,4 @@
+import { discover, discoveryHost } from './helpers/discovery';
 import './helpers/host';
 import { host } from './helpers/host';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -7,7 +8,7 @@ import { chmod, mkdir, readdir, readFile, rm, symlink, writeFile } from 'node:fs
 import * as filesystem from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
-import { ConfigRepository } from '../server/config';
+import { shortcutDescriptor } from '../server/config';
 import { ReadPorts } from '../server/read-ports';
 import { workspaceShortcutStatus, type ShortcutState } from '../shared/workspace-shortcut';
 import contribute from '../index.server';
@@ -34,8 +35,11 @@ async function owned(prepare?: (paths: Paths) => Promise<void>) {
 }
 async function portsFor(base: Awaited<ReturnType<typeof owned>>, descriptor: unknown | 'default' = 'default') {
   const value = descriptor === 'default' ? base.descriptor : descriptor;
-  await base.f.save([value === null ? base.f.entry : { ...base.f.entry, workspaceShortcut: value }]);
-  const repository = await ConfigRepository.load(base.f.authorization);
+  const repository = await discover(base.f.entry);
+  const original = repository.resolve('demo');
+  const workspaceShortcut = shortcutDescriptor(value);
+  const shortcutProblem = !workspaceShortcut ? { source: 'config', code: 'shortcut_invalid' } as const : null;
+  vi.spyOn(repository, 'resolve').mockReturnValue({ ...original, workspaceShortcut, shortcutProblem });
   const ports = new ReadPorts(repository); cleanups.push(() => ports.dispose());
   return { repository, ports };
 }
@@ -99,9 +103,7 @@ it('reports Cannot inspect for an unsafe parent instead of absence', async () =>
     await symlink(foreign, join(parent, 'aliased'));
   });
   const inspect = async (directory: string) => {
-    await base.f.save([{ ...base.f.entry, workspaceShortcut: { directory, name: 'checkout' } }]);
-    const repository = await ConfigRepository.load(base.f.authorization);
-    const ports = new ReadPorts(repository);
+    const { ports } = await portsFor(base, { directory, name: 'checkout' });
     try { return workspaceShortcutStatus.output.parse(await ports.shortcut('demo')); } finally { await ports.dispose(); }
   };
   // A configured parent that became a symlink is refused, never followed to a foreign leaf.
@@ -144,8 +146,7 @@ it('observes only fd-relative metadata without reading a target, enumerating or 
     await writeFile(join(foreign, 'secret'), 'FOREIGN_TARGET_CANARY');
     await symlink(foreign, join(parent, 'checkout'));
   });
-  await base.f.save([{ ...base.f.entry, workspaceShortcut: base.descriptor }]);
-  const repository = await ConfigRepository.load(base.f.authorization);
+  const { repository } = await portsFor(base);
   const ports = new ReadPorts(repository); cleanups.push(() => ports.dispose());
   const before = await snapshot(base.f.root);
   const opened = vi.spyOn(filesystem, 'open');
@@ -275,12 +276,8 @@ it('disables only a malformed shortcut descriptor and never touches the designat
   ];
   const opened = vi.spyOn(filesystem, 'open');
   for (const descriptor of cases) {
-    await base.f.save([{ ...base.f.entry, workspaceShortcut: descriptor }]);
-    const repository = await ConfigRepository.load(base.f.authorization);
-    const catalog = repository.catalog();
-    expect(catalog.state).toBe('configured');
-    expect(catalog.entries[0]).toMatchObject({ status: 'available', problems: [{ source: 'config', code: 'shortcut_invalid' }] });
-    expect(Object.keys(catalog.entries[0]).sort()).toEqual(['adapter', 'controls', 'id', 'label', 'problems', 'repo', 'status']);
+    expect(shortcutDescriptor(descriptor)).toBeNull();
+    const { repository } = await portsFor(base, descriptor);
     expect(repository.resolve('demo')).toMatchObject({ workspaceShortcut: null, shortcutProblem: { code: 'shortcut_invalid' } });
     opened.mockClear();
     const ports = new ReadPorts(repository);
@@ -292,8 +289,7 @@ it('disables only a malformed shortcut descriptor and never touches the designat
 
 it('reads nothing for an unconfigured shortcut and rejects client paths or unknown deployments', async () => {
   const f = await fixture(); cleanups.push(f.cleanup);
-  await f.save([f.entry]);
-  const repository = await ConfigRepository.load(f.authorization);
+  const repository = await discover(f.entry);
   expect(repository.catalog().entries[0].problems).toEqual([]);
   const ports = new ReadPorts(repository); cleanups.push(() => ports.dispose());
   const opened = vi.spyOn(filesystem, 'open'); opened.mockClear();
@@ -306,7 +302,7 @@ it('reads nothing for an unconfigured shortcut and rejects client paths or unkno
   }
   expect(workspaceShortcutStatus.input.parse({ deploymentId: 'demo' })).toEqual({ deploymentId: 'demo' });
   // Registered at the real server entry: only the authorized catalog ID resolves.
-  vi.stubEnv('PASEO_ORBI_CONFIG', f.authorization);
+  discoveryHost(f.entry);
   const handlers = new Map<string, (input: unknown) => Promise<unknown>>();
   cleanups.push(contribute({ handle: (contract: { name: string }, handler: (input: unknown) => Promise<unknown>) => { handlers.set(contract.name, handler); } } as unknown as PluginServerContext));
   const call = async (input: unknown) => workspaceShortcutStatus.output.parse(

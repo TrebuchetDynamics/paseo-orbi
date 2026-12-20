@@ -135,7 +135,7 @@ export class GitHubReader {
     });
   }
   async readIssueReports(id: string, issue: number): Promise<ReportSelection> {
-    const deployment = this.repository.resolve(id), key = `${id}:reports:${issue}`;
+    const deployment = this.repository.resolve(id), key = `${id}:${deployment.repo}:${deployment.trustedPublisherLogins.join(',')}:reports:${issue}`;
     return this.coalesce(key, async () => {
       const comments = await this.collect(id, `${key}:comments`, page => ({ kind: 'gh-api-get', resource: 'comments', issue, page }), value => {
         const records = z.array(Comment).parse(value); return { records, count: records.length };
@@ -150,7 +150,7 @@ export class GitHubReader {
     });
   }
   async readDependencies(id: string, issue: number): Promise<CompleteCollection<IssueSummary>> {
-    const { repo } = this.repository.resolve(id), key = `${id}:dependencies:${issue}`;
+    const { repo } = this.repository.resolve(id), key = `${id}:${repo}:dependencies:${issue}`;
     return this.coalesce(key, () => this.collect(id, key, page => ({ kind: 'gh-api-get', resource: 'dependencies', issue, page }), value => {
       const raw = z.array(RawIssue.extend({ html_url: z.string() })).parse(value);
       if (raw.some(r => r.html_url !== `https://github.com/${repo}/issues/${r.number}`)) throw new GitHubError('invalid_response');
@@ -158,7 +158,7 @@ export class GitHubReader {
     }));
   }
   async getPullRequestEvidence(id: string, prNumber: number): Promise<PullRequestEvidence> {
-    const { repo } = this.repository.resolve(id), key = `${id}:pr:${prNumber}`;
+    const { repo } = this.repository.resolve(id), key = `${id}:${repo}:pr:${prNumber}`;
     return this.coalesce(key, async () => {
       const pr = Pull.parse(await this.request(id, { kind: 'gh-api-get', resource: 'pull', pr: prNumber, page: 1 }));
       const url = `https://github.com/${repo}/pull/${prNumber}`;
@@ -178,7 +178,7 @@ export class GitHubReader {
     });
   }
   async getIssue(id: string, issue: number): Promise<Observation<IssueDetail>> {
-    const { repo } = this.repository.resolve(id), key = `${id}:issue:${issue}`;
+    const { repo, trustedPublisherLogins } = this.repository.resolve(id), key = `${id}:${repo}:${trustedPublisherLogins.join(',')}:issue:${issue}`;
     return this.coalesce(key, async () => {
       try {
         const raw = RawIssue.parse(await this.request(id, { kind: 'gh-api-get', resource: 'issue', issue, page: 1 }));

@@ -12,12 +12,13 @@ export class StatusReader {
 
   async read(id: string): Promise<Observation<DeploymentStatus>> {
     const { repo } = this.repository.resolve(id);
-    const previous = this.cache.get(id);
+    const key = `${id}:${repo}`;
+    const previous = this.cache.get(key);
     if (previous && this.clock().getTime() - Date.parse(previous.observedAt) < 30000) return previous;
-    let flight = this.pending.get(id);
+    let flight = this.pending.get(key);
     if (!flight) {
-      flight = this.refresh(id, repo, previous).finally(() => this.pending.delete(id));
-      this.pending.set(id, flight);
+      flight = this.refresh(id, repo, previous).finally(() => this.pending.delete(key));
+      this.pending.set(key, flight);
     }
     return flight;
   }
@@ -39,7 +40,7 @@ export class StatusReader {
       lastSuccessfulAt: data ? observedAt : previous?.lastSuccessfulAt ?? null,
       data: data ?? previous?.data ?? null, problems,
     };
-    this.cache.set(id, observation);
+    this.cache.set(`${id}:${repo}`, observation);
     return observation;
   }
 }

@@ -1,3 +1,4 @@
+import { discoveryHost } from './helpers/discovery';
 import './helpers/host';
 import { host } from './helpers/host';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -42,11 +43,9 @@ async function snapshot(root: string): Promise<unknown[]> {
 }
 
 it('four_views_read_only_journey', async () => {
-  vi.stubEnv('PASEO_ORBI_HOST_INVENTORY', '0');
   const a = await fixture('release'), b = await fixture('installed');
   cleanups.push(a.cleanup, b.cleanup);
-  await writeFile(b.configPath, b.toml.replace('Example/project', 'Other/repository'));
-  await a.save([a.entry, { ...b.entry, id: 'second', label: 'Second', repo: 'Other/repository' }]);
+  await writeFile(b.configPath, b.toml.replace('Example/project', 'Other/repository').replace('unit_name = "demo"', 'unit_name = "second"'));
   for (const [f, repo] of [[a, 'Example/project'], [b, 'Other/repository']] as const) {
     for (const [issue, run] of [[42, '22222222'], [420, '33333333'], [4, '12345678'], [99, '11111111']] as const) {
       const scene = join(f.repoDir, '.worktrees', `orbi-${repo.replace('/', '-')}-issue-${issue}-${run}`);
@@ -95,7 +94,7 @@ it('four_views_read_only_journey', async () => {
     throw new Error('unexpected operation');
   });
   const dispose = vi.spyOn(ReadPorts.prototype, 'dispose');
-  vi.stubEnv('PASEO_ORBI_CONFIG', a.authorization);
+  discoveryHost(a.entry, { ...b.entry, id: 'second' });
   const handlers = new Map<string, (input: unknown) => Promise<unknown>>();
   const transported: unknown[] = [];
   const stopServer = serverEntry({ handle: (contract: any, handler: any) => {
@@ -136,11 +135,11 @@ it('four_views_read_only_journey', async () => {
   const press = async (label: string) => { await act(async () => renderer.root.findByProps({ accessibilityLabel: label }).props.onPress()); await settle(); };
   await settle();
   expect(cli).toHaveBeenCalledWith('demo', { kind: 'status' }, [1]);
-  expect(text()).toContain('Capacity: 2'); expect(text()).toContain('Second (Other/repository)');
+  expect(text()).toContain('Capacity: 2'); expect(text()).toContain('repository (Other/repository)');
   expect(host.readShortcut).not.toHaveBeenCalled();
   expect(text().startsWith('Home\nIssues\nServices\n')).toBe(true);
   expect(host.readInventory).toHaveBeenCalledTimes(1);
-  expect(text()).toContain('Repository: Demo (Example/project)');
+  expect(text()).toContain('Repository: project (Example/project)');
   expect(text()).toMatch(/Needs you[\s\S]*#4 Issue 4[\s\S]*Running now[\s\S]*Slot 1 · #42 Issue 42[\s\S]*Waiting[\s\S]*#420 Issue 420/);
   expect(text()).toContain('Scheduler: Unknown');
   expect(renderer.root.findAllByProps({ accessibilityLabel: 'View services' })).toHaveLength(1);
@@ -268,10 +267,9 @@ it('four_views_read_only_journey', async () => {
   await stopServer(); expect(dispose).toHaveBeenCalled();
 });
 
-it('services_screen_shows_off_without_a_feature_read_or_enabling_action', async () => {
-  vi.stubEnv('PASEO_ORBI_HOST_INVENTORY', '0');
+it('services_screen_discovers_without_a_feature_read_or_enabling_action', async () => {
   const f = await fixture('release'); cleanups.push(f.cleanup);
-  vi.stubEnv('PASEO_ORBI_CONFIG', f.authorization);
+  discoveryHost(f.entry);
   const processPort = vi.spyOn(ReadPorts.prototype, 'process');
   const handlers = new Map<string, (input: unknown) => Promise<unknown>>();
   const stopServer = serverEntry({ handle: (contract: any, handler: any) => {
@@ -293,26 +291,14 @@ it('services_screen_shows_off_without_a_feature_read_or_enabling_action', async 
   cleanups.push(async () => { await act(async () => renderer.unmount()); });
   for (let n = 0; n < 20; n++) { await act(async () => { await pause(10); await vi.advanceTimersByTimeAsync(5); }); if (query.isFetching() === 0) break; }
   const text = () => renderer.root.findAllByType('Text' as any).map(n => n.children.join('')).join('\n');
-  // Bounded wait for the real catalog and inventory reads to settle.
-  for (let n = 0; n < 200 && !text().includes('Service check off · activity unknown'); n++) {
-    await act(async () => { await pause(5); await vi.advanceTimersByTimeAsync(5); });
-  }
-  // The opt-in inventory answers off; the screen reports the undecided state and
-  // never offers an enabling Refresh, a service row or a repository action.
   expect(text()).toContain('Services · Host A');
-  expect(text()).toContain('Service check off · activity unknown');
-  expect(renderer.root.findAllByProps({ testID: 'orbi-host-services' })).toHaveLength(1);
-  expect(renderer.root.findAll(node => typeof node.props.testID === 'string' && node.props.testID.startsWith('orbi-family-'))).toHaveLength(0);
-  expect(renderer.root.findAllByProps({ accessibilityLabel: 'Refresh services' })).toHaveLength(0);
-  expect(text()).not.toContain('PASEO_ORBI_HOST_INVENTORY=1');
-  await act(async () => renderer.root.findByProps({ accessibilityLabel: 'Set up service access' }).props.onPress());
-  expect(text()).toContain('PASEO_ORBI_HOST_INVENTORY=1');
-  expect(text()).toContain('Refresh cannot enable access');
-  expect(text()).not.toContain('View repository');
+  expect(text()).toContain('Example/project');
+  expect(renderer.root.findAllByProps({ accessibilityLabel: 'Refresh services' })).toHaveLength(1);
+  expect(renderer.root.findAllByProps({ accessibilityLabel: 'Set up service access' })).toHaveLength(0);
   // Home / Issues / Services navigation stays available; Services is selected.
   expect(renderer.root.findByProps({ accessibilityLabel: 'Open Services' }).props.accessibilityState).toMatchObject({ selected: true });
   expect(renderer.root.findByProps({ accessibilityLabel: 'Open Home' }).props.accessibilityState).toMatchObject({ selected: false });
-  // No repository, GitHub or process read: only the opted-out inventory answer.
+  // Listing Services needs no per-repository process reads.
   expect(host.readInventory).toHaveBeenCalledTimes(1);
   expect(host.readFleet).not.toHaveBeenCalled();
   expect(host.readIssues).not.toHaveBeenCalled();
@@ -322,10 +308,8 @@ it('services_screen_shows_off_without_a_feature_read_or_enabling_action', async 
 });
 
 it('runs_without_linked_repositories_shows_one_runs_notice_and_reads_no_runs', async () => {
-  vi.stubEnv('PASEO_ORBI_HOST_INVENTORY', '0');
-  // No PASEO_ORBI_CONFIG: the real server entry answers a confirmed unconfigured
   // catalog, so this is the assembled shell + schema + QueryClient path.
-  vi.stubEnv('PASEO_ORBI_CONFIG', undefined);
+  discoveryHost();
   const handlers = new Map<string, (input: unknown) => Promise<unknown>>();
   const stopServer = serverEntry({ handle: (contract: any, handler: any) => {
     handlers.set(contract.name, async input => contract.output.parse(await handler(contract.input.parse(input))));
@@ -348,36 +332,29 @@ it('runs_without_linked_repositories_shows_one_runs_notice_and_reads_no_runs', a
   const shown = () => text().join('\n');
   const visible = () => JSON.stringify(renderer.toJSON());
   // Bounded wait for the real catalog read and its QueryClient delivery.
-  for (let n = 0; n < 200 && !shown().includes('Link a repository to see its runs.'); n++) {
+  for (let n = 0; n < 200 && !shown().includes('No Orbi deployments found on Host A.'); n++) {
     await act(async () => { await pause(5); await vi.advanceTimersByTimeAsync(5); });
   }
-  // One runs-specific instruction, one Setup guide, no GitHub-issues boilerplate.
-  expect(text().filter(line => line === 'Link a repository to see its runs.')).toHaveLength(1);
+  // One host-specific notice, no setup guide.
+  expect(text().filter(line => line === 'No Orbi deployments found on Host A.')).toHaveLength(1);
   expect(shown()).not.toContain('Repositories aren’t linked. Link repositories to see GitHub issues.');
   expect(shown()).not.toContain('select a repository to browse');
   expect(shown()).not.toContain('Selected host:');
-  expect(renderer.root.findAllByProps({ accessibilityLabel: 'Setup guide' })).toHaveLength(1);
+  expect(renderer.root.findAllByProps({ accessibilityLabel: 'Setup guide' })).toHaveLength(0);
   expect(renderer.root.findAll(node => node.props.accessibilityLabel?.startsWith('Select '))).toHaveLength(0);
   // A confirmed unconfigured host reads no runs and offers no catalog Refresh.
   expect(host.readRuns).not.toHaveBeenCalled(); expect(host.readRun).not.toHaveBeenCalled();
   expect(renderer.root.findAllByProps({ accessibilityLabel: 'Refresh' })).toHaveLength(0);
   expect(host.readCatalog).toHaveBeenCalledTimes(1);
-  // The one guide explains the operator procedure and applies nothing.
-  await act(async () => { renderer.root.findByProps({ accessibilityLabel: 'Setup guide' }).props.onPress(); });
-  expect(renderer.root.findByProps({ accessibilityLabel: 'Repository setup guide' }).findAllByType('Text' as any)
-    .map(node => node.children.join('')).join('\n')).toMatch(/PASEO_ORBI_CONFIG[\s\S]*explicitly reload[\s\S]*does not configure authorization/);
-  expect(host.readCatalog).toHaveBeenCalledTimes(1);
-  expect(host.readRuns).not.toHaveBeenCalled();
   expect(visible()).not.toContain('SECRET_CANARY');
   await act(async () => renderer.unmount());
   query.clear(); expect(vi.getTimerCount()).toBe(0);
 });
 
 it('service_details_lead_with_the_service_and_slot_status_before_setup', async () => {
-  vi.stubEnv('PASEO_ORBI_HOST_INVENTORY', '1');
+  discoveryHost();
   // Synthetic, unlinked host evidence: one loaded idle worker and one waiting
-  // timer. Without PASEO_ORBI_CONFIG the catalog is confirmed unconfigured, so
-  // the shared repository notice and its guide exist on the Services list.
+  // timer and no readable config.
   const hostInventory = vi.spyOn(ReadPorts.prototype, 'hostInventory').mockImplementation(async operation => operation === 'runtime'
     ? 'orbi-unclaimed@1.service loaded inactive dead Orbi Runner\norbi-unclaimed@1.timer loaded active waiting Orbi Timer\n'
     : 'orbi-unclaimed@1.service enabled\norbi-unclaimed@1.timer enabled\n');
@@ -407,16 +384,16 @@ it('service_details_lead_with_the_service_and_slot_status_before_setup', async (
     await act(async () => renderer.root.findByProps({ accessibilityLabel: label }).props.onPress());
     for (let n = 0; n < 20 && query.isFetching() > 0; n++) await act(async () => { await pause(5); await vi.advanceTimersByTimeAsync(5); });
   };
-  // The shared repository notice and guide belong to the list.
-  expect(text()).toContain('Repositories aren’t linked. Link repositories to see GitHub issues.');
-  expect(renderer.root.findAllByProps({ accessibilityLabel: 'Setup guide' })).toHaveLength(1);
+  // The shared repository notice belongs to the list.
+  expect(text()).toContain('No Orbi deployments found on Host A.');
+  expect(renderer.root.findAllByProps({ accessibilityLabel: 'Setup guide' })).toHaveLength(0);
   const reads = host.readInventory.mock.calls.length;
   const processCalls = hostInventory.mock.calls.length;
   await press('Details for orbi-unclaimed');
   const page = text();
   // Name, then the health summary, then the association note.
   expect(page.indexOf('orbi-unclaimed')).toBeLessThan(page.indexOf('Worker idle · Timer waiting'));
-  expect(page.indexOf('Worker idle · Timer waiting')).toBeLessThan(page.indexOf('No repository linked. Issue and run details aren\'t available for this service.'));
+  expect(page.indexOf('Worker idle · Timer waiting')).toBeLessThan(page.indexOf('Not set up: no Orbi config found'));
   // Neither the setup notice and guide nor raw units occupy the default view.
   expect(renderer.root.findAllByProps({ testID: 'orbi-setup' })).toHaveLength(0);
   expect(renderer.root.findAllByProps({ accessibilityLabel: 'Setup guide' })).toHaveLength(0);
@@ -430,7 +407,7 @@ it('service_details_lead_with_the_service_and_slot_status_before_setup', async (
   await press('Show diagnostics');
   expect(toggle('Hide diagnostics').props.accessibilityState).toMatchObject({ expanded: true });
   expect(text()).toContain('The timer schedules a check. The worker runs it. They are two parts of the same slot, not two workers.');
-  expect(text()).toContain('Discovered on this host only; no configured deployment claims this unit name');
+  expect(text()).toContain('Restore orbi.toml and refresh Services.');
   expect(text()).toContain('orbi-unclaimed@1.service: inactive/dead, load loaded');
   expect(host.readInventory.mock.calls.length).toBe(reads);
   expect(hostInventory.mock.calls.length).toBe(processCalls);
@@ -438,22 +415,20 @@ it('service_details_lead_with_the_service_and_slot_status_before_setup', async (
   // Back returns to the same permanent list with its one notice.
   await press('Back to Services');
   expect(renderer.root.findByProps({ testID: 'orbi-services-heading' }).props.children).toBe('Services · Host A');
-  expect(renderer.root.findAllByProps({ accessibilityLabel: 'Setup guide' })).toHaveLength(1);
+  expect(renderer.root.findAllByProps({ accessibilityLabel: 'Setup guide' })).toHaveLength(0);
   expect(renderer.root.findByProps({ accessibilityLabel: 'Details for orbi-unclaimed' })).toBeDefined();
 });
 
 it('keeps another repository’s rejection and repair notice off an available service’s details', async () => {
-  vi.stubEnv('PASEO_ORBI_HOST_INVENTORY', '1');
   // Mixed configured catalog: one available deployment whose units this host
   // observed, plus one rejected deployment with invalid labels.
   const available = await fixture('release'), rejected = await fixture('installed');
   cleanups.push(available.cleanup, rejected.cleanup);
   await writeFile(rejected.configPath, rejected.toml.replace('Example/project', 'Other/repository').replace('unit_name = "demo"', 'unit_name = "second"'));
   await writeFile(rejected.labelsPath, 'invalid');
-  await available.save([available.entry, { ...rejected.entry, id: 'second', label: 'Second', repo: 'Other/repository' }]);
-  vi.stubEnv('PASEO_ORBI_CONFIG', available.authorization);
+  discoveryHost(available.entry, { ...rejected.entry, id: 'second' });
   vi.spyOn(ReadPorts.prototype, 'hostInventory').mockResolvedValue(
-    'orbi-demo@1.service loaded inactive dead Orbi Runner\norbi-demo@1.timer loaded active waiting Orbi Timer\n');
+    'orbi-demo@1.service loaded inactive dead Orbi Runner\norbi-demo@1.timer loaded active waiting Orbi Timer\norbi-second@1.service loaded inactive dead\n');
   const handlers = new Map<string, (input: unknown) => Promise<unknown>>();
   const stopServer = serverEntry({ handle: (contract: any, handler: any) => {
     handlers.set(contract.name, async input => contract.output.parse(await handler(contract.input.parse(input))));
@@ -478,9 +453,9 @@ it('keeps another repository’s rejection and repair notice off an available se
   const waitFor = async (condition: () => boolean) => { for (let n = 0; n < 200 && !condition(); n++) await act(async () => { await pause(5); await vi.advanceTimersByTimeAsync(5); }); };
   const press = async (label: string) => { await act(async () => renderer.root.findByProps({ accessibilityLabel: label }).props.onPress()); await flush(); };
   await waitFor(() => text().includes('Other/repository') && text().includes('orbi-demo'));
-  const repair = 'Ask the operator to repair the authorized configuration and reload this plugin.';
+  const repair = 'Check orbi.toml and labels, then Refresh.';
   // The list names the rejected repository, its problem and its repair guidance.
-  expect(text()).toContain('Second (Other/repository): invalid_config');
+  expect(text()).toContain('repository (Other/repository): invalid_config');
   expect(text()).toContain('labels: config_mismatch');
   expect(text()).toContain(repair);
   await press('Details for Example/project');
@@ -496,14 +471,13 @@ it('keeps another repository’s rejection and repair notice off an available se
   // Back on the list the same rejected entry and its guidance are still visible.
   await press('Back to Services');
   expect(renderer.root.findByProps({ testID: 'orbi-services-heading' }).props.children).toBe('Services · Host A');
-  expect(text()).toContain('Second (Other/repository): invalid_config');
+  expect(text()).toContain('repository (Other/repository): invalid_config');
   expect(text()).toContain(repair);
 });
 
 it('keeps a deferred catalog read pending instead of a failed or unauthorized repository link', async () => {
-  vi.stubEnv('PASEO_ORBI_HOST_INVENTORY', '1');
   const f = await fixture(); cleanups.push(f.cleanup);
-  vi.stubEnv('PASEO_ORBI_CONFIG', f.authorization);
+  discoveryHost(f.entry);
   // Host inventory arrives first: one family the host config claims (matched, no
   // catalog entry yet) and one it does not (unmatched, no confirmed absence).
   vi.spyOn(ReadPorts.prototype, 'hostInventory').mockImplementation(async operation => operation === 'runtime'
@@ -556,7 +530,7 @@ it('keeps a deferred catalog read pending instead of a failed or unauthorized re
   // Unmatched family: still not a confirmed absence.
   await press('Details for orbi-unclaimed');
   expect(note()).toBe(pendingCopy);
-  expect(text()).not.toContain('No repository linked. Issue and run details aren\'t available for this service.');
+  expect(text()).not.toContain('Not set up: no Orbi config found');
   await press('Back to Services');
   // The read settles: the same view shows its supported result.
   await act(async () => { releaseCatalog(); });
@@ -565,14 +539,13 @@ it('keeps a deferred catalog read pending instead of a failed or unauthorized re
   expect(note()).toBe('Repository: Example/project');
   await press('Back to Services');
   await press('Details for orbi-unclaimed');
-  expect(note()).toBe('No repository linked. Issue and run details aren\'t available for this service.');
+  expect(note()).toBe('Not set up: no Orbi config found');
   expect(host.readControl).not.toHaveBeenCalled();
 });
 
 it('validated catalog enables bounded exact-repo issue reads while discovery-only inventory stays independent', async () => {
-  vi.stubEnv('PASEO_ORBI_HOST_INVENTORY', '1');
   const f = await fixture(); cleanups.push(f.cleanup);
-  vi.stubEnv('PASEO_ORBI_CONFIG', f.authorization);
+  discoveryHost(f.entry);
   const operations: Array<{ id: string; operation: { kind: string; resource?: string; state?: string; page?: number } }> = [];
   const processPort = vi.spyOn(ReadPorts.prototype, 'process').mockImplementation(async (id, operation) => {
     operations.push({ id, operation });
@@ -588,7 +561,7 @@ it('validated catalog enables bounded exact-repo issue reads while discovery-onl
     stops.push(serverEntry({ handle: (contract: { name: string }, handler: (input: unknown) => Promise<unknown>) => { handlers.set(contract.name, handler); } } as unknown as PluginServerContext));
     return handlers;
   };
-  // Operator-reviewed catalog through the supported startup path: the exact
+  // Discovered catalog through the supported startup path: the exact
   // repository association is the TOML source_repos value, never a service slug.
   const configured = register();
   expect(await configured.get('deployments.list')!({})).toMatchObject({
@@ -614,8 +587,7 @@ it('validated catalog enables bounded exact-repo issue reads while discovery-onl
   expect(processPort).toHaveBeenCalledTimes(1);
   await stops.pop()!();
   // Without a validated catalog there is no issue-read capability; the discovery
-  // inventory still answers independently of PASEO_ORBI_CONFIG.
-  vi.stubEnv('PASEO_ORBI_CONFIG', undefined);
+  vi.spyOn(ReadPorts.prototype, 'unitEnvironment').mockResolvedValue('');
   const unconfigured = register();
   expect(await unconfigured.get('deployments.list')!({})).toEqual({ state: 'unconfigured', entries: [], problems: [] });
   const githubReads = processPort.mock.calls.length;
@@ -630,7 +602,7 @@ it('validated catalog enables bounded exact-repo issue reads while discovery-onl
 it('missing labels refuse deployment reads before telemetry', async () => {
   const f = await fixture(); cleanups.push(f.cleanup);
   await rm(f.labelsPath);
-  vi.stubEnv('PASEO_ORBI_CONFIG', f.authorization);
+  discoveryHost(f.entry);
   const processPort = vi.spyOn(ReadPorts.prototype, 'process');
   const reads = vi.spyOn(OrbiCli.prototype, 'run');
   const handlers = new Map<string, (input: any) => Promise<any>>();
@@ -645,11 +617,10 @@ it('missing labels refuse deployment reads before telemetry', async () => {
 });
 
 it.each(['v0748', 'v0765'] as const)('%s deployment answers every Work, Services, Issues, Runs and Blockers read', async profile => {
-  vi.stubEnv('PASEO_ORBI_HOST_INVENTORY', '1');
   const f = await fixture(profile); cleanups.push(f.cleanup);
   await writeFile(join(f.source, 'src/orbi/config.py'), '# different engine');
   vi.spyOn(OrbiCli.prototype, 'run').mockResolvedValue({ ok: true, data: statusDocument('Example/project', []) });
-  vi.stubEnv('PASEO_ORBI_CONFIG', f.authorization);
+  discoveryHost(f.entry);
   // Only the two external read ports are injected; configuration, hash gate and
   // RPC contracts are real, so an unsupported engine checkout could never reach
   // here. The host inventory is synthetic: a real systemctl call would make the
@@ -665,7 +636,7 @@ it.each(['v0748', 'v0765'] as const)('%s deployment answers every Work, Services
     : 'orbi-demo@1.service enabled\norbi-demo@1.timer enabled\n');
   const handlers = new Map<string, (input: any) => Promise<any>>();
   cleanups.push(serverEntry({ handle: (c: any, h: any) => handlers.set(c.name, h) } as unknown as PluginServerContext));
-  const adapter = profile === 'v0748' ? 'orbi-0.7.48-release' : 'orbi-0.7.65-release';
+  const adapter = profile === 'v0748' ? 'orbi-0.7.48' : 'orbi-0.7.65';
   expect((await handlers.get('deployments.list')!({})).entries[0]).toMatchObject({ id: 'demo', repo: 'Example/project', adapter, status: 'available' });
   // Work: the configured-repository detail and its issue rows.
   expect(await handlers.get('fleet.read')!({ deploymentId: 'demo' })).toMatchObject({ state: 'available', data: { repo: 'Example/project', profile: adapter } });

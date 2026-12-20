@@ -23,6 +23,7 @@ export type InventoryProblem = z.infer<typeof InventoryProblem>;
 // One observed unit ID; runtime and installed facts stay separately nullable so
 // a source-specific read failure cannot fabricate the other source's fact.
 export const InventoryUnit = z.object({
+  auxiliary: z.boolean().optional(),
   id: z.string().min(5).max(200).regex(/^orbi[A-Za-z0-9_.:@-]*\.(?:service|timer)$/),
   kind: z.enum(['service', 'timer']),
   runtime: z.object({
@@ -34,6 +35,7 @@ export type InventoryUnit = z.infer<typeof InventoryUnit>;
 
 export const InventoryGroup = z.object({
   // Sanitized validated unit-family prefix, never a description or path.
+  notSetUp: z.boolean(),
   label: z.string().min(1).max(120).regex(/^[^\p{C}\p{Zl}\p{Zp}]+$/u),
   kind: z.enum(['runner-family', 'auxiliary', 'other']),
   units: z.array(InventoryUnit).max(256),
@@ -59,5 +61,5 @@ export const ServiceInventory = z.object({
 export type ServiceInventory = z.infer<typeof ServiceInventory>;
 
 export const servicesInventory = defineRpc({
-  name: 'services.inventory', input: z.object({}).strict(), output: ServiceInventory,
+  name: 'services.inventory', input: z.object({ manualRefresh: z.boolean().optional() }).strict(), output: ServiceInventory,
 });

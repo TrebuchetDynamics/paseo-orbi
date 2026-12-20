@@ -1,9 +1,9 @@
+import { discover, discoveryHost } from './helpers/discovery';
 import { afterEach, expect, it, vi } from 'vitest';
 import { mkdir, writeFile, appendFile, readFile, readdir, lstat, chmod, rename, symlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { fixture, type FixtureProfile } from './helpers/fixtures';
-import { ConfigRepository } from '../server/config';
 import { ReadPorts } from '../server/read-ports';
 import { GitHubReader } from '../server/github';
 import { projectEvents } from '../server/events';
@@ -64,7 +64,7 @@ const progress = '<!-- orbi:progress:v1 {"step":"checks","reported_at":"2026-10-
 const scene = '<!-- orbi:scene:v1 {"schema":1,"run_id":"22222222","base_branch":"main","base_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","pr_url":"https://github.com/Example/project/pull/7","external":"","review_round":1} -->';
 async function membershipFixture(profile: FixtureProfile = 'release', journal = records.journal) {
   const files = await fixture(profile); cleanups.push(files.cleanup);
-  const repository = await ConfigRepository.load(files.authorization);
+  const repository = await discover(files.entry);
   const ports = new ReadPorts(repository); cleanups.push(() => ports.dispose());
   let now = Date.parse('2026-10-15T06:20:00Z'), failed = false, terminal = false;
   vi.spyOn(ports.orbi, 'run').mockImplementation(async () => failed
@@ -323,7 +323,7 @@ it('looks up only trusted exact-repo PR identity and qualifies only checks for t
 });
 
 it('registers strict Runs RPCs, resolves catalog IDs and retains rejected diagnostics', async () => {
-  const f = await membershipFixture(); vi.stubEnv('PASEO_ORBI_CONFIG', f.authorization);
+  const f = await membershipFixture(); discoveryHost(f.entry);
   const handlers = new Map<unknown, (input: any) => Promise<unknown>>();
   const cleanup = contribute({ handle: (contract: unknown, handler: (input: any) => Promise<unknown>) => handlers.set(contract, handler) } as unknown as PluginServerContext); cleanups.push(cleanup);
   vi.spyOn(ReadPorts.prototype, 'process').mockImplementation(async (_id, op) => op.kind === 'gh-api-get' ? response(op.resource === 'comments' ? [comment('22222222', progress)] : []) : '');
@@ -365,27 +365,18 @@ it('unconfigured_runs_shows_one_runs_notice_and_guide_without_a_selector_or_read
   const text = () => lines().join('\n');
   const visible = () => JSON.stringify(renderer.toJSON());
   // One runs-specific instruction replaces the GitHub-issues setup message.
-  expect(lines().filter(line => line === 'Link a repository to see its runs.')).toHaveLength(1);
+  expect(lines().filter(line => line === 'No Orbi deployments found on Host A.')).toHaveLength(1);
   expect(visible()).not.toContain('Repositories aren’t linked. Link repositories to see GitHub issues.');
   // No impossible selection prompt and no repeated host line on Runs.
   expect(text()).not.toContain('select a repository to browse');
   expect(text()).not.toContain('Selected host:');
-  expect(renderer.root.findAll(node => node.props.accessibilityLabel === 'Setup guide')).toHaveLength(1);
+  expect(renderer.root.findAll(node => node.props.accessibilityLabel === 'Setup guide')).toHaveLength(0);
   // A confirmed unconfigured host never reads runs, and rereading startup
   // configuration cannot repair it, so no catalog Refresh is offered either.
   expect(host.readRuns).not.toHaveBeenCalled(); expect(host.readRun).not.toHaveBeenCalled();
   expect(host.readFleet).not.toHaveBeenCalled();
   expect(renderer.root.findAllByProps({ accessibilityLabel: 'Refresh' })).toHaveLength(0);
   expect(host.readCatalog).toHaveBeenCalledTimes(1);
-  // The one guide explains the operator procedure and applies nothing.
-  await act(async () => { renderer.root.findByProps({ accessibilityLabel: 'Setup guide' }).props.onPress(); });
-  await settle();
-  const guide = renderer.root.findByProps({ accessibilityLabel: 'Repository setup guide' })
-    .findAllByType('Text' as any).map(node => node.children.join('')).join('\n');
-  expect(guide).toContain('PASEO_ORBI_CONFIG');
-  expect(guide).toContain('does not configure authorization');
-  expect(host.readCatalog).toHaveBeenCalledTimes(1);
-  expect(host.readRuns).not.toHaveBeenCalled();
   await act(async () => renderer.unmount()); client.clear();
   expect(host.listeners.size).toBe(0); expect(vi.getTimerCount()).toBe(0);
 });
@@ -413,7 +404,7 @@ it('runs_catalog_loading_invalid_rejected_and_unavailable_are_never_mislabeled_u
     // The shared loading/repair copy stays; none of these states is a fresh
     // confirmed-unconfigured catalog, so the runs instruction never appears.
     expect(visible(), state).toContain(copy);
-    expect(visible(), state).not.toContain('Link a repository to see its runs.');
+    expect(visible(), state).not.toContain('No Orbi deployments found on Host A.');
     expect(lines(), state).not.toContain('select a repository to browse');
     expect(visible(), state).not.toContain('SECRET_CANARY');
     expect(host.readRuns, state).not.toHaveBeenCalled();
@@ -428,10 +419,10 @@ it('runs_catalog_loading_invalid_rejected_and_unavailable_are_never_mislabeled_u
   await settle(); await settle();
   const visible = () => JSON.stringify(renderer.toJSON());
   const lines = () => renderer.root.findAllByType('Text' as any).map(node => node.children.join('')).join('\n');
-  expect(visible()).toContain('Link a repository to see its runs.');
+  expect(visible()).toContain('No Orbi deployments found on Host A.');
   await act(async () => { await vi.advanceTimersByTimeAsync(31000); }); await settle(); await settle();
   expect(visible()).toContain('Catalog read failed. Reconnect the selected host');
-  expect(visible()).not.toContain('Link a repository to see its runs.');
+  expect(visible()).not.toContain('No Orbi deployments found on Host A.');
   expect(lines()).not.toContain('select a repository to browse');
   expect(visible()).not.toContain('SECRET_CANARY');
   expect(host.readRuns).not.toHaveBeenCalled();
@@ -475,7 +466,7 @@ it('configured_runs_uses_the_only_available_repository_with_or_without_a_link', 
   expect(text()).toContain('Issue #42');
   expect(host.readIssue).toHaveBeenCalledWith({ deploymentId: 'demo', issue: 42 });
   expect(host.readRuns).not.toHaveBeenCalled();
-  expect(visible()).not.toContain('Link a repository to see its runs.');
+  expect(visible()).not.toContain('No Orbi deployments found on Host A.');
 });
 
 it('selected_runs_names_the_shown_repository_and_switches_between_available_ones', async () => {

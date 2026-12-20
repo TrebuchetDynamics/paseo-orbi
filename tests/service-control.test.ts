@@ -1,8 +1,7 @@
+import { discover, discoveryHost } from './helpers/discovery';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { writeFile } from 'node:fs/promises';
 import type { PluginServerContext } from '@getpaseo/plugin/server';
 import contribute from '../index.server';
-import { ConfigRepository } from '../server/config';
 import { ReadPorts } from '../server/read-ports';
 import { createServiceControl, executeControl, type ControlPort, type ControlRun } from '../server/service-control';
 import { createServiceInventory } from '../server/service-inventory';
@@ -24,10 +23,18 @@ const grant = (actions: ControlAction[] = ['start', 'stop', 'restart'], command:
   admittedClientsOperate: true as const, actions,
   commands: Object.fromEntries(actions.map(action => [action, command])),
 });
-async function loaded(options: { controls?: unknown } = {}) {
+// Exercise the isolated lifecycle adapter with synthetic authority only.
+async function loaded(options: { controls?: ReturnType<typeof grant> } = {}) {
   const f = await setup();
-  await f.save([{ ...f.entry, ...(options.controls === undefined ? {} : { controls: options.controls }) }]);
-  return { f, repository: await ConfigRepository.load(f.authorization) };
+  const repository = await discover(f.entry);
+  const controls = options.controls;
+  if (controls) vi.spyOn(repository, 'controlGrant').mockImplementation((id, action, slot) => {
+    if (id !== 'demo') return { ok: false, reason: 'deployment_unavailable' };
+    if (!controls.actions.includes(action)) return { ok: false, reason: 'action_not_approved' };
+    if (!Number.isInteger(slot) || slot < 1 || slot > 2) return { ok: false, reason: 'target_out_of_range' };
+    return { ok: true, argv: controls.commands[action].map(token => token === '{unit}' ? `orbi-demo@${slot}.service` : token) };
+  });
+  return { f, repository };
 }
 function port(options: { run?: () => ControlRun; show?: () => string } = {}) {
   const runs: string[][] = [];
@@ -206,62 +213,14 @@ describe('operator-granted service controls', () => {
     }
   });
 
-  it('exposes only the approved capability, never the lifecycle command', async () => {
-    const { repository } = await loaded({ controls: grant(['start', 'stop']) });
-    expect(repository.catalog().entries[0].controls).toEqual({ actions: ['start', 'stop'], slots: 2 });
-    expect(JSON.stringify(repository.catalog())).not.toContain(process.execPath);
-    expect(JSON.stringify(repository.catalog())).not.toContain('{unit}');
-  });
-
-  it('rejects a control grant it cannot bind exactly', async () => {
-    for (const controls of [
-      { actions: ['start'], commands: { start: argv } },
-      { admittedClientsOperate: false, actions: ['start'], commands: { start: argv } },
-      { admittedClientsOperate: true, actions: ['start'], commands: {} },
-      { admittedClientsOperate: true, actions: ['start'], commands: { start: [process.execPath, '-e', 'process.exit(0)'] } },
-      { admittedClientsOperate: true, actions: ['start'], commands: { start: [process.execPath, '-e', 'process.exit(0)', '{unit}', '{unit}'] } },
-      { admittedClientsOperate: true, actions: ['start'], commands: { start: [process.execPath, '-e', 'process.exit(0)', '{other}'] } },
-      { admittedClientsOperate: true, actions: ['start'], commands: { start: ['node', '-e', 'process.exit(0)', '{unit}'] } },
-      { admittedClientsOperate: true, actions: ['start'], commands: { start: argv, stop: argv } },
-      // A raw system-manager mutation, an env indirection and a privilege
-      // escalation program are refused as the bound program itself.
-      { admittedClientsOperate: true, actions: ['restart'], commands: { restart: ['/usr/bin/systemctl', '--user', 'restart', '{unit}'] } },
-      { admittedClientsOperate: true, actions: ['stop'], commands: { stop: ['/usr/bin/systemd-run', '--user', 'stop', '{unit}'] } },
-      { admittedClientsOperate: true, actions: ['start'], commands: { start: ['/usr/bin/env', '/srv/example/bin/orbi-lifecycle', 'start', '{unit}'] } },
-      { admittedClientsOperate: true, actions: ['stop'], commands: { stop: ['/usr/bin/sudo', '/srv/example/bin/orbi-lifecycle', 'stop', '{unit}'] } },
-      { admittedClientsOperate: true, actions: ['start', 'start'], commands: { start: argv } },
-      { admittedClientsOperate: true, actions: ['start'], commands: { start: argv }, extra: true },
-    ]) {
-      const f = await setup();
-      await f.save([{ ...f.entry, ...(controls === undefined ? {} : { controls }) }]);
-      const catalog = (await ConfigRepository.load(f.authorization)).catalog();
-      expect(catalog.entries[0], JSON.stringify(controls)).toMatchObject({ status: 'invalid_config', controls: null });
-    }
-    // A malformed grant is an entry-local error, not a silent read-only downgrade.
-    const f = await setup();
-    await writeFile(f.authorization, JSON.stringify({ schema: 1, deployments: [{ ...f.entry, controls: { admittedClientsOperate: true, actions: ['start'], commands: { start: ['relative', '{unit}'] } } }] }));
-    const repository = await ConfigRepository.load(f.authorization);
-    expect(repository.controlGrant('demo', 'start', 1)).toEqual({ ok: false, reason: 'deployment_unavailable' });
-  });
-
-  it('serves the registered RPC through the real configuration, adapter and bounded read port', async () => {
-    const f = await setup();
-    await f.save([{ ...f.entry, controls: { admittedClientsOperate: true, actions: ['start'], commands: { start: [process.execPath, '-e', 'process.exit(0)', '{unit}'] } } }]);
-    vi.stubEnv('PASEO_ORBI_CONFIG', f.authorization);
-    let handler: ((input: unknown) => Promise<unknown>) | undefined;
-    cleanups.push(contribute({ handle: (contract: unknown, fn: (input: unknown) => Promise<unknown>) => { if (contract === servicesControl) handler = fn; } } as unknown as PluginServerContext));
-    const read = vi.spyOn(ReadPorts.prototype, 'process').mockImplementation(async (id, operation) => {
-      expect(id).toBe('demo');
-      expect(operation).toMatchObject({ kind: 'systemctl-show', slot: 2, unit: 'service' });
-      return idle;
-    });
-    cleanups.push(() => read.mockRestore());
-    const result = servicesControl.output.parse(await handler!(servicesControl.input.parse({ deploymentId: 'demo', slot: 2, action: 'start' })));
-    expect(result).toMatchObject({
-      outcome: 'succeeded', reason: null, deploymentId: 'demo', slot: 2, action: 'start', actor: null,
-      observed: { loadState: 'loaded', activeState: 'inactive', subState: 'dead' },
-    });
-    expect(JSON.stringify(result)).not.toContain(process.execPath);
+  it('denies lifecycle actions on discovered deployments at the registered RPC', async () => {
+    const f = await setup(); discoveryHost(f.entry);
+    let handler!: (input: unknown) => Promise<unknown>;
+    cleanups.push(contribute({ handle: (contract: unknown, fn: typeof handler) => { if (contract === servicesControl) handler = fn; } } as unknown as PluginServerContext));
+    const read = vi.spyOn(ReadPorts.prototype, 'process');
+    const result = servicesControl.output.parse(await handler({ deploymentId: 'demo', slot: 2, action: 'start' }));
+    expect(result).toMatchObject({ outcome: 'denied', reason: 'action_not_approved' });
+    expect(read).not.toHaveBeenCalled();
   });
 
   it('accepts only a deployment, an approved slot and an approved action from a caller', () => {

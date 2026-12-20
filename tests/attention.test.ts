@@ -1,7 +1,9 @@
+import { discoveryHost } from './helpers/discovery';
 import type { PluginServerContext } from '@getpaseo/plugin/server';
 import { afterEach, expect, it, vi } from 'vitest';
 import contribute from '../index.server';
 import { issuesGet } from '../shared/issues';
+import { deploymentsList } from '../shared/common';
 import { attentionList } from '../shared/attention';
 import { ReadPorts } from '../server/read-ports';
 import { GitHubReader } from '../server/github';
@@ -26,7 +28,7 @@ afterEach(async () => {
 });
 async function setup(rows: ReturnType<typeof issue>[], comments: Record<number, unknown[]> = {}) {
   const f = await fixture(); cleanups.push(f.cleanup);
-  vi.stubEnv('PASEO_ORBI_CONFIG', f.authorization);
+  discoveryHost(f.entry);
   const handlers = new Map<unknown, (input: unknown) => Promise<unknown>>();
   cleanups.push(contribute({ handle: (contract: unknown, handler: (input: unknown) => Promise<unknown>) => {
     handlers.set(contract, handler);
@@ -94,4 +96,12 @@ it('reports incomplete scope and refreshes after the 30 second cache expires', a
   advance(29999); expect(await list()).toEqual(denied);
   expect(scope).toHaveBeenCalledTimes(1);
   advance(1); expect(await list()).toMatchObject({ complete: true, records: [{ number: 5 }] });
+});
+
+it('does not serve cached attention after discovery removes a family', async () => {
+  const { list, handlers } = await setup([issue(5)]);
+  expect((await list()).records).toHaveLength(1);
+  vi.mocked(ReadPorts.prototype.hostInventory).mockResolvedValue('');
+  await handlers.get(deploymentsList)!({ manualRefresh: true });
+  await expect(list()).rejects.toThrow('deployment_unavailable');
 });

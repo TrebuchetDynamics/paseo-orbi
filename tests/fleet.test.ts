@@ -1,3 +1,4 @@
+import { discover, discoveryHost } from './helpers/discovery';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ConfigRepository } from '../server/config';
 import { ReadError, ReadPorts } from '../server/read-ports';
@@ -24,9 +25,8 @@ const idle = 'LoadState=loaded\nActiveState=inactive\nSubState=dead\nUnitFileSta
 it('independent_sources_and_oneshot_state', async () => {
   const f = await fixture(); cleanups.push(f.cleanup);
   const second = await fixture(); cleanups.push(second.cleanup);
-  await writeFile(second.configPath, second.toml.replace('Example/project', 'Other/repo'));
-  await f.save([f.entry, { ...second.entry, id: 'inaccessible', label: 'Inaccessible', repo: 'Other/repo' }]);
-  const repository = await ConfigRepository.load(f.authorization);
+  await writeFile(second.configPath, second.toml.replace('Example/project', 'Other/repo').replace('unit_name = "demo"', 'unit_name = "inaccessible"'));
+  const repository = await discover(f.entry, { ...second.entry, id: 'inaccessible' });
   expect(repository.catalog().entries.map(e => e.status)).toEqual(['available', 'available']);
   const ports = {
     clock: () => new Date('2026-11-14T23:00:00Z'),
@@ -53,7 +53,7 @@ it('independent_sources_and_oneshot_state', async () => {
 
 it.each(['release', 'installed'] as const)('validates %s status and keeps failures separate from unit state', async profile => {
   const f = await fixture(profile); cleanups.push(f.cleanup);
-  const repository = await ConfigRepository.load(f.authorization);
+  const repository = await discover(f.entry);
   const unsafe = statusDocument();
   unsafe.repositories[0].active[0].observations[0].target = '/SECRET';
   for (const content of [JSON.stringify(unsafe), 'null', '{bad', '{}', JSON.stringify({ ...statusDocument(), slots: [{}] }), JSON.stringify(statusDocument('Other/repo'))]) {
@@ -86,7 +86,7 @@ it.each([null, 'demo'])('capacity_is_not_occupancy (%s unit name)', async unitNa
   const binary = join(f.deployHome, '.orbi/bin/orbi');
   await mkdir(join(f.deployHome, '.orbi/bin'), { recursive: true });
   await writeFile(binary, `#!${process.execPath}\nconsole.log(JSON.stringify(${JSON.stringify(statusDocument())}));`, { mode: 0o700 });
-  const repository = await ConfigRepository.load(f.authorization);
+  const repository = await discover({ ...f.entry, id: unitName ?? '' });
   const bin = join(f.root, 'bin'), log = join(f.root, 'argv.jsonl'); await mkdir(bin);
   // The real bounded process port executes this inert stand-in, not live systemd.
   await writeFile(join(bin, 'systemctl'), `#!${process.execPath}\nrequire('node:fs').appendFileSync(${JSON.stringify(log)}, JSON.stringify(process.argv.slice(2))+'\\n'); console.log(${JSON.stringify(idle)});`);
@@ -106,7 +106,7 @@ it.each([null, 'demo'])('capacity_is_not_occupancy (%s unit name)', async unitNa
 });
 
 it('registers fleet.read at the actual server entry with startup authorization', async () => {
-  const f = await fixture(); cleanups.push(f.cleanup); vi.stubEnv('PASEO_ORBI_CONFIG', f.authorization);
+  const f = await fixture(); cleanups.push(f.cleanup); discoveryHost(f.entry);
   const handlers = new Map<unknown, (input: unknown) => Promise<unknown>>();
   cleanups.push(contribute({ handle: (contract: unknown, handler: (input: unknown) => Promise<unknown>) => { handlers.set(contract, handler); } } as unknown as PluginServerContext));
   expect(handlers.has(deploymentsList)).toBe(true); expect(handlers.has(fleetRead)).toBe(true);
@@ -116,7 +116,7 @@ it('registers fleet.read at the actual server entry with startup authorization',
 
 it('shares demand-driven status v1, strips pid and retains the last success across failures', async () => {
   const f = await fixture(); cleanups.push(f.cleanup);
-  const repository = await ConfigRepository.load(f.authorization);
+  const repository = await discover(f.entry);
   let now = Date.now();
   const clock = () => new Date(now);
   const execute = vi.fn().mockResolvedValueOnce(JSON.stringify(statusDocument())).mockResolvedValueOnce(JSON.stringify({ version: 2 }))

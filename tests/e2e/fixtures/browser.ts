@@ -5,7 +5,7 @@ import { command, environment, sanitize, assertListenerOwned, type Identity } fr
 import { statusDocument } from '../../helpers/status';
 import { provenance, pngSize, sha256 } from '../evidence.mjs';
 
-export type LeaseHost = { initial: Identity; alias: string; profile: string; port: number; url: string; host: string; home: string; state: string; calls: string; env: NodeJS.ProcessEnv; cli: string; candidate: string; data: { authorization: string; entry: unknown } };
+export type LeaseHost = { initial: Identity; alias: string; profile: string; port: number; url: string; host: string; home: string; state: string; calls: string; env: NodeJS.ProcessEnv; cli: string; candidate: string; data: { configPath: string; toml: string } };
 export type Lease = { root: string; input: { output: string; sha: string }; hosts: LeaseHost[] };
 export async function state(host: LeaseHost, scenario: string) {
   const previous = JSON.parse(await readFile(host.state, 'utf8'));
@@ -17,10 +17,10 @@ export const cli = async (host: LeaseHost, ...args: string[]) => {
   return command(process.execPath, [host.cli, '--host', host.host, 'plugin', ...args], host.env, host.candidate, 10000);
 };
 export async function configure(host: LeaseHost, kind: string) {
-  // Missing path is represented by a nonexistent authorization path only via removing generated data.
   const { rm } = await import('node:fs/promises');
-  if (kind === 'unconfigured') await rm(host.data.authorization, { force: true });
-  else await writeFile(host.data.authorization, kind === 'invalid' ? '{}' : JSON.stringify({ schema: 1, deployments: [kind === 'mismatched-repo' ? { ...(host.data.entry as object), repo: 'Other/repository' } : host.data.entry] }));
+  const { configPath, toml } = host.data;
+  if (kind === 'unconfigured') await rm(configPath, { force: true });
+  else await writeFile(configPath, kind === 'invalid' ? '[' : kind === 'mismatched-repo' ? toml.replace('"demo"', '"other"') : toml);
   await cli(host, 'reload', 'paseo-orbi');
 }
 export const test = base.extend<{ lease: Lease; errors: string[]; network: { blocked: Set<number>; sockets: WebSocketRoute[] } }>({
@@ -84,7 +84,7 @@ export async function select(page: Page, view: string) {
   if (view !== 'issues' && view !== 'issue-detail') return;
   const repositories = page.getByTestId('orbi-repositories');
   await expect(repositories.or(page.getByTestId('orbi-issues')).first()).toBeVisible();
-  if (await repositories.isVisible()) await repositories.getByRole('button', { name: 'Select Demo', exact: true }).click();
+  if (await repositories.isVisible()) await repositories.getByRole('button', { name: 'Select project', exact: true }).click();
   if (view === 'issue-detail') await openIssue(page, 'issues');
 }
 export async function openIssue(page: Page, from: string) {
@@ -94,9 +94,7 @@ export async function openIssue(page: Page, from: string) {
 }
 export async function inspect(page: Page, view: string) {
   if (view === 'services') {
-    await page.getByRole('button', { name: 'Set up service access' }).press('Enter');
-    const setup = page.getByText(/PASEO_ORBI_HOST_INVENTORY=1/);
-    await setup.scrollIntoViewIfNeeded(); await expect(setup).toBeInViewport();
+    await expect(page.getByText('Example/project', { exact: true }).first()).toBeVisible();
   } else {
     if (view !== 'issue-detail') await openIssue(page, view);
     await page.getByRole('button', { name: 'Show Run activity' }).press('Enter');
@@ -124,11 +122,11 @@ export async function theme(page: Page, url: string, mode: string) {
 }
 export async function assertState(page: Page, view: string, scenario: string) {
   if (view === 'catalog') {
-    const message = scenario === 'unconfigured' ? /Repositories aren’t linked/ : scenario === 'mismatched-repo' ? /invalid_config/ : /the configured repository catalog is invalid/;
+    const message = scenario === 'unconfigured' ? /No Orbi deployments found on/ : /invalid_config/;
     await expect(page.getByTestId('orbi-catalog')).toContainText(message); return;
   }
   if (view === 'services') {
-    await expect(page.getByTestId('orbi-host-services')).toContainText('Service check off · activity unknown'); return;
+    await expect(page.getByTestId('orbi-host-services')).toContainText('Services: Current'); return;
   }
   const status = scenario === 'stale' ? 'Stale' : scenario === 'unavailable' ? 'Unavailable' : scenario === 'partial' ? 'Partial' : 'Current';
   if (view === 'home') {

@@ -36,7 +36,7 @@ export class OrbiCli {
     if (!args) return failure('invalid_response');
     if (manualRefresh) this.pausedUntil.delete(id);
     if (Date.now() < (this.pausedUntil.get(id) ?? 0)) return failure('rate_limited');
-    const key = `${id}:${args.join(' ')}`;
+    const key = `${id}:${deployment.repo}:${args.join(' ')}`;
     let flight = this.pending.get(key);
     if (!flight) {
       flight = this.read(deployment, args).finally(() => this.pending.delete(key));

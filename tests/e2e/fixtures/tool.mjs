@@ -2,7 +2,7 @@
 import { readFileSync, appendFileSync } from 'node:fs';
 import { basename } from 'node:path';
 
-export function operation(name, args, { scenario, alias, records, guidance }) {
+export function operation(name, args, { scenario, alias, records, guidance, configPath }) {
 const properties = '--property=Id,LoadState,ActiveState,SubState,UnitFileState,Result,ExecMainCode,ExecMainStatus,NRestarts,LastTriggerUSec,NextElapseUSecRealtime,NextElapseUSecMonotonic';
 const exact = expected => JSON.stringify(args) === JSON.stringify(expected);
 let allowed = false, body = '', code = 0;
@@ -10,7 +10,20 @@ const response = (data, status = 200) => `HTTP/2.0 ${status} Status\r\nContent-T
 const stamp = '2026-11-14T23:00:00Z';
 const issue = n => ({ number: n, title: `${alias} synthetic issue ${n}`, state: n === 41 ? 'closed' : 'open', updated_at: stamp,
   labels: [{ name: n === 41 ? 'ai-merged' : n === 42 ? 'ai-in-progress' : n === 43 ? 'ai-blocked' : 'ai-ready' }] });
-if (name === 'systemctl' && [1, 2].some(slot => ['service', 'timer'].some(unit => exact(['--user', 'show', `orbi-demo@${slot}.${unit}`, properties, '--no-pager'])))) {
+if (name === 'systemctl' && exact(['--user', 'list-units', '--all', '--type=service,timer', '--plain', '--no-legend', '--no-pager', '--full', 'orbi*.service', 'orbi*.timer'])) {
+  allowed = true; body = 'orbi-demo@1.service loaded inactive dead\n';
+} else if (name === 'systemctl' && exact(['--user', 'list-unit-files', '--type=service,timer', '--no-legend', '--no-pager', '--full', 'orbi*.service', 'orbi*.timer'])) {
+  allowed = true; body = 'orbi-demo@.service enabled\n';
+} else if (name === 'systemctl' && ['orbi-demo@1.service', 'orbi-demo@4.service', 'orbi-unclaimed@1.service', 'orbi-analytics-pipeline-with-a-very-long-family-name@1.service'].some(unit =>
+  exact(['--user', 'show', unit, '-p', 'WorkingDirectory', '-p', 'Environment']))) {
+  allowed = true;
+  if (configPath && args[2].startsWith('orbi-demo@')) body = `Environment="ORBI_CONFIG=${configPath}"\nWorkingDirectory=/unrelated\n`;
+} else if (name === 'gh' && exact(['api', 'user'])) {
+  allowed = true; body = JSON.stringify({ login: 'publisher-canary' });
+} else if (name === 'gh' && exact(['api', 'rate_limit'])) {
+  const budget = { remaining: 100, limit: 500, reset: 1766140920 };
+  allowed = true; body = JSON.stringify({ resources: { core: budget, graphql: budget } });
+} else if (name === 'systemctl' && [1, 2].some(slot => ['service', 'timer'].some(unit => exact(['--user', 'show', `orbi-demo@${slot}.${unit}`, properties, '--no-pager'])))) {
   allowed = true;
   if (scenario === 'unavailable' || scenario === 'stale' || (scenario === 'partial' && args[2] === 'orbi-demo@2.timer')) code = 1;
   else body = `Id=${args[2]}\nLoadState=loaded\nActiveState=inactive\nSubState=dead\nUnitFileState=static\nResult=success\nExecMainStatus=0\n`;
@@ -43,9 +56,7 @@ return { allowed, body, code };
 }
 
 const name = basename(process.argv[1] ?? "");
-// ORBI_E2E_DELEGATED is set only by the redesign entry after it has decided its
-// own argv. Default (#12) execution never sets it, so this stand-in's allowed
-// and refused argv set is unchanged.
+// The host-first stand-in delegates operations without running this entry twice.
 if (!process.env.ORBI_E2E_DELEGATED && ["gh", "systemctl", "journalctl"].includes(name)) {
 // Ownership was acknowledged by the CJS preload before this ESM entry.
 // Calls below are telemetry only, never a signaling capability.

@@ -29,7 +29,7 @@ export class BlockersReader {
     return result;
   }
   async list({ deploymentId: id, page }: { deploymentId: string; page: number }): Promise<Observation<BlockerPage>> {
-    const { repo } = this.repository.resolve(id);
+    const { repo, trustedPublisherLogins } = this.repository.resolve(id);
     if (!Number.isSafeInteger(page) || page < 1) throw new ReadError('unsafe_path');
     const scope = await this.github.listIssueScope(id);
     const candidates = scope.records.filter(issue => blockerLabels.some(label => issue.labels.includes(label)));
@@ -44,13 +44,13 @@ export class BlockersReader {
     }
     // An initial incomplete scope establishes no membership, not an empty success.
     const data = !scope.complete && !scope.records.length ? null : { repo, page, hasNextPage: candidates.length > page * PAGE_SIZE, complete: scope.complete, records };
-    return this.observe(`${id}:page:${page}`, data, complete, problems, scope.observedAt);
+    return this.observe(`${id}:${repo}:${trustedPublisherLogins.join(',')}:page:${page}`, data, complete, problems, scope.observedAt);
   }
   async read({ deploymentId: id, issue }: { deploymentId: string; issue: number }): Promise<Observation<BlockerDetails>> {
     const deployment = this.repository.resolve(id);
     if (!Number.isSafeInteger(issue) || issue < 1) throw new ReadError('unsafe_path');
     const detail = await this.github.getIssue(id, issue);
-    const key = `${id}:issue:${issue}`;
+    const key = `${id}:${deployment.repo}:${deployment.trustedPublisherLogins.join(',')}:issue:${issue}`;
     if (!detail.data) return this.observe<BlockerDetails>(key, null, false, detail.problems, detail.observedAt);
     const blocker = record(detail.data.issue, detail.data.reports);
     const reports = blocker.reports;

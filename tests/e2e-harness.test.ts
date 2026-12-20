@@ -1,8 +1,8 @@
+import { discover } from './helpers/discovery';
 import { afterEach, expect, it, vi } from 'vitest';
 import { mkdtemp, writeFile, rm, readFile, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ConfigRepository } from '../server/config';
 import { GitHubReader } from '../server/github';
 import { RunsReader } from '../server/runs';
 import { BlockersReader } from '../server/blockers';
@@ -249,7 +249,7 @@ it('generated browser telemetry reaches all real adapters with successful/empty/
   const root = await mkdtemp(join(tmpdir(), 'orbi-adapters-unit-')); roots.push(root);
   for (const profile of ['release', 'installed'] as const) {
     const f = await prepareTelemetry(root, 'host-a', profile);
-    const repository = await ConfigRepository.load(f.data.authorization);
+    const repository = await discover(f.data.entry);
     const ports = new ReadPorts(repository);
     let now = Date.now();
     vi.spyOn(ports, 'clock').mockImplementation(() => new Date(now));
@@ -730,8 +730,6 @@ it('host-first approval accepts only an issue-32 receipt and no lane borrows ano
   expect(() => approveLaunch(hostFirst, () => effects++)).toThrow(/approval/i);
   expect(() => approveNativeLaunch(hostFirst, () => effects++)).toThrow(/approval/i);
   expect(effects).toBe(1);
-  expect(environment('/owned', '/owned/bin', '/owned/home')).not.toHaveProperty('PASEO_ORBI_HOST_INVENTORY');
-  await expect(makeHost('/owned', 'host-a', 'release', '/owned/candidate', '/owned/cli', 'available', [], { fixture: 'standard', inventory: true })).rejects.toThrow(/restricted/);
 });
 
 it('redesign stand-in answers exactly the two fixed inventory argv forms and refuses everything else', async () => {
@@ -746,6 +744,10 @@ it('redesign stand-in answers exactly the two fixed inventory argv forms and ref
   expect(await hostFirstOperation('systemctl', hostFirstListArgs.runtime, { ...data, scenario: 'unavailable' })).toMatchObject({ allowed: true, code: 1 });
   expect(await hostFirstOperation('systemctl', hostFirstListArgs.runtime, { ...data, scenario: 'empty' })).toMatchObject({ allowed: true, code: 0, body: '' });
   const properties = '--property=Id,LoadState,ActiveState,SubState,UnitFileState,Result,ExecMainCode,ExecMainStatus,NRestarts,LastTriggerUSec,NextElapseUSecRealtime,NextElapseUSecMonotonic';
+  const propertiesRead = ['--user', 'show', 'orbi-demo@1.service', '-p', 'WorkingDirectory', '-p', 'Environment'];
+  const discovered = await hostFirstOperation('systemctl', propertiesRead, { ...data, configPath: '/f/d1/orbi.toml' });
+  expect(discovered.body).toContain('Environment="ORBI_CONFIG=/f/d1/orbi.toml"');
+  expect((await hostFirstOperation('systemctl', [...propertiesRead, '--value'], data)).allowed).toBe(false);
   // The unchanged #12 show read still works; no other argv is accepted.
   expect((await hostFirstOperation('systemctl', ['--user', 'show', 'orbi-demo@1.service', properties, '--no-pager'], data)).allowed).toBe(true);
   for (const args of [

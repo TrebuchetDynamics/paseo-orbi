@@ -129,10 +129,11 @@ it('keeps attention independent when status is rate limited', async () => {
   host.readFleet.mockResolvedValue(fleet); await press('Refresh Running now');
   expect(text(renderer)).toContain('Running now\nCurrent');
 });
-it('shows shared setup without repository reads', async () => {
+it('names the empty host without a setup guide or repository reads', async () => {
   host.readCatalog.mockResolvedValue({ state: 'unconfigured', entries: [], problems: [] });
   const { renderer, openScreen } = await render();
-  expect(renderer.root.findAllByProps({ testID: 'orbi-setup' })).toHaveLength(1);
+  expect(text(renderer)).toContain('No Orbi deployments found on Host A.');
+  expect(text(renderer)).not.toContain('Setup guide');
   for (const read of [host.readAttention, host.readIssues, host.readFleet, host.readRuns, host.readConfig, openScreen]) expect(read).not.toHaveBeenCalled();
 });
 it.each(['blockers', 'runs'])('renders bare or malformed %s links as Home in place', async route => {
@@ -140,4 +141,14 @@ it.each(['blockers', 'runs'])('renders bare or malformed %s links as Home in pla
     const { renderer, openScreen } = await render(issue === undefined ? {} : { issue }, route);
     expect(headings(renderer)[0]).toBe('Needs you'); expect(openScreen).not.toHaveBeenCalled();
   }
+});
+
+it('lists the first discovered repository and refreshes discovery when Running now is refreshed', async () => {
+  const entry = { ...demo, id: 'paseo-orbi-d83d9f85', label: 'paseo-orbi', repo: 'TrebuchetDynamics/paseo-orbi' };
+  host.readCatalog.mockResolvedValueOnce({ state: 'configured', entries: [entry], problems: [] });
+  const { renderer, press } = await render();
+  expect(renderer.root.findByProps({ accessibilityLabel: 'Select paseo-orbi' })).toBeDefined();
+  await press('Refresh Running now');
+  expect(host.readCatalog).toHaveBeenLastCalledWith({ manualRefresh: true });
+  expect(renderer.root.findByProps({ accessibilityLabel: 'Select Demo' })).toBeDefined();
 });

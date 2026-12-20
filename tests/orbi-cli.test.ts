@@ -1,8 +1,8 @@
+import { discover } from './helpers/discovery';
 import { afterEach, expect, it, vi } from 'vitest';
 import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { readDeploymentConfig } from '../server/fleet';
-import { ConfigRepository } from '../server/config';
 import { ReadPorts } from '../server/read-ports';
 import { fixture } from './helpers/fixtures';
 
@@ -11,15 +11,14 @@ afterEach(async () => {
   vi.restoreAllMocks();
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
-async function setup(body: string, override = false) {
+async function setup(body: string) {
   const f = await fixture(); cleanups.push(f.cleanup);
-  const binary = override ? join(f.root, 'custom') : join(f.deployHome, '.orbi/bin/orbi');
+  const binary = join(f.deployHome, '.orbi/bin/orbi');
   await mkdir(dirname(binary), { recursive: true });
   await writeFile(binary, `#!${process.execPath}
 require('node:fs').appendFileSync('calls', JSON.stringify({pid:process.pid,args:process.argv.slice(2)})+'\\n');
 ${body}`, { mode: 0o700 });
-  if (override) await f.save([{ ...f.entry, orbiCli: binary }]);
-  const repo = await ConfigRepository.load(f.authorization);
+  const repo = await discover(f.entry);
   const ports = new ReadPorts(repo); cleanups.push(() => ports.dispose());
   const calls = async () => (await readFile(join(f.deployHome, 'calls'), 'utf8')).trim().split('\n').map(line => JSON.parse(line));
   return { ...f, binary, repo, cli: ports.orbi, calls };
@@ -44,15 +43,15 @@ it('runs only authorized forms with deployment cwd, isolated environment and per
     ['status', '--json', '--issue', '17'], ['explain', '42', '--json']]);
 });
 
-it('uses a canonical override, without exposing it or accepting aliases', async () => {
-  const f = await setup(`console.log('{"version":2}')`, true);
-  expect(await f.cli.run('demo', config, [1])).toEqual(failure('unsupported_version'));
-  expect(JSON.stringify(f.repo.catalog())).not.toContain(f.binary);
-  const alias = join(f.root, 'alias'); await symlink(f.binary, alias);
-  for (const orbiCli of ['custom', alias, f.root, `${f.root}/./custom`]) {
-    const repo = await ConfigRepository.load(await f.save([{ ...f.entry, orbiCli }]));
-    expect(() => repo.resolve('demo')).toThrow('deployment_unavailable');
-  }
+it('uses the deployment CLI and refuses a symlink escaping the deployment', async () => {
+  const f = await fixture(); cleanups.push(f.cleanup);
+  const binary = join(f.deployHome, '.orbi/bin/orbi');
+  await mkdir(dirname(binary), { recursive: true }); await symlink(process.execPath, binary);
+  const repo = await discover(f.entry);
+  const port = new ReadPorts(repo); cleanups.push(() => port.dispose());
+  expect(JSON.stringify(repo.catalog())).not.toContain(binary);
+  await expect(port.orbiVersion(f.deployHome)).rejects.toThrow('unsafe_path');
+  expect(await port.orbi.run('demo', config, [1])).toEqual(failure('process_failed'));
 });
 
 it.each(['null', '[]', '{}', '{"version":"1"}', '{"version":1.5}', '{"version":1}{}', 'bad'])('rejects %s', async text => {

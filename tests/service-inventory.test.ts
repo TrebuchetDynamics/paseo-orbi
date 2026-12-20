@@ -1,13 +1,12 @@
+import { discover, discoveryHost } from './helpers/discovery';
 import { OrbiCli } from '../server/orbi-cli';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { chmod, mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { PluginServerContext } from '@getpaseo/plugin/server';
-import { ConfigRepository } from '../server/config';
 import { ReadError, ReadPorts } from '../server/read-ports';
 import { createServiceInventory, OVERALL_DEADLINE_MS, ROW_LIMIT, SNAPSHOT_TTL_MS } from '../server/service-inventory';
 import { servicesInventory } from '../shared/services';
-import { servicesControl } from '../shared/service-control';
 import contribute from '../index.server';
 import { fixture } from './helpers/fixtures';
 
@@ -358,8 +357,7 @@ describe('host_service_inventory', () => {
     const core = await fixture(); cleanups.push(core.cleanup);
     await writeFile(core.configPath, core.toml.replace('Example/project', 'Other/repo').replace('unit_name = "demo"', 'unit_name = "core"'));
     await writeFile(join(core.source, 'src/orbi/config.py'), '# changed source\n');
-    await demo.save([demo.entry, { ...core.entry, id: 'core', label: 'Core', repo: 'Other/repo' }]);
-    const repository = await ConfigRepository.load(demo.authorization);
+    const repository = await discover(demo.entry, { ...core.entry, id: 'core' });
     expect(repository.catalog().entries.map(entry => entry.status)).toEqual(['available', 'available']);
     expect(repository.resolve('core').id).toBe('core');
     const result = parse(await reader({ runtime, installed }, () => repository.unitClaims()).read({}));
@@ -373,21 +371,13 @@ describe('host_service_inventory', () => {
   });
 
   it('suppresses linking on duplicate prefixes and rejected, unvalidated configuration', async () => {
-    const demo = await fixture(); cleanups.push(demo.cleanup);
-    const collision = await fixture(); cleanups.push(collision.cleanup);
-    await writeFile(collision.configPath, collision.toml.replace('Example/project', 'Other/repo'));
-    await writeFile(join(collision.source, 'src/orbi/config.py'), '# changed source\n');
-    await demo.save([demo.entry, { ...collision.entry, id: 'collision', label: 'Collision', repo: 'Other/repo' }]);
-    const repository = await ConfigRepository.load(demo.authorization);
-    expect(repository.catalog().entries.map(entry => entry.status)).toEqual(['available', 'available']);
-    const result = parse(await reader({ runtime, installed }, () => repository.unitClaims()).read({}));
+    const result = parse(await reader({ runtime, installed }, () => [{ id: 'a', unitName: 'demo' }, { id: 'b', unitName: 'demo' }]).read({}));
     expect(result.groups.find(entry => entry.label === 'orbi-demo')).toMatchObject({ association: 'ambiguous', deploymentId: null });
 
     // A rejected TOML entry never becomes a claim and never borrows a runner.
     const rejected = await fixture(); cleanups.push(rejected.cleanup);
     await writeFile(rejected.configPath, rejected.toml.replace('max_concurrency = 2', 'max_concurrency = 9'));
-    await rejected.save([rejected.entry]);
-    const rejectedRepository = await ConfigRepository.load(rejected.authorization);
+    const rejectedRepository = await discover(rejected.entry);
     expect(rejectedRepository.catalog().entries[0]).toMatchObject({ status: 'invalid_config' });
     expect(rejectedRepository.unitClaims()).toEqual([]);
     const unmatched = parse(await reader({ runtime, installed }, () => rejectedRepository.unitClaims()).read({}));
@@ -403,7 +393,7 @@ describe('host_inventory_port', () => {
     await writeFile(path, `#!${process.execPath}\n${script}`);
     await chmod(path, 0o755);
     vi.stubEnv('PATH', bin);
-    const ports = new ReadPorts(await ConfigRepository.load(f.authorization));
+    const ports = new ReadPorts(await discover(f.entry));
     cleanups.push(() => ports.dispose());
     return ports;
   }
@@ -414,6 +404,9 @@ describe('host_inventory_port', () => {
     expect(loaded.args).toEqual(['--user', 'list-units', '--all', '--type=service,timer', '--plain', '--no-legend', '--no-pager', '--full', 'orbi*.service', 'orbi*.timer']);
     expect(loaded.env).toEqual(['C', 'C', '0']);
     expect(loaded.stdin).toBe(true);
+    const show = JSON.parse(await ports.unitEnvironment('orbi-demo@2.service'));
+    expect(show.args).toEqual(['--user', 'show', 'orbi-demo@2.service', '-p', 'WorkingDirectory', '-p', 'Environment']);
+    await expect(ports.unitEnvironment('other@1.service')).rejects.toThrow('unsafe_path');
     const files = JSON.parse(await ports.hostInventory('installed'));
     expect(files.args).toEqual(['--user', 'list-unit-files', '--type=service,timer', '--no-legend', '--no-pager', '--full', 'orbi*.service', 'orbi*.timer']);
     // Literal globs stay single argv elements: a shell would have expanded them.
@@ -441,8 +434,7 @@ describe('host_inventory_port', () => {
 describe('host_inventory_registration', () => {
   it('answers off with zero host reads after the plugin grant is revoked by disposal', async () => {
     const f = await fixture(); cleanups.push(f.cleanup);
-    vi.stubEnv('PASEO_ORBI_CONFIG', f.authorization);
-    vi.stubEnv('PASEO_ORBI_HOST_INVENTORY', '1');
+    discoveryHost(f.entry);
     const hostInventory = vi.spyOn(ReadPorts.prototype, 'hostInventory').mockResolvedValue(runtime);
     const handlers = new Map<string, (input: unknown) => Promise<unknown>>();
     const dispose = contribute({ handle: (contract: { name: string }, handler: (input: unknown) => Promise<unknown>) => { handlers.set(contract.name, handler); } } as unknown as PluginServerContext);
@@ -456,74 +448,8 @@ describe('host_inventory_registration', () => {
     expect(hostInventory).toHaveBeenCalledTimes(2);
   });
 
-  it('discards the registered snapshot after a successful action through the real RPCs', async () => {
-    const f = await fixture(); cleanups.push(f.cleanup);
-    await f.save([{ ...f.entry, controls: {
-      admittedClientsOperate: true, actions: ['start'], commands: { start: [process.execPath, '-e', 'process.exit(0)', '{unit}'] },
-    } }]);
-    vi.stubEnv('PASEO_ORBI_CONFIG', f.authorization);
-    vi.stubEnv('PASEO_ORBI_HOST_INVENTORY', '1');
-    let facts = 'active running';
-    const hostInventory = vi.spyOn(ReadPorts.prototype, 'hostInventory').mockImplementation(async operation =>
-      operation === 'runtime' ? `orbi-demo@1.service loaded ${facts} Orbi Runner\n` : 'orbi-demo@.service disabled\n');
-    const show = vi.spyOn(ReadPorts.prototype, 'process').mockResolvedValue('LoadState=loaded\nActiveState=inactive\nSubState=dead\n');
-    const handlers = new Map<string, (input: unknown) => Promise<unknown>>();
-    cleanups.push(contribute({ handle: (contract: { name: string }, handler: (input: unknown) => Promise<unknown>) => { handlers.set(contract.name, handler); } } as unknown as PluginServerContext));
-    const read = handlers.get('services.inventory')!;
-    const activeState = async () => parse(await read({})).groups.flatMap(group => group.units)
-      .find(unit => unit.id === 'orbi-demo@1.service')?.runtime?.activeState;
-    expect(await activeState()).toBe('active');
-    expect(hostInventory).toHaveBeenCalledTimes(2);
-
-    // The operator's Start reports success: the shared snapshot is discarded, so the
-    // next services read (Refresh services or the 30 s check) reads the host again.
-    const result = servicesControl.output.parse(await handlers.get('services.control')!({ deploymentId: 'demo', slot: 1, action: 'start' }));
-    expect(result.outcome).toBe('succeeded');
-    expect(show).toHaveBeenCalledTimes(1);
-    facts = 'inactive dead';
-    expect(await activeState()).toBe('inactive');
-    expect(hostInventory).toHaveBeenCalledTimes(4);
-  });
-
-  it('starts a new read through the real RPCs when an action succeeds while an older read is held', async () => {
-    const f = await fixture(); cleanups.push(f.cleanup);
-    await f.save([{ ...f.entry, controls: {
-      admittedClientsOperate: true, actions: ['start'], commands: { start: [process.execPath, '-e', 'process.exit(0)', '{unit}'] },
-    } }]);
-    vi.stubEnv('PASEO_ORBI_CONFIG', f.authorization);
-    vi.stubEnv('PASEO_ORBI_HOST_INVENTORY', '1');
-    const releases: ((value: string) => void)[] = [];
-    const hostInventory = vi.spyOn(ReadPorts.prototype, 'hostInventory').mockImplementation((operation: 'runtime' | 'installed') => {
-      if (operation === 'installed') return Promise.resolve('orbi-demo@.service disabled\n');
-      return new Promise<string>(resolve => { releases.push(resolve); });
-    });
-    vi.spyOn(ReadPorts.prototype, 'process').mockResolvedValue('LoadState=loaded\nActiveState=active\nSubState=running\n');
-    const handlers = new Map<string, (input: unknown) => Promise<unknown>>();
-    cleanups.push(contribute({ handle: (contract: { name: string }, handler: (input: unknown) => Promise<unknown>) => { handlers.set(contract.name, handler); } } as unknown as PluginServerContext));
-    const activeState = (value: unknown) => parse(value).groups.flatMap(group => group.units)
-      .find(unit => unit.id === 'orbi-demo@1.service')?.runtime?.activeState;
-    const read = handlers.get('services.inventory')!;
-    const stale = read({});
-    // The operator's Start succeeds while the earlier poll still waits on systemd.
-    const result = servicesControl.output.parse(await handlers.get('services.control')!({ deploymentId: 'demo', slot: 1, action: 'start' }));
-    expect(result.outcome).toBe('succeeded');
-    // Refresh services reads systemd again instead of joining the pre-action read.
-    const fresh = read({});
-    // The RPC handler defers the read by a microtask; it starts before the older read finishes.
-    await vi.waitFor(() => expect(hostInventory.mock.calls.map(call => call[0])).toEqual(['runtime', 'runtime']));
-    releases[0]('orbi-demo@1.service loaded inactive dead Orbi Runner\n');
-    expect(activeState(await stale)).toBe('inactive');
-    releases[1]('orbi-demo@1.service loaded active running Orbi Runner\n');
-    expect(activeState(await fresh)).toBe('active');
-    expect(hostInventory.mock.calls.map(call => call[0])).toEqual(['runtime', 'runtime', 'installed', 'installed']);
-  });
-
-  it('registers services.inventory and snapshots the startup opt-in', async () => {
-    const f = await fixture(); cleanups.push(f.cleanup); vi.stubEnv('PASEO_ORBI_CONFIG', f.authorization);
-    // The off registration must not depend on an inherited flag: unset it for this
-    // process (afterEach restores it) and install the fixture adapter before either
-    // registration so no path can reach the live host inventory.
-    vi.stubEnv('PASEO_ORBI_HOST_INVENTORY', undefined);
+  it('registers inventory with discovery always on', async () => {
+    const f = await fixture(); cleanups.push(f.cleanup); discoveryHost(f.entry);
     const hostInventory = vi.spyOn(ReadPorts.prototype, 'hostInventory').mockImplementation(async operation => operation === 'runtime' ? runtime : installed);
     const processSpy = vi.spyOn(ReadPorts.prototype, 'process');
     const readSpy = vi.spyOn(OrbiCli.prototype, 'run');
@@ -532,15 +458,8 @@ describe('host_inventory_registration', () => {
       cleanups.push(contribute({ handle: (contract: { name: string }, handler: (input: unknown) => Promise<unknown>) => { handlers.set(contract.name, handler); } } as unknown as PluginServerContext));
       return handlers.get('services.inventory')!;
     };
-    const off = register();
-    const offResult = parse(await off({}));
-    expect(offResult).toEqual(OFF);
-    expect(hostInventory).not.toHaveBeenCalled();
     expect(() => servicesInventory.input.parse({ deploymentId: 'demo' })).toThrow();
-
-    vi.stubEnv('PASEO_ORBI_HOST_INVENTORY', '1');
     const enabled = register();
-    vi.stubEnv('PASEO_ORBI_HOST_INVENTORY', '0');
     const result = parse(await enabled({}));
     expect(result.state).toBe('complete');
     expect(result.groups.find(group => group.label === 'orbi-demo')).toMatchObject({ association: 'matched', deploymentId: 'demo' });

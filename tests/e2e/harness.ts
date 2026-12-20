@@ -53,7 +53,7 @@ export function environment(root: string, bin: string, home: string): NodeJS.Pro
   return { PATH: `${bin}:${dirname(process.execPath)}`, HOME: home, XDG_CONFIG_HOME: join(home, 'config'), XDG_DATA_HOME: join(home, 'data'), XDG_CACHE_HOME: join(home, 'cache'),
     TMPDIR: join(root, 'tmp'), LANG: 'C.UTF-8', TZ: 'UTC', CI: '1', NO_COLOR: '1',
     NPM_CONFIG_USERCONFIG: join(root, 'npmrc'), NPM_CONFIG_GLOBALCONFIG: join(root, 'global-npmrc'), NPM_CONFIG_CACHE: join(root, 'npm-cache'),
-    PLAYWRIGHT_BROWSERS_PATH: join(root, 'browser-cache'), PASEO_HOME: home, PASEO_ORBI_E2E_OWNER: root };
+    PLAYWRIGHT_BROWSERS_PATH: join(root, 'browser-cache'), PASEO_HOME: home, ORBI_E2E_OWNER: root };
 }
 export async function boundedWait(check: () => Promise<boolean>, ms: number, sleep: (ms: number) => Promise<void> = pause, now = Date.now) {
   const deadline = now() + ms;
@@ -227,13 +227,14 @@ export async function prepareTelemetry(root: string, alias: string, profile: 're
   const bin = join(data.deployHome, '.orbi/bin');
   await mkdir(bin, { recursive: true });
   await writeFile(join(bin, 'orbi'), `#!${process.execPath}
+if (process.argv.slice(2).join(' ') === '--version') { console.log('orbi 0.7.41'); process.exit(0); }
 if (process.argv.slice(2).join(' ') !== 'status --json') process.exit(64);
 const data = JSON.parse(require('node:fs').readFileSync(${JSON.stringify(state)}, 'utf8'));
 if (['unavailable', 'stale'].includes(data.scenario)) process.exit(1);
 console.log(JSON.stringify(data.status));`, { mode: 0o700 });
   const setState = async (scenario: string) => {
     const status = statusDocument('Example/project', scenario === 'empty' ? [] : [[42, '84360d31']]);
-    await writeFile(state, JSON.stringify({ scenario, alias, records, guidance, status }));
+    await writeFile(state, JSON.stringify({ scenario, alias, records, guidance, status, configPath: data.configPath }));
   };
   await setState('available');
   return { data, registry, calls, state, setState };
@@ -262,7 +263,7 @@ export function managementArgs(args: string[], candidate: string) {
 export type FixtureLane = 'standard' | 'host-first';
 export async function createRegistration(input: { root: string; home: string; directory: string; env: NodeJS.ProcessEnv; specs: ProcessSpec[]; startupDeadline: number; runtime?: string; esbuild?: string; fixture?: FixtureLane }) {
   registrationRuntime();
-  if (input.env.PASEO_ORBI_E2E_OWNER !== input.root || input.env.PASEO_HOME !== input.home || await realpath(input.root) !== input.root || await realpath(input.home) !== input.home || !input.directory.startsWith(input.root + '/') || resolve(input.directory) !== input.directory) throw new Error('Registration requires canonical owned host invariants');
+  if (input.env.ORBI_E2E_OWNER !== input.root || input.env.PASEO_HOME !== input.home || await realpath(input.root) !== input.root || await realpath(input.home) !== input.home || !input.directory.startsWith(input.root + '/') || resolve(input.directory) !== input.directory) throw new Error('Registration requires canonical owned host invariants');
   await mkdir(input.directory, { mode: 0o700 });
   const collector = await identity(process.pid);
   if (!collector) throw new Error('Cannot capture collector kernel identity');
@@ -276,7 +277,7 @@ export async function createRegistration(input: { root: string; home: string; di
     runtime: input.runtime, esbuild: input.esbuild, node, nodeDigest };
   const env: NodeJS.ProcessEnv = { ...input.env, NODE_OPTIONS: `--require=${preload}`, ORBI_PROCESS_CONFIG: configPath };
   delete env.ESBUILD_BINARY_PATH;
-  const invariants = ['PASEO_ORBI_E2E_OWNER', 'PASEO_HOME', 'PATH', 'NODE_OPTIONS', 'ORBI_PROCESS_CONFIG', 'ORBI_E2E_REGISTRY'] as const;
+  const invariants = ['ORBI_E2E_OWNER', 'PASEO_HOME', 'PATH', 'NODE_OPTIONS', 'ORBI_PROCESS_CONFIG', 'ORBI_E2E_REGISTRY'] as const;
   const ledger: Captured[] = [], errors: string[] = [], seen = new Map<string, string>(), acknowledgments = new Map<string, string>(), requests = new Map<number, string>(), pending = new Map<string, number>();
   let rootChild: ChildProcess | undefined, anchor: Identity | null = null, timer: NodeJS.Timeout | undefined;
   let phase: 'startup' | 'running' | 'shutdown' = 'startup';
@@ -481,7 +482,7 @@ export async function pinnedProcessSpecs(home: string, bin: string, cli: string,
   return { specs, runtime, esbuild };
 }
 export type Host = Awaited<ReturnType<typeof makeHost>>;
-export type HostOptions = { fixture?: FixtureLane; inventory?: boolean };
+export type HostOptions = { fixture?: FixtureLane };
 // Installs the exact stand-in layout a launched host must have, so the executable
 // proof can exercise the same paths: shims live in <bin>, and the redesign shim's
 // own relative import resolves the unchanged #12 tool at <root>/fixtures/tool.mjs.
@@ -495,9 +496,6 @@ export async function installStandin(root: string, bin: string, lane: FixtureLan
 }
 export async function makeHost(root: string, alias: string, profile: 'release' | 'installed', candidate: string, cli: string, mode: 'available' | 'unconfigured', retained: unknown[] = [], options: HostOptions = {}) {
   const fixtureLane = options.fixture ?? 'standard';
-  // The expanded inventory capability is startup-only and exists solely on the
-  // redesign stand-in; it is never added to a #12/#13 host or a default environment.
-  if (options.inventory && fixtureLane !== 'host-first') throw new Error('Host inventory opt-in is restricted to the host-first lane');
   registrationRuntime();
   if (await realpath(candidate) !== candidate || !isAbsolute(candidate)) throw new Error('Candidate must be canonical absolute directory');
   const home = join(root, alias); await mkdir(home);
@@ -508,9 +506,8 @@ export async function makeHost(root: string, alias: string, profile: 'release' |
   const port = await reservePort();
   const host = `tcp://127.0.0.1:${port.port}`;
   const env: NodeJS.ProcessEnv = { ...environment(root, bin, home), PASEO_LISTEN: `127.0.0.1:${port.port}`, PASEO_WEB_UI_ENABLED: 'true', PASEO_RELAY_ENABLED: 'false',
-    PASEO_ORBI_CONFIG: data.authorization, ORBI_E2E_REGISTRY: registry, ORBI_E2E_CALLS: calls, ORBI_E2E_STATE: state };
-  if (options.inventory) env.PASEO_ORBI_HOST_INVENTORY = '1';
-  if (mode === 'unconfigured') delete env.PASEO_ORBI_CONFIG;
+    ORBI_E2E_REGISTRY: registry, ORBI_E2E_CALLS: calls, ORBI_E2E_STATE: state };
+  if (mode === 'unconfigured') await rm(data.configPath);
   const startup = { deadline: Date.now() + 60000 }, shutdown = { deadline: Infinity };
   let log = '';
   const handle = { installation: 'never-attempted' as InstallationHost['installation'], alias, profile, home, state, cli, candidate, startup, shutdown, port: port.port, url: `http://127.0.0.1:${port.port}`, host, data, env,
@@ -591,7 +588,7 @@ export async function ownedProcesses(hosts: Host[], root: string, extra: Identit
   }
   for (const p of await processTable()) {
     let env = ''; try { env = protocol.read(`/proc/${p.pid}/environ`, 65536); } catch { continue; }
-    if (env.split('\0').includes(`PASEO_ORBI_E2E_OWNER=${root}`) && !owned.some(q => same(q, p))) throw new Error('Unaccounted owned descendant; refusing broad kill');
+    if (env.split('\0').includes(`ORBI_E2E_OWNER=${root}`) && !owned.some(q => same(q, p))) throw new Error('Unaccounted owned descendant; refusing broad kill');
   }
   return owned;
 }
@@ -622,9 +619,9 @@ export async function prepareCandidate(input: Pick<Inputs, 'repo' | 'sha'>, root
   return { candidate, sha };
 }
 // All lanes consume the same fixture hosts, ports and identity-safe accounting.
-export async function startHosts(hosts: Host[], root: string, candidate: string, cli: string, mode: 'available' | 'unconfigured' = 'available', lane: 'browser' | 'host-first' = 'browser', inventory = true) {
+export async function startHosts(hosts: Host[], root: string, candidate: string, cli: string, mode: 'available' | 'unconfigured' = 'available', lane: 'browser' | 'host-first' = 'browser') {
   for (const [alias, profile] of [['host-a', 'release'], ['host-b', 'installed']] as const) {
-    const host = await makeHost(root, alias, profile, candidate, cli, mode, hosts, lane === 'host-first' ? { fixture: 'host-first', inventory } : {});
+    const host = await makeHost(root, alias, profile, candidate, cli, mode, hosts, lane === 'host-first' ? { fixture: 'host-first' } : {});
     const deadline = host.startup.deadline;
     await boundedWait(async () => {
       await host.registration?.collect();
@@ -641,7 +638,7 @@ export async function startHosts(hosts: Host[], root: string, candidate: string,
 export function lease(running: { root: string; input: Inputs; hosts: Host[] }) {
   return { root: running.root, input: running.input, hosts: running.hosts.map(h => ({
     initial: h.initial, alias: h.alias, profile: h.profile, home: h.home, state: h.state, cli: h.cli, candidate: h.candidate, port: h.port, url: h.url, host: h.host, env: h.env,
-    registry: h.registry, calls: h.calls, data: { authorization: h.data.authorization, entry: h.data.entry },
+    registry: h.registry, calls: h.calls, data: { configPath: h.data.configPath, toml: h.data.toml },
   })) };
 }
 // Ownership-aware teardown shared by both lanes. Extra identities (owned display/app
@@ -686,7 +683,7 @@ export async function release(input: Pick<Inputs, 'output' | 'repo'>, root: stri
   return report;
 }
 
-export async function start(env = process.env, mode: 'available' | 'unconfigured' = 'available', lane: 'browser' | 'host-first' = 'browser', inventory = true) {
+export async function start(env = process.env, mode: 'available' | 'unconfigured' = 'available', lane: 'browser' | 'host-first' = 'browser') {
   let input!: Inputs;
   // Exact approval lane chosen before any effect; default stays the #12 browser lane.
   (lane === 'host-first' ? approveHostFirstLaunch : approveLaunch)(env, value => { input = value; });
@@ -703,7 +700,7 @@ export async function start(env = process.env, mode: 'available' | 'unconfigured
     const isolated = await setupEnvironment(root);
     const { candidate, sha } = await prepareCandidate(input, root, isolated);
     await writeFile(join(input.output, 'receipt.json'), JSON.stringify({ approval: input.approval, candidate: '[EXACT_COMMITTED_ARCHIVE]', evidenceKind: lane === 'host-first' ? 'host-first' : 'browser', pluginSha: sha, dirty: false, nodeVersion: process.version, daemonVersion: '0.15.4', appVersion: '0.15.4', playwrightVersion: '1.65.1', observedAt: new Date().toISOString() }, null, 2));
-    await startHosts(hosts, root, candidate, cli, mode, lane, inventory);
+    await startHosts(hosts, root, candidate, cli, mode, lane);
     return { input, root, hosts, cleanup };
   } catch (error) {
     const primary = new Error(sanitize(diagnostic(error), [root, input.repo, input.output]));

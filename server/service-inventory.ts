@@ -89,7 +89,7 @@ function merge(runtime: Parsed | null, installed: Parsed | null): Row[] {
 }
 // A unique exact prefix of one validated declaration is the only association
 // that carries authority. Duplicate claims are ambiguous.
-function associate(base: string, kind: InventoryGroup['kind'], claims: readonly UnitFamilyClaim[]): Pick<InventoryGroup, 'association' | 'deploymentId'> {
+export function associate(base: string, kind: InventoryGroup['kind'], claims: readonly UnitFamilyClaim[]): Pick<InventoryGroup, 'association' | 'deploymentId'> {
   if (kind !== 'runner-family') return { association: 'unmatched', deploymentId: null };
   const matches = claims.filter(claim => (claim.unitName === null ? 'orbi' : `orbi-${claim.unitName}`) === base);
   if (matches.length === 0) return { association: 'unmatched', deploymentId: null };
@@ -99,13 +99,17 @@ function associate(base: string, kind: InventoryGroup['kind'], claims: readonly 
 function toGroups(rows: readonly Row[], claims: readonly UnitFamilyClaim[]): InventoryGroup[] {
   const families = new Map<string, { kind: InventoryGroup['kind']; units: InventoryUnit[] }>();
   for (const row of rows) {
-    const { base, kind } = family(row.id);
+    const parsed = family(row.id);
+    const auxiliary = /^orbi-[A-Za-z0-9_-]{1,80}-insights$/.test(parsed.base);
+    const base = auxiliary ? parsed.base.slice(0, -9) : parsed.base;
+    const kind = auxiliary ? 'auxiliary' : parsed.kind;
     const group = families.get(base) ?? { kind, units: [] };
-    group.units.push({ id: row.id, kind: unitKind(row.id), runtime: row.runtime, unitFileState: row.unitFileState });
+    if (!auxiliary) group.kind = kind;
+    group.units.push({ ...(auxiliary && { auxiliary: true }), id: row.id, kind: unitKind(row.id), runtime: row.runtime, unitFileState: row.unitFileState });
     families.set(base, group);
   }
   return [...families.entries()].sort(([a], [b]) => byText(a, b)).map(([label, group]) => ({
-    label, kind: group.kind, units: [...group.units].sort((a, b) => byText(a.id, b.id)),
+    label, kind: group.kind, notSetUp: false, units: [...group.units].sort((a, b) => byText(a.id, b.id)),
     ...associate(label, group.kind, claims),
   }));
 }
