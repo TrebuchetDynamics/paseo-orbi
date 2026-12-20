@@ -15,26 +15,35 @@ The monitoring reader allows exactly these [public contracts](https://github.com
 | Invocation | Document | When a reader may request it |
 |---|---|---|
 | `orbi status --json [--issue N]` | v1: capacity, slots, active or confirmed deliveries, ready and result issues | Only while a consuming screen is visible; cache for 30 seconds |
-| `orbi explain N --json` | v3: issue, claim or resume reasons, delivery attempts | Issue selection or manual Refresh |
+| `orbi explain N --json` | v3: issue, claim or resume reasons, delivery attempts | Issue selection, Refresh or rechecking stop, drop, approve and close |
 | `orbi config --json` | v1: repository policy and effective settings with sources | Deployment detail, issue actions or manual Refresh; recheck before relabeling |
 
 Separately, `github.account({ manualRefresh?: boolean })` reads the host's `gh api user` and `gh api rate_limit` without a deployment ID. It returns `state` (`connected`, `logged_out` or `unavailable`), `observedAt`, `login`, `rest` (core) and `graphql`. Each budget contains `remaining`, `limit` and ISO `resetAt`. Login and budgets are null when disconnected; `unavailable` distinguishes `not_installed` from `read_failed`. Cache for 60 seconds unless manually refreshed. The rate-limit endpoint does not spend API budget.
 
 Issues and Blockers use `issues.explain` for the selected issue. Configured repositories reads effective settings through the server runner. Each reader declares supported integer document versions, not an engine release. Require one JSON object and exit zero, except for config v1 policy diagnostics (exit 1 with `read_failed`, exit 3 with `invalid`). Any other nonzero exit (even with stdout), `*_failed`, timeout, output overflow, malformed response or unsupported version fails only that feature. Keep its last good observation stale with its timestamp. Never couple host systemd inventory to a command.
 
-Use the discovered deployment binary and configuration [described in setup](docs/operator-guide.md#setup). Share identical in-flight requests per deployment. A rate limit in a `*_failed ... reason=` line pauses all its commands for 60 seconds or until manual Refresh. Never send raw output, stderr, local paths or PIDs over RPC. Project documented fields only; path settings become set/unset. Monitoring writes no Orbi state, GitHub data, labels or files. Issue label changes require an explicit action.
+Use the discovered deployment binary and configuration [described in setup](docs/operator-guide.md#setup). Share identical in-flight requests per deployment. A rate limit in a `*_failed ... reason=` line pauses all its commands for 60 seconds or until manual Refresh. Never send raw output, stderr, local paths or PIDs over RPC. Project documented fields only; path settings become set/unset. Monitoring writes no Orbi state, GitHub data, labels or files. Issue label and state changes require an explicit action.
 
 ### Issue detail actions
 
-`issues.get({deploymentId, issue})` returns the permitted `actions` with the issue. `issues.relabel({deploymentId, issue, action})` takes only `queue`, `unqueue` or `retry`, never a repository, label or URL from the client. The daemon uses the discovered `labels.toml` roles and the matching repository’s effective `keys.dispatch_label.value` from `orbi config --json` (fallback when unset: role `queue`). If the config read fails, the daemon does not guess the dispatch label or write. It reads the issue again without using cached labels before writing with the daemon user's `gh` credentials.
+`issues.get({deploymentId, issue})` returns the permitted `actions` with the issue. `issues.relabel({deploymentId, issue, action})` takes only the actions below, never a repository, label or URL from the client. The daemon uses the discovered `labels.toml` roles and the matching repository’s effective `keys.dispatch_label.value` from `orbi config --json` (fallback when unset: role `queue`). If the config read fails, the daemon does not guess the dispatch label or write. It reads the issue again without using cached labels before writing with the daemon user's `gh` credentials. Only `reopen` applies to closed issues. For controls that depend on runner or review status, the daemon checks `orbi explain N --json` v3 again, matching repository and issue. An unavailable explanation is not evidence that a runner stopped.
 
 | Action | Fresh precondition and effect |
 |---|---|
-| Queue for Orbi | Open, no dispatch label and no `in_progress`, `pr_opened`, `fix_needed`, `awaiting_merge`, `merged`, `needs_detail`, `human_review`, `blocked` or `epic` label. Add dispatch. |
-| Take out of queue | Dispatch label present. Remove it. |
-| Retry | `blocked` present and a complete fresh report scan shows no outstanding stop question. Look up `repos/OWNER/REPO/pulls?state=open&head=OWNER:orbi/OWNER-REPO-issue-N` first. Remove `blocked`, then add `fix_needed` for an open PR, otherwise dispatch. |
+| Queue for Orbi (`queue`) | Open, no dispatch label and no `in_progress`, `pr_opened`, `fix_needed`, `awaiting_merge`, `merged`, `needs_detail`, `human_review`, `blocked` or `epic` label. Add dispatch. |
+| Take out of queue (`unqueue`) | Dispatch label present. Remove it. |
+| Retry (`retry`) | `blocked` present without a merge stage (`pr_opened`, `fix_needed`, `awaiting_merge`) and a complete fresh report scan shows no outstanding stop question. Look up `repos/OWNER/REPO/pulls?state=open&head=OWNER:orbi/OWNER-REPO-issue-N` first. Remove `blocked`, then add `fix_needed` for an open PR, otherwise dispatch. |
+| Stop delivery (`stop`) | `in_progress` and `held_by_live_runner` in `resume.reasons`. Confirm to close as `not_planned`. Orbi stops within about a minute, pushing committed work without opening a PR. |
+| Hold merge (`hold`) / Release hold (`release`) | At a merge stage, add `blocked` if absent or remove only `blocked` if present. |
+| Don't resume (`drop`) | `in_progress` with resume reasons containing neither `held_by_live_runner` nor `other_executor_live`. Remove `in_progress`, then dispatch if present. |
+| Approve checklist (`approve`) / Remove approval (`unapprove`) | Add `human_review` only when absent and `resume.reasons` includes `scene_human_review_wait`. Remove it when present. |
+| Mark high priority (`priority`) / Remove high priority (`unpriority`) | Non-epic. Add the `priority` label if absent or remove it if present. |
+| Close (`close`) | No `held_by_live_runner` in resume reasons. Confirm to close as `completed`. |
+| Reopen (`reopen`) | Closed issue. Set state to `open`. |
 
-The only label writes are `gh api --method POST repos/R/issues/N/labels -f 'labels[]=NAME'` and `gh api --method DELETE repos/R/issues/N/labels/ENCODED_NAME`. The result is `{ok:true}` or `{ok:false, reason}`. A changed precondition returns `stale` without writing. Other reasons are `forbidden` (403 without a rate limit), `rate_limited` (a write pauses GitHub requests for 60 seconds), and `failed`. If the second Retry write fails, the result is `{ok:false, reason:'failed', partial:'blocked_removed'}`. Tap **Queue for Orbi** to finish. The server invalidates cached reads and the screen requests the issue again after each action.
+State changes use `gh api --method PATCH repos/R/issues/N -f state=closed -f state_reason=not_planned` (Stop), the same command with `state_reason=completed` (Close), or `gh api --method PATCH repos/R/issues/N -f state=open` (Reopen). Pull requests are not valid targets.
+
+The only label writes are `gh api --method POST repos/R/issues/N/labels -f 'labels[]=NAME'` and `gh api --method DELETE repos/R/issues/N/labels/ENCODED_NAME`. The result is `{ok:true}` or `{ok:false, reason}`. A changed precondition returns `stale` without writing. Other reasons are `forbidden` (403 without a rate limit), `rate_limited` (a write pauses GitHub requests for 60 seconds), and `failed`. If the second Retry write fails, the result is `{ok:false, reason:'failed', partial:'blocked_removed'}`. Tap **Queue for Orbi** to finish. If the second Drop write fails, `partial` is `in_progress_removed`. Tap **Take out of queue** to finish. The server invalidates cached reads and the screen requests the issue and explanation again after each action.
 
 ### New issue
 

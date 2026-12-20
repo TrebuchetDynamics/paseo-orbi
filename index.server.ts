@@ -1,12 +1,12 @@
 import type { PluginServerContext } from '@getpaseo/plugin/server';
-import { deploymentsList, type Observation } from './shared/common';
+import { deploymentsList } from './shared/common';
 import { deploymentsConfig, fleetRead } from './shared/fleet';
 import { readDeploymentConfig, readFleet } from './server/fleet';
 import { ConfigRepository } from './server/config';
 import { createGithubAccount } from './server/github-account';
 import { githubAccount } from './shared/github-account';
 import { GitHubReader } from './server/github';
-import { issuesList, issuesGet, issuesAnswer, issuesCreate, issuesRelabel, issuesExplain, Explanation } from './shared/issues';
+import { issuesList, issuesGet, issuesAnswer, issuesCreate, issuesRelabel, issuesExplain } from './shared/issues';
 import { runsList, runsRead } from './shared/runs';
 import { RunsReader } from './server/runs';
 import { blockersList, blockersRead } from './shared/blockers';
@@ -54,18 +54,7 @@ export default function contribute(server: PluginServerContext) {
   server.handle(issuesAnswer, async input => (await github).answer(input));
   server.handle(issuesCreate, async input => (await github).create(input));
   server.handle(issuesRelabel, async ({ deploymentId, issue, action }) => (await github).relabel(deploymentId, issue, action));
-  server.handle(issuesExplain, async ({ deploymentId, issue, manualRefresh }): Promise<Observation<Explanation>> => {
-    const repo = (await repository).resolve(deploymentId).repo;
-    const reads = await ports;
-    const result = await reads.orbi.run(deploymentId, { kind: 'explain', issue }, [3], { manualRefresh });
-    const observedAt = reads.clock().toISOString();
-    if (result.ok && result.data.repo === repo && (result.data.issue as { number?: unknown } | null)?.number === issue) {
-      const parsed = Explanation.safeParse(result.data);
-      if (parsed.success) return { state: 'available', observedAt, lastSuccessfulAt: observedAt, data: parsed.data, problems: [] };
-    }
-    return { state: 'unavailable', observedAt, lastSuccessfulAt: null, data: null,
-      problems: [result.ok ? { source: 'orbi', code: 'invalid_response' } : result.problem] };
-  });
+  server.handle(issuesExplain, async ({ deploymentId, issue, manualRefresh }) => (await github).explain(deploymentId, issue, manualRefresh));
   server.handle(fleetRead, async input => readFleet(await repository, await ports, input));
   server.handle(runsList, async input => (await runs).list(input));
   server.handle(runsRead, async input => (await runs).read(input));

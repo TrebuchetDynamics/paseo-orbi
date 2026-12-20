@@ -122,6 +122,10 @@ export function githubBudgetText(name: 'REST' | 'GraphQL', remaining: number, li
   return `${name} ${remaining.toLocaleString('en-US')} of ${limit.toLocaleString('en-US')}${reset ? `, resets ${reset}` : ''}`;
 }
 
+export const controlWarning = {
+  stop: 'Stops within about a minute. Work already committed is pushed to the task branch; no pull request is opened.',
+  close: (issue: number) => `Close #${issue}?`,
+};
 export const createIssueText = {
   newIssue: 'New issue', title: 'Title', body: 'Description', create: 'Create', queue: 'Start with Orbi',
   toggle: (on: boolean) => `Start with Orbi: ${on ? 'On' : 'Off'}`,
@@ -137,12 +141,23 @@ export const createIssueText = {
 };
 
 export const relabelText = {
+  stop: { label: 'Stop delivery', success: 'Issue closed. Orbi will stop within about a minute.' },
+  hold: { label: 'Hold merge', success: 'Merge on hold.' },
+  release: { label: 'Release hold', success: 'Merge hold released.' },
+  drop: { label: "Don't resume", success: 'Orbi will not resume this run.' },
+  approve: { label: 'Approve checklist', success: 'Checklist approved.' },
+  unapprove: { label: 'Remove approval', success: 'Checklist approval removed.' },
+  priority: { label: 'Mark high priority', success: 'Marked high priority.' },
+  unpriority: { label: 'Remove high priority', success: 'High priority removed.' },
+  close: { label: 'Close', success: 'Issue closed.' },
+  reopen: { label: 'Reopen', success: 'Issue reopened.' },
   queue: { label: 'Queue for Orbi', success: 'Queued — Orbi will pick it up on its next check.' },
   unqueue: { label: 'Take out of queue', success: 'Taken out of the queue.' },
   retry: { label: 'Retry', success: 'Sent back to Orbi.' },
 };
 export function relabelMessage(action: RelabelAction, result: RelabelResult) {
   if (result.ok) return relabelText[action].success;
+  if (result.partial === 'in_progress_removed') return 'Run dropped, but the issue is still queued. Tap Take out of queue to finish.';
   if (result.partial) return 'Blocked label removed, but re-queueing failed. Tap Queue for Orbi to finish.';
   if (result.reason === 'stale') return 'This issue changed. Refreshing.';
   const reason = {
@@ -150,6 +165,7 @@ export function relabelMessage(action: RelabelAction, result: RelabelResult) {
     rate_limited: 'GitHub rate limit reached. Wait a minute and refresh.',
     failed: 'the request failed. Refresh and try again.',
   };
+  if (action === 'stop' || action === 'close' || action === 'reopen') return `Couldn't update the issue: ${reason[result.reason]}`;
   return `Couldn't change labels: ${reason[result.reason]}`;
 }
 

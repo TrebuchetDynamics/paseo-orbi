@@ -98,11 +98,11 @@ export const PrIdentity = z.discriminatedUnion('status', [
 ]);
 export const ReportSelection = z.object({ selectedRunId: z.string().nullable(), attribution: Attribution.nullable(), complete: z.boolean(), problems: z.array(Problem), progress: classified(Progress), failure: classified(Failure), question: classified(StopQuestion), questionUrl: z.string().nullable(), answer: classified(Answer), scene: classified(Scene), baseCi: classified(BaseCi), mergedReceipt: classified(Receipt), prIdentity: PrIdentity }).strict();
 export type ReportSelection = z.infer<typeof ReportSelection>;
-const RelabelAction = z.enum(['queue', 'unqueue', 'retry']);
+const RelabelAction = z.enum(['queue', 'unqueue', 'retry', 'stop', 'hold', 'release', 'drop', 'approve', 'unapprove', 'priority', 'unpriority', 'close', 'reopen']);
 export type RelabelAction = z.infer<typeof RelabelAction>;
 const RelabelResult = z.discriminatedUnion('ok', [
   z.strictObject({ ok: z.literal(true) }),
-  z.strictObject({ ok: z.literal(false), reason: z.enum(['stale', 'forbidden', 'rate_limited', 'failed']), partial: z.literal('blocked_removed').optional() }),
+  z.strictObject({ ok: z.literal(false), reason: z.enum(['stale', 'forbidden', 'rate_limited', 'failed']), partial: z.enum(['blocked_removed', 'in_progress_removed']).optional() }),
 ]);
 export type RelabelResult = z.infer<typeof RelabelResult>;
 export const IssueDetail = z.object({ answerPending: z.boolean().default(false), canCancel: z.boolean().default(false), actions: z.array(RelabelAction).default([]), issue: IssueSummary, reports: ReportSelection, dependencies: z.object({ complete: z.boolean(), observedAt: z.iso.datetime(), records: z.array(IssueSummary), problems: z.array(Problem) }).strict(), mergeEvidence: z.enum(['verified', 'reported', 'unknown']) }).strict();

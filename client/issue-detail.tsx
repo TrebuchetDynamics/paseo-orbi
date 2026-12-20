@@ -4,7 +4,7 @@ import { useRpc, type PluginClientContext, type PluginScreenProps } from '@getpa
 import { issuesGet, issuesAnswer, type AnswerRequest, type StopQuestion, issuesExplain, issuesRelabel, type RelabelAction, type Explanation, type IssueDetail as Detail } from '../shared/issues';
 import { runsRead, type RunDetails } from '../shared/runs';
 import { ActionButton } from './action-button';
-import { answerText, relabelMessage, relabelText, explainReasonText, failureGuidance, attemptReasonText, questionClassText, stageText } from '../shared/copy';
+import { answerText, controlWarning, relabelMessage, relabelText, explainReasonText, failureGuidance, attemptReasonText, questionClassText, stageText } from '../shared/copy';
 import { waitGuidance } from '../shared/blockers';
 import { claimOf, ObservationView, sessionWriterGuidance, useObservationQuery, type Reach } from './observation';
 import { GitHubEvidenceLink } from './github-evidence-link';
@@ -171,9 +171,11 @@ function IssueActions({ deploymentId, issue, theme, actions, enabled, refresh }:
   actions: RelabelAction[]; enabled: boolean; refresh: () => Promise<unknown>;
 }) {
   const relabel = useRpc(issuesRelabel);
+  const [confirm, setConfirm] = useState<'stop' | 'close' | null>(null);
   const [pending, setPending] = useState<RelabelAction | null>(null);
   const [message, setMessage] = useState('');
   async function change(action: RelabelAction) {
+    setConfirm(null);
     setPending(action);
     setMessage('');
     try {
@@ -183,9 +185,15 @@ function IssueActions({ deploymentId, issue, theme, actions, enabled, refresh }:
     await refresh();
     setPending(null);
   }
+  if (confirm && actions.includes(confirm)) return <>
+    <Text style={{ color: theme.colors.foreground }}>{confirm === 'stop' ? controlWarning.stop : controlWarning.close(issue)}</Text>
+    <ActionButton theme={theme} label="Confirm" accessibilityName="Confirm" variant="danger" disabled={!enabled} onPress={() => void change(confirm)} />
+    <ActionButton theme={theme} label="Back" accessibilityName="Back" onPress={() => setConfirm(null)} />
+  </>;
   return <>
     {actions.map(action => <ActionButton key={action} theme={theme} label={relabelText[action].label} accessibilityName={relabelText[action].label}
-      disabled={!enabled || !!pending} busy={pending === action} onPress={() => void change(action)} />)}
+      disabled={!enabled || !!pending} busy={pending === action}
+      onPress={() => action === 'stop' || action === 'close' ? setConfirm(action) : void change(action)} />)}
     {!!message && <Text accessibilityLiveRegion="polite" style={{ color: theme.colors.foreground }}>{message}</Text>}
   </>;
 }

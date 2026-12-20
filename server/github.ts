@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { Observation, Problem } from '../shared/common';
-import { issuesCreate, type CreateIssueResult, issuesAnswer, type AnswerRequest, type AnswerResult, classifyIssue, labelColor, issueBrowseStates, validIssueLabel, type CompleteCollection, type RelabelAction, type RelabelResult, type IssueSummary, type IssuePage, type IssueDetail, type IssueBrowseState, type ReportSelection } from '../shared/issues';
+import { Explanation, issuesCreate, type CreateIssueResult, issuesAnswer, type AnswerRequest, type AnswerResult, classifyIssue, labelColor, issueBrowseStates, validIssueLabel, type CompleteCollection, type RelabelAction, type RelabelResult, type IssueSummary, type IssuePage, type IssueDetail, type IssueBrowseState, type ReportSelection } from '../shared/issues';
 import type { ConfigRepository } from './config';
 import { effectiveConfig } from './fleet';
 import { GithubAccountError, LabelError, ReadError, type ReadPorts, type ProcessOperation } from './read-ports';
@@ -15,16 +15,29 @@ const Check = z.object({ head_sha: sha.optional(), html_url: z.string().nullable
 export type PullRequestEvidence = { number: number; url: string; head: string; state: 'open' | 'closed'; mergedAt: string | null; checks: CompleteCollection<z.infer<typeof Check>> };
 class GitHubError extends Error { constructor(readonly code: Problem['code']) { super(code); } }
 const problem = (code: Problem['code']): Problem => ({ source: 'github', code });
-type Port = Pick<ReadPorts, 'process' | 'clock'> & Partial<Pick<ReadPorts, 'orbi' | 'changeLabel' | 'postAnswer' | 'createIssue'>>;
+type Port = Pick<ReadPorts, 'process' | 'clock'> & Partial<Pick<ReadPorts, 'orbi' | 'changeLabel' | 'changeState' | 'postAnswer' | 'createIssue'>>;
 type CacheValue = { at: number; value: unknown };
 
 const excludesQueue = ['in_progress', 'pr_opened', 'fix_needed', 'awaiting_merge', 'merged', 'needs_detail', 'human_review', 'blocked', 'epic'];
-function availableActions(raw: z.infer<typeof RawIssue>, labels: Readonly<Record<string, string>>, reports?: ReportSelection) {
+function availableActions(raw: z.infer<typeof RawIssue>, labels: Readonly<Record<string, string>>, reports?: ReportSelection, explanation?: Explanation | null): RelabelAction[] {
   const has = (role: string) => raw.labels.some(label => label.name === labels[role]);
   const actions: RelabelAction[] = [];
+  if (raw.state === 'closed') return ['reopen'];
+  const mergeStage = ['pr_opened', 'fix_needed', 'awaiting_merge'].some(has);
   if (has('dispatch')) actions.push('unqueue');
-  else if (raw.state === 'open' && !excludesQueue.some(has)) actions.push('queue');
-  if (has('blocked') && reports?.complete && (reports.question.status === 'missing' || reports.answer.status === 'available')) actions.push('retry');
+  else if (!excludesQueue.some(has)) actions.push('queue');
+  if (!mergeStage && has('blocked') && reports?.complete && (reports.question.status === 'missing' || reports.answer.status === 'available')) actions.push('retry');
+  const reasons = explanation?.resume?.reasons.map(reason => reason.code);
+  const live = reasons?.includes('held_by_live_runner');
+  if (has('in_progress') && reasons) {
+    if (live) actions.push('stop');
+    else if (!reasons.includes('other_executor_live')) actions.push('drop');
+  }
+  if (mergeStage && labels.blocked) actions.push(has('blocked') ? 'release' : 'hold');
+  if (has('human_review')) actions.push('unapprove');
+  else if (labels.human_review && reasons?.includes('scene_human_review_wait')) actions.push('approve');
+  if (labels.priority && !has('epic')) actions.push(has('priority') ? 'unpriority' : 'priority');
+  if (explanation && !live) actions.push('close');
   return actions;
 }
 
@@ -288,9 +301,22 @@ export class GitHubReader {
       }
     }
   }
+  async explain(deploymentId: string, issue: number, manualRefresh = false): Promise<Observation<Explanation>> {
+    const repo = this.repository.resolve(deploymentId).repo;
+    const reads = this.ports;
+    if (!reads.orbi) throw new GitHubError('invalid_response');
+    const result = await reads.orbi.run(deploymentId, { kind: 'explain', issue }, [3], { manualRefresh });
+    const observedAt = reads.clock().toISOString();
+    if (result.ok && result.data.repo === repo && (result.data.issue as { number?: unknown } | null)?.number === issue) {
+      const parsed = Explanation.safeParse(result.data);
+      if (parsed.success) return { state: 'available', observedAt, lastSuccessfulAt: observedAt, data: parsed.data, problems: [] };
+    }
+    return { state: 'unavailable', observedAt, lastSuccessfulAt: null, data: null,
+      problems: [result.ok ? { source: 'orbi', code: 'invalid_response' } : result.problem] };
+  }
   async relabel(id: string, issue: number, action: RelabelAction): Promise<RelabelResult> {
     let repo: string | undefined;
-    let removed = false;
+    let partial: 'blocked_removed' | 'in_progress_removed' | undefined;
     try {
       const deployment = this.repository.resolve(id);
       repo = deployment.repo;
@@ -304,26 +330,42 @@ export class GitHubReader {
         reports = await this.readIssueReports(id, issue);
         if (!reports.complete) throw new GitHubError(reports.problems[0]?.code ?? 'incomplete');
       }
-      if (!availableActions(raw, labels, reports).includes(action)) return { ok: false, reason: 'stale' };
+      const explanation = ['stop', 'drop', 'approve', 'close'].includes(action) ? (await this.explain(id, issue)).data : null;
+      if (!availableActions(raw, labels, reports, explanation).includes(action)) return { ok: false, reason: 'stale' };
+      if (action === 'stop' || action === 'close' || action === 'reopen') {
+        if (!this.ports.changeState) throw new GitHubError('network_failed');
+        await this.ports.changeState(id, repo, issue, action);
+        return { ok: true };
+      }
       const write = (change: 'add' | 'remove', label: string) => {
         if (this.now() < this.blockedUntil) throw new GitHubError('rate_limited');
         if (!this.ports.changeLabel) throw new GitHubError('network_failed');
         return this.ports.changeLabel(id, deployment.repo, issue, change, label);
       };
-      let target = labels.dispatch;
+      if (action === 'drop') {
+        await write('remove', labels.in_progress);
+        partial = 'in_progress_removed';
+        if (raw.labels.some(label => label.name === labels.dispatch)) await write('remove', labels.dispatch);
+        return { ok: true };
+      }
+      const targets = {
+        hold: labels.blocked, release: labels.blocked, approve: labels.human_review, unapprove: labels.human_review,
+        priority: labels.priority, unpriority: labels.priority, queue: labels.dispatch, unqueue: labels.dispatch, retry: labels.dispatch,
+      };
+      let target = targets[action];
       if (action === 'retry') {
         // Resolve the destination before the first destructive step.
         const pulls = z.array(z.object({ number: positive })).parse(await this.request(id, { kind: 'gh-api-get', resource: 'orbi-pulls', issue, page: 1 }));
         if (pulls.length) target = labels.fix_needed;
         if (!target || !validIssueLabel(target)) throw new GitHubError('invalid_response');
         await write('remove', labels.blocked);
-        removed = true;
+        partial = 'blocked_removed';
       }
-      await write(action === 'unqueue' ? 'remove' : 'add', target);
+      await write(['unqueue', 'release', 'unapprove', 'unpriority'].includes(action) ? 'remove' : 'add', target);
       return { ok: true };
     } catch (error) {
       if (error instanceof LabelError && error.reason === 'rate_limited') this.blockedUntil = Math.max(this.blockedUntil, this.now() + 60000);
-      if (removed) return { ok: false, reason: 'failed', partial: 'blocked_removed' };
+      if (partial) return { ok: false, reason: 'failed', partial };
       if (error instanceof LabelError) return { ok: false, reason: error.reason };
       const code = this.code(error);
       return { ok: false, reason: code === 'auth_denied' ? 'forbidden' : code === 'rate_limited' ? code : 'failed' };
@@ -333,7 +375,10 @@ export class GitHubReader {
     const { repo, trustedPublisherLogins, labels } = this.repository.resolve(id), key = `${id}:${repo}:${trustedPublisherLogins.join(',')}:issue:${issue}`;
     return this.coalesce(key, async () => {
       try {
-        const raw = await this.readIssue(id, issue);
+        // Start alongside the detail screen's issues.explain so Orbi can share the in-flight read.
+        const [raw, explanation] = await Promise.all([
+          this.readIssue(id, issue), this.explain(id, issue).catch(() => null),
+        ]);
         const reports = await this.readIssueReports(id, issue);
         const dependencies = await this.readDependencies(id, issue);
         const problems = [...dependencies.problems, ...reports.problems];
@@ -359,7 +404,7 @@ export class GitHubReader {
         const data: IssueDetail = {
           canCancel: summary.labels.includes(labels?.blocked),
           answerPending: !!stage && summary.labels.includes(stage) && reports.answer.status === 'available',
-          actions: workflow ? availableActions(raw, workflow, reports) : [], issue: { ...summary, ...classifyIssue(raw.state, summary.labels, verified) }, reports, dependencies,
+          actions: workflow ? availableActions(raw, workflow, reports, explanation?.data) : [], issue: { ...summary, ...classifyIssue(raw.state, summary.labels, verified) }, reports, dependencies,
           mergeEvidence: verified ? 'verified' : summary.labels.includes('ai-merged') || reports.mergedReceipt.status === 'available' ? 'reported' : 'unknown' };
         const now = this.stamp();
         if (problems.length) {
