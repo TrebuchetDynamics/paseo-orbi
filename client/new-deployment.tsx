@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Text, View } from 'react-native';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRpc, type PluginHostProps } from '@getpaseo/plugin/client';
@@ -35,7 +35,13 @@ export function NewDeployment({ hostId, hostLabel, theme, active, onBack, linked
     void client.invalidateQueries({ queryKey: ['paseo-orbi', hostId, 'host', 'services.inventory'] });
   }, [finished, client, hostId]);
   const label = job?.state === 'succeeded' ? linked(repo) : undefined;
-  useEffect(() => { if (active && label) onSelect(label); }, [active, label, onSelect]);
+  // Paseo keeps this route mounted beneath the pushed service details.
+  const openedJob = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!active || !label || openedJob.current === id) return;
+    openedJob.current = id;
+    onSelect(label);
+  }, [active, id, label, onSelect]);
   const text = { color: theme.colors.foreground };
   const models = choices.data?.models ?? [];
   const modelKey = model ?? models[0]?.key;

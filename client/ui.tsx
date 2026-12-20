@@ -99,7 +99,7 @@ export function SegmentedControl({ theme, options, value, onChange }: Themed & {
   options: string[]; value: string; onChange: (option: string) => void;
 }) {
   return <View accessibilityRole="tablist" style={{ flexDirection: 'row' }}>
-    {options.map(option => <Pressable key={option} accessibilityRole="tab" accessibilityState={{ selected: value === option }}
+    {options.map(option => <Pressable key={option} accessibilityRole="tab" accessibilityLabel={option} accessibilityState={{ selected: value === option }}
       onPress={() => onChange(option)} style={{ flex: 1, height: 44, minWidth: 44, alignItems: 'center', justifyContent: 'center',
         borderRadius: 8, backgroundColor: value === option ? theme.colors.surface2 : undefined }}>
       <Text numberOfLines={1} style={{ color: theme.colors.foreground }}>{option}</Text>

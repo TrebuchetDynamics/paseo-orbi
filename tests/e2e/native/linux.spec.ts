@@ -16,7 +16,7 @@ async function nativeTheme(page: Page, mode: 'light' | 'dark') {
   const radio = page.getByRole('radio', { name: mode === 'dark' ? 'Dark' : 'Light', exact: true });
   await radio.click(); await expect(radio).toBeChecked();
   await menu(page); await page.getByRole('button', { name: 'Orbi', exact: true }).click();
-  await expect(page.getByTestId('plugin-surface-title')).toHaveText('Home');
+  await expect(page.getByTestId('plugin-surface-title').filter({ visible: true })).toHaveText('Orbi');
 }
 async function resize(app: ElectronApplication, page: Page, width: number, height: number) {
   await app.evaluate(({ BrowserWindow }, size) => { BrowserWindow.getAllWindows()[0].setContentSize(size.width, size.height); }, { width, height });
@@ -142,7 +142,7 @@ test('[native] window background and foreground keep state without duplicated re
   await page.waitForTimeout(1500);
   await app.evaluate(({ BrowserWindow }) => { const window = BrowserWindow.getAllWindows()[0]; window.show(); window.focus(); });
   await page.waitForTimeout(1500);
-  await expect(page.getByTestId('plugin-surface-title')).toHaveText('Issues');
+  await expect(page.getByTestId('plugin-surface-title').filter({ visible: true })).toHaveText('Orbi');
   await assertState(page, 'issues', 'available');
   expect(await count() - before).toBeLessThanOrEqual(2);
 });
@@ -171,5 +171,5 @@ test('[native] disposable plugin install/reload/disable/re-enable/removal recove
   await expect.poll(async () => (await rows())[0]?.status).toBe('running');
   await refresh(page, 'issues'); await assertState(page, 'issues', 'available');
   // Final removal stays with the ownership-aware global teardown, which also verifies ports.
-  await expect(page.getByTestId('plugin-surface-title')).toHaveText('Issues');
+  await expect(page.getByTestId('plugin-surface-title').filter({ visible: true })).toHaveText('Orbi');
 });

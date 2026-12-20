@@ -129,12 +129,11 @@ function FamilyActions({ hostId, hostLabel, entry, group, theme, stale, reachabl
 // passed or stale unit/path can never become authority for what is shown. The
 // service name, health summary and freshness lead; setup material and
 // the raw unit records never occupy the default view.
-export function ServiceDetails({ hostId, hostLabel, group, name, theme, entries, openScreen, onBack, lastSeen, catalogEvidence, reachable }: {
+export function ServiceDetails({ hostId, hostLabel, group, name, theme, entries, openScreen, lastSeen, catalogEvidence, reachable }: {
   hostId: string; hostLabel: string; theme: PluginHostProps['theme'];
   group: InventoryGroup | null; name: string | null;
   entries: DeploymentCatalog['entries'] | null;
   openScreen: PluginClientContext['openScreen'];
-  onBack: () => void;
   // Retained evidence keeps its last successful time here too, so the facts on
   // this view never read as a current observation.
   lastSeen: string | null; reachable: boolean;
@@ -146,9 +145,7 @@ export function ServiceDetails({ hostId, hostLabel, group, name, theme, entries,
   const secondary = { ...text, fontSize: 12 };
   const entry = group === null ? null : authorizedEntry(group, entries);
   const [expanded, setExpanded] = useState(false);
-  const back = <ActionButton label="Back to Services" accessibilityName="Back to Services" theme={theme} onPress={onBack} />;
   if (!group || !name) return <View testID="orbi-service-details" style={{ gap: 8 }}>
-    {back}
     <Text testID="orbi-service-details-missing" style={text}>This service is not in the current host evidence. Refresh services to re-read this host; no other host or passed unit is used.</Text>
   </View>;
   const association = associationOf(group, entry, catalogEvidence);
@@ -157,7 +154,6 @@ export function ServiceDetails({ hostId, hostLabel, group, name, theme, entries,
   const label = expanded ? 'Hide slots' : `View ${count} slot${count === 1 ? '' : 's'}`;
   const raw = (unit: InventoryUnit) => <Text selectable key={unit.id} style={secondary}>{unitLine(unit)}</Text>;
   return <View testID="orbi-service-details" style={{ gap: 12, paddingBottom: 48 }}>
-    {back}
     <Text accessibilityRole="header" testID="orbi-service-details-heading" style={{ ...text, fontSize: 20, fontWeight: '600' }}>{name}</Text>
     <Text testID="orbi-service-status" style={text}>{serviceHealth(group).summary}</Text>
     {!expanded && numbered.map(([id, { service, timer }]) => {

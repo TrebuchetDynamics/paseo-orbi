@@ -135,7 +135,7 @@ it('four_views_read_only_journey', async () => {
   const press = async (label: string) => { await act(async () => renderer.root.findByProps({ accessibilityLabel: label }).props.onPress()); await settle(); };
   await settle();
   expect(cli).toHaveBeenCalledWith('demo', { kind: 'status' }, [1]);
-  expect(text()).toContain('Capacity: 2'); expect(text()).toContain('repository (Other/repository)');
+  expect(text()).toContain('Capacity: 2'); expect(text()).toContain('project ▾'); expect(text()).not.toContain('Other/repository');
   expect(host.readShortcut).not.toHaveBeenCalled();
   expect(text().startsWith('Home\nIssues\nServices\n')).toBe(true);
   expect(host.readInventory).toHaveBeenCalledTimes(1);
@@ -148,7 +148,7 @@ it('four_views_read_only_journey', async () => {
   await act(async () => { await vi.advanceTimersByTimeAsync(31000); }); await settle();
   expect(text()).toContain('Partial'); expect(text()).toContain("Couldn't read from the host.");
   expect(text()).toContain('Slot 1 · #42 Issue 42'); partial = false;
-  await press('Open Issues'); expect(openScreen).toHaveBeenCalledWith({ screenId: 'issues', params: { deploymentId: 'demo' } });
+  await press('Issues'); expect(openScreen).toHaveBeenCalledWith({ screenId: 'issues', params: { deploymentId: 'demo' } });
   await act(async () => renderer.update(tree('issues'))); await settle();
   expect(text()).toContain('#42 Issue 42');
   const openIssue = async (hostProps: PluginScreenProps, lookup = false) => {
@@ -296,8 +296,8 @@ it('services_screen_discovers_without_a_feature_read_or_enabling_action', async 
   expect(renderer.root.findAllByProps({ accessibilityLabel: 'Refresh services' })).toHaveLength(1);
   expect(renderer.root.findAllByProps({ accessibilityLabel: 'Set up service access' })).toHaveLength(0);
   // Home / Issues / Services navigation stays available; Services is selected.
-  expect(renderer.root.findByProps({ accessibilityLabel: 'Open Services' }).props.accessibilityState).toMatchObject({ selected: true });
-  expect(renderer.root.findByProps({ accessibilityLabel: 'Open Home' }).props.accessibilityState).toMatchObject({ selected: false });
+  expect(renderer.root.findByProps({ accessibilityLabel: 'Services' }).props.accessibilityState).toMatchObject({ selected: true });
+  expect(renderer.root.findByProps({ accessibilityLabel: 'Home' }).props.accessibilityState).toMatchObject({ selected: false });
   // Listing Services needs no per-repository process reads.
   expect(host.readInventory).toHaveBeenCalledTimes(1);
   expect(host.readFleet).not.toHaveBeenCalled();
@@ -351,6 +351,24 @@ it('runs_without_linked_repositories_shows_one_runs_notice_and_reads_no_runs', a
   query.clear(); expect(vi.getTimerCount()).toBe(0);
 });
 
+async function renderServices() {
+  const screens = new Map<string, React.ComponentType<PluginScreenProps>>();
+  const openScreen = vi.fn(({ screenId, params }) => { if (screenId === 'services') renderer.update(tree(params)); });
+  const stopClient = clientEntry({ addScreen: (screen: any) => { screens.set(screen.id, screen.Component); return vi.fn(); }, addSidebarHeaderItem: () => vi.fn(), addCommandCenterItem: () => vi.fn(), openScreen } as unknown as PluginClientContext);
+  cleanups.push(stopClient);
+  const query = new QueryClient({ defaultOptions: { queries: { retry: false } } }); cleanups.push(() => query.clear());
+  const theme = { colors: { foreground: '#eee', foregroundMuted: '#aaa', surface0: '#111', surface1: '#222', surface2: '#333', border: '#555', accent: '#abc', accentForeground: '#000', statusSuccess: '#0f0', statusWarning: '#ff0', statusDanger: '#f00' } };
+  vi.useFakeTimers(); vi.setSystemTime(new Date(stamp));
+  const Screen = screens.get('services')!;
+  let renderer!: ReactTestRenderer;
+  const tree = (params: PluginScreenProps['params'] = {}) => <QueryClientProvider client={query}><Screen theme={theme} host={{ id: 'host-a', label: 'Host A' }} layout={{ compact: true, platform: 'ios' }} params={params} /></QueryClientProvider>;
+  const back = async () => { await act(async () => renderer.update(tree())); };
+  await act(async () => { renderer = create(tree()); });
+  cleanups.push(async () => { await act(async () => renderer.unmount()); });
+  const text = () => renderer.root.findAllByType('Text' as any).map(n => n.children.join('')).join('\n');
+  return { renderer, query, text, back, openScreen };
+}
+
 it('service_details_lead_with_the_service_and_slot_status_before_setup', async () => {
   discoveryHost();
   // Synthetic, unlinked host evidence: one loaded idle worker and one waiting
@@ -367,17 +385,7 @@ it('service_details_lead_with_the_service_and_slot_status_before_setup', async (
     mock.mockReset().mockImplementation(input => handlers.get(name)!(input));
   }
   host.readControl.mockReset();
-  const screens = new Map<string, React.ComponentType<PluginScreenProps>>();
-  const stopClient = clientEntry({ addScreen: (screen: any) => { screens.set(screen.id, screen.Component); return vi.fn(); }, addSidebarHeaderItem: () => vi.fn(), addCommandCenterItem: () => vi.fn(), openScreen: vi.fn() } as unknown as PluginClientContext);
-  cleanups.push(stopClient);
-  const query = new QueryClient({ defaultOptions: { queries: { retry: false } } }); cleanups.push(() => query.clear());
-  const theme = { colors: { foreground: '#eee', foregroundMuted: '#aaa', surface0: '#111', surface1: '#222', surface2: '#333', border: '#555', accent: '#abc', accentForeground: '#000', statusSuccess: '#0f0', statusWarning: '#ff0', statusDanger: '#f00' } };
-  vi.useFakeTimers(); vi.setSystemTime(new Date(stamp));
-  const Screen = screens.get('services')!;
-  let renderer!: ReactTestRenderer;
-  await act(async () => { renderer = create(<QueryClientProvider client={query}><Screen theme={theme} host={{ id: 'host-a', label: 'Host A' }} layout={{ compact: true, platform: 'ios' }} params={{}} /></QueryClientProvider>); });
-  cleanups.push(async () => { await act(async () => renderer.unmount()); });
-  const text = () => renderer.root.findAllByType('Text' as any).map(n => n.children.join('')).join('\n');
+  const { renderer, query, text, back, openScreen } = await renderServices();
   // Bounded wait for the real catalog and inventory reads to settle.
   for (let n = 0; n < 200 && !text().includes('orbi-unclaimed'); n++) await act(async () => { await pause(5); await vi.advanceTimersByTimeAsync(5); });
   const press = async (label: string) => {
@@ -390,6 +398,7 @@ it('service_details_lead_with_the_service_and_slot_status_before_setup', async (
   const reads = host.readInventory.mock.calls.length;
   const processCalls = hostInventory.mock.calls.length;
   await press('Details for orbi-unclaimed');
+  expect(openScreen).toHaveBeenCalledWith({ screenId: 'services', params: { service: 'orbi-unclaimed' } });
   const page = text();
   // Name, then the health summary, then the association note.
   expect(page.indexOf('orbi-unclaimed')).toBeLessThan(page.indexOf('Worker idle · Timer waiting'));
@@ -413,7 +422,7 @@ it('service_details_lead_with_the_service_and_slot_status_before_setup', async (
   expect(hostInventory.mock.calls.length).toBe(processCalls);
   expect(host.readControl).not.toHaveBeenCalled();
   // Back returns to the same permanent list with its one notice.
-  await press('Back to Services');
+  await back();
   expect(renderer.root.findByProps({ testID: 'orbi-services-heading' }).props.children).toBe('Services · Host A');
   expect(renderer.root.findAllByProps({ accessibilityLabel: 'Setup guide' })).toHaveLength(0);
   expect(renderer.root.findByProps({ accessibilityLabel: 'Details for orbi-unclaimed' })).toBeDefined();
@@ -438,17 +447,7 @@ it('keeps another repository’s rejection and repair notice off an available se
     mock.mockReset().mockImplementation(input => handlers.get(name)!(input));
   }
   host.readControl.mockReset();
-  const screens = new Map<string, React.ComponentType<PluginScreenProps>>();
-  const stopClient = clientEntry({ addScreen: (screen: any) => { screens.set(screen.id, screen.Component); return vi.fn(); }, addSidebarHeaderItem: () => vi.fn(), addCommandCenterItem: () => vi.fn(), openScreen: vi.fn() } as unknown as PluginClientContext);
-  cleanups.push(stopClient);
-  const query = new QueryClient({ defaultOptions: { queries: { retry: false } } }); cleanups.push(() => query.clear());
-  const theme = { colors: { foreground: '#eee', foregroundMuted: '#aaa', surface0: '#111', surface1: '#222', surface2: '#333', border: '#555', accent: '#abc', accentForeground: '#000', statusSuccess: '#0f0', statusWarning: '#ff0', statusDanger: '#f00' } };
-  vi.useFakeTimers(); vi.setSystemTime(new Date(stamp));
-  const Screen = screens.get('services')!;
-  let renderer!: ReactTestRenderer;
-  await act(async () => { renderer = create(<QueryClientProvider client={query}><Screen theme={theme} host={{ id: 'host-a', label: 'Host A' }} layout={{ compact: true, platform: 'ios' }} params={{}} /></QueryClientProvider>); });
-  cleanups.push(async () => { await act(async () => renderer.unmount()); });
-  const text = () => renderer.root.findAllByType('Text' as any).map(n => n.children.join('')).join('\n');
+  const { renderer, query, text, back } = await renderServices();
   const flush = async () => { for (let n = 0; n < 20 && query.isFetching() > 0; n++) await act(async () => { await pause(5); await vi.advanceTimersByTimeAsync(5); }); };
   const waitFor = async (condition: () => boolean) => { for (let n = 0; n < 200 && !condition(); n++) await act(async () => { await pause(5); await vi.advanceTimersByTimeAsync(5); }); };
   const press = async (label: string) => { await act(async () => renderer.root.findByProps({ accessibilityLabel: label }).props.onPress()); await flush(); };
@@ -469,7 +468,7 @@ it('keeps another repository’s rejection and repair notice off an available se
   expect(details).not.toContain('Invalid configuration');
   expect(details).not.toContain(repair);
   // Back on the list the same rejected entry and its guidance are still visible.
-  await press('Back to Services');
+  await back();
   expect(renderer.root.findByProps({ testID: 'orbi-services-heading' }).props.children).toBe('Services · Host A');
   expect(text()).toContain("repository (Other/repository): Invalid configuration");
   expect(text()).toContain(repair);
@@ -494,17 +493,7 @@ it('keeps a deferred catalog read pending instead of a failed or unauthorized re
   host.readCatalog.mockReset().mockImplementation(async input => { await catalogGate; return handlers.get('deployments.list')!(input); });
   host.readInventory.mockReset().mockImplementation(input => handlers.get('services.inventory')!(input));
   host.readControl.mockReset();
-  const screens = new Map<string, React.ComponentType<PluginScreenProps>>();
-  const stopClient = clientEntry({ addScreen: (screen: any) => { screens.set(screen.id, screen.Component); return vi.fn(); }, addSidebarHeaderItem: () => vi.fn(), addCommandCenterItem: () => vi.fn(), openScreen: vi.fn() } as unknown as PluginClientContext);
-  cleanups.push(stopClient);
-  const query = new QueryClient({ defaultOptions: { queries: { retry: false } } }); cleanups.push(() => query.clear());
-  const theme = { colors: { foreground: '#eee', foregroundMuted: '#aaa', surface0: '#111', surface1: '#222', surface2: '#333', border: '#555', accent: '#abc', accentForeground: '#000', statusSuccess: '#0f0', statusWarning: '#ff0', statusDanger: '#f00' } };
-  vi.useFakeTimers(); vi.setSystemTime(new Date(stamp));
-  const Screen = screens.get('services')!;
-  let renderer!: ReactTestRenderer;
-  await act(async () => { renderer = create(<QueryClientProvider client={query}><Screen theme={theme} host={{ id: 'host-a', label: 'Host A' }} layout={{ compact: true, platform: 'ios' }} params={{}} /></QueryClientProvider>); });
-  cleanups.push(async () => { await act(async () => renderer.unmount()); });
-  const text = () => renderer.root.findAllByType('Text' as any).map(n => n.children.join('')).join('\n');
+  const { renderer, text, back } = await renderServices();
   const flush = async () => { for (let n = 0; n < 50; n++) await act(async () => { await pause(5); await vi.advanceTimersByTimeAsync(5); }); };
   const waitFor = async (condition: () => boolean) => { for (let n = 0; n < 200 && !condition(); n++) await act(async () => { await pause(5); await vi.advanceTimersByTimeAsync(5); }); };
   await waitFor(() => text().includes('orbi-demo') && text().includes('orbi-unclaimed'));
@@ -526,18 +515,18 @@ it('keeps a deferred catalog read pending instead of a failed or unauthorized re
   expect(repositoryActions()).toHaveLength(0);
   await press('Show diagnostics');
   expect(text()).toContain('Repository link not yet confirmed: this host’s repository catalog has not been read yet, so no repository link is confirmed');
-  await press('Back to Services');
+  await back();
   // Unmatched family: still not a confirmed absence.
   await press('Details for orbi-unclaimed');
   expect(note()).toBe(pendingCopy);
   expect(text()).not.toContain('Not set up: no Orbi config found');
-  await press('Back to Services');
+  await back();
   // The read settles: the same view shows its supported result.
   await act(async () => { releaseCatalog(); });
   await waitFor(() => text().includes('Example/project'));
   await press('Details for Example/project');
   expect(note()).toBe('Repository: Example/project');
-  await press('Back to Services');
+  await back();
   await press('Details for orbi-unclaimed');
   expect(note()).toBe('Not set up: no Orbi config found');
   expect(host.readControl).not.toHaveBeenCalled();

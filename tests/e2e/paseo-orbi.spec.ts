@@ -16,7 +16,7 @@ for (const view of views) {
       await page.getByRole('button', { name: 'Open', exact: true }).click();
       await assertState(page, 'issue-detail', 'available');
       await expect(control).toHaveCount(0);
-      await page.getByRole('button', { name: 'Open Issues', exact: true }).click();
+      await page.getByRole('tab', { name: 'Issues', exact: true }).click();
     }
     await inspect(page, view);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
@@ -107,14 +107,14 @@ test('two hosts with identical labels/IDs: selected detail/page, late result, no
   await select(page, 'issues');
   await page.getByRole('button', { name: /^#42 /, exact: true }).click();
   await expect(page.getByText(/Reported run: 84360d31/).first()).toBeVisible();
-  await page.getByRole('button', { name: 'Open Issues', exact: true }).click();
+  await page.getByRole('tab', { name: 'Issues', exact: true }).click();
   await page.getByRole('button', { name: 'Next page', exact: true }).click();
   await expect(page.getByText(/^Page 2$/)).toBeVisible();
   await state(a, 'late'); await page.getByRole('button', { name: /^#142 /, exact: true }).click();
   await page.getByTestId('plugin-host-filter-trigger').click();
   const choices = page.getByRole('button', { name: 'Qualification', exact: true }); await expect(choices).toHaveCount(2); await choices.nth(secondaryIndex).click();
   // Detail is now a route, not an inline selection. Return to the new host's list.
-  await page.getByRole('button', { name: 'Open Issues', exact: true }).click();
+  await page.getByRole('tab', { name: 'Issues', exact: true }).click();
   await expect(page.getByText(/host-b synthetic issue 42/).first()).toBeVisible();
   await expect(page.getByText(/^Page 2$/)).toHaveCount(0); // local selection identity, not just cache keys
   // A detail request reads issue, comments, then dependencies sequentially. Wait

@@ -101,7 +101,7 @@ const servicesText = (connected: boolean, foreground: boolean, observation: Obse
       theme: { colors: { surface0: '#111', surface1: '#222', surface2: '#2a2a2a', border: '#555', foreground: '#eee', foregroundMuted: '#aaa', accent: '#abc', accentForeground: '#000', statusSuccess: '#0f0', statusWarning: '#ff0', statusDanger: '#f00' } } as PluginHostProps['theme'],
       openScreen: (() => undefined) as unknown as PluginClientContext['openScreen'],
       query: { observation, refreshing: false, canRefresh: false, refresh: () => Promise.resolve(undefined) },
-      selected: null, onSelect: () => undefined, onBack: () => undefined,
+      creating: false,
     })));
   });
   const text = renderer.root.findAllByType('Text' as never).map(node => node.children.join('')).join('\n');

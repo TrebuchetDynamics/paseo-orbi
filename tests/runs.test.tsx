@@ -454,7 +454,7 @@ it('configured_runs_uses_the_only_available_repository_with_or_without_a_link', 
   const text = () => renderer.root.findAllByType('Text' as any).map(node => node.children.join('')).join('\n');
   await mount({});
   expect(text()).not.toContain('select a repository to browse');
-  expect(renderer.root.findAll(node => node.props.accessibilityLabel?.startsWith('Select '))).toHaveLength(0);
+  expect(renderer.root.findAll(node => node.props.accessibilityLabel?.startsWith('Select '))).toHaveLength(1);
   expect(host.readRuns).toHaveBeenCalledWith({ deploymentId: 'demo' });
   host.readRuns.mockClear();
   await mount({ deploymentId: 'demo', runId: '22222222' });
@@ -496,19 +496,18 @@ it('selected_runs_names_the_shown_repository_and_switches_between_available_ones
   expect(text()).toContain('Issue #42');
   expect(text()).toContain('Demo (Example/project)');
   expect(text()).not.toContain('select a repository to browse');
-  // Two available repositories keep a keyboard-reachable switch, with the shown one selected.
-  expect(selector('Select Demo')).toHaveLength(1); expect(selector('Select Other')).toHaveLength(1);
-  expect(selector('Select Demo')[0].props).toMatchObject({ accessibilityRole: 'button', accessibilityState: { selected: true, disabled: false, busy: false } });
-  expect(selector('Select Other')[0].props).toMatchObject({ accessibilityRole: 'button', accessibilityState: { selected: false } });
-  await act(async () => { selector('Select Other')[0].props.onPress(); });
+  expect(selector('Select Demo')).toHaveLength(1);
+  expect(selector('Other, Example/other')).toHaveLength(0);
+  await act(async () => selector('Select Demo')[0].props.onPress());
+  await act(async () => selector('Other, Example/other')[0].props.onPress());
   expect(openScreen).toHaveBeenCalledWith({ screenId: 'runs', params: { deploymentId: 'other' } });
-  // One available repository has nothing to switch to: no list at all.
+  // Even a single available repository keeps the same chip.
   catalog(demo);
   await mount({ deploymentId: 'demo', issue: '42' });
   expect(text()).toContain('Issue #42');
   expect(text()).toContain('Demo (Example/project)');
   expect(text()).not.toContain('select a repository to browse');
-  expect(selector('Select Demo')).toHaveLength(0);
+  expect(selector('Select Demo')).toHaveLength(1);
 });
 
 it('selected_issues_and_blockers_name_the_shown_repository_too', async () => {
@@ -527,7 +526,7 @@ it('selected_issues_and_blockers_name_the_shown_repository_too', async () => {
     expect(text(), route).toContain('Issue #42');
     expect(text(), route).toContain('Demo (Example/project)');
     expect(text(), route).not.toContain('select a repository to browse');
-    expect(renderer.root.findAll(node => node.props.accessibilityLabel === 'Select Demo'), route).toHaveLength(0);
+    expect(renderer.root.findAll(node => node.props.accessibilityLabel === 'Select Demo'), route).toHaveLength(1);
     await act(async () => renderer.unmount()); client.clear();
   }
 });
