@@ -1,3 +1,4 @@
+import { ProblemDiagnostics } from './ui';
 import { useEffect, useState } from 'react';
 import { AppState, Text, View } from 'react-native';
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
@@ -5,9 +6,7 @@ import type { PluginHostProps } from '@getpaseo/plugin/client';
 import type { Observation, Problem } from '../shared/common';
 import { statusWord } from '../shared/copy';
 
-// One repair sentence per reported problem code. The bare "source: code" evidence
-// stays the observation's own claim; only a reported code earns the operator action
-// printed next to it, so a read that succeeded never suggests a failure.
+// Offer repair guidance only when the observation reports a matching problem.
 const unavailableAccess = 'Repair access externally, then Refresh. Missing evidence never means none exist.';
 export const repairGuidance: Partial<Record<Problem['code'], string>> = {
   auth_denied: "Ask the operator to repair the daemon user's existing gh authentication or permissions, then Refresh.",
@@ -160,11 +159,10 @@ export function ObservationView<T>({ connected, foreground, observation, theme, 
   const text = { color: theme.colors.foreground };
   const { state } = claimOf(observation, { connected, foreground });
   const status = statusWord(state, connected);
-  const problems = observation?.problems.map(p => `${p.source}: ${p.code}`).join('; ') ?? '';
   const repairs = [...new Set((observation?.problems ?? []).flatMap(({ code }) => repairGuidance[code] ?? []))];
   return <View>
     {status !== 'Current' && <Text accessibilityLabel={`Observation status: ${status}`} style={text}>{status}</Text>}
-    {!!problems && <Text accessibilityRole="alert" style={text}>{problems}</Text>}
+    <ProblemDiagnostics theme={theme} problems={observation?.problems} />
     {repairs.map((sentence, index) => <Text key={index} style={text}>{sentence}</Text>)}
     {observation?.data != null && children(observation.data)}
   </View>;

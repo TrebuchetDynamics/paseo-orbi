@@ -390,7 +390,7 @@ it('runs_catalog_loading_invalid_rejected_and_unavailable_are_never_mislabeled_u
   const states: Array<[string, () => void, string]> = [
     ['loading', () => host.readCatalog.mockReset().mockImplementationOnce(() => new Promise(() => {})), 'Loading the selected host catalog.'],
     ['invalid', () => host.readCatalog.mockReset().mockResolvedValue({ state: 'invalid', entries: [], problems: [{ source: 'config', code: 'invalid_config' }] }), 'Issue reads are unavailable'],
-    ['rejected', () => host.readCatalog.mockReset().mockResolvedValue({ state: 'configured', entries: [{ id: 'demo', label: 'Demo', repo, status: 'invalid_config', problems: [{ source: 'config', code: 'config_mismatch' }] }], problems: [] }), 'config_mismatch'],
+    ['rejected', () => host.readCatalog.mockReset().mockResolvedValue({ state: 'configured', entries: [{ id: 'demo', label: 'Demo', repo, status: 'invalid_config', problems: [{ source: 'config', code: 'config_mismatch' }] }], problems: [] }), 'The configuration does not match this deployment.'],
     ['unavailable', () => host.readCatalog.mockReset().mockRejectedValue(new Error('SECRET_CANARY')), 'Catalog unavailable. Reconnect the selected host'],
   ];
   for (const [state, arrange, copy] of states) {

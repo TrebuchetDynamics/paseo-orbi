@@ -51,7 +51,7 @@ export async function assertServicesState(page: Page, state: 'complete' | 'parti
   } else if (state === 'partial') {
     await expect(page.getByText('Services: Partial', { exact: true })).toBeVisible();
     await expect(page.getByText('Partial · units may be missing.', { exact: true })).toBeVisible();
-    await expect(page.getByText('installed: process_failed', { exact: true })).toBeVisible();
+    await expect(page.getByText("Couldn't read from the host.", { exact: true })).toBeVisible();
   } else {
     await expect(page.getByText(/No Orbi deployments found on/)).toBeVisible();
   }

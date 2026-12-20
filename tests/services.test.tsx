@@ -710,7 +710,7 @@ describe('host states and authority', () => {
     expect(renderer.root.findAllByProps({ testID: 'orbi-attention-count' })).toHaveLength(0);
     host.readInventory.mockRejectedValue(new Error('SECRET raw transport error'));
     await press('Refresh services');
-    expect(text(renderer)).toContain('filesystem: refresh_failed');
+    expect(text(renderer)).toContain("Refresh failed. Try again.");
     expect(text(renderer)).not.toContain('SECRET');
   });
 
@@ -723,7 +723,7 @@ describe('host states and authority', () => {
     expect(text(renderer)).toContain('Stale · current activity unknown');
     expect(text(renderer)).toContain(`Last success: ${localStamp}`);
     expect(rowPage(renderer, 'orbi')).toContain(`Last seen ${localStamp}`);
-    expect(text(renderer)).toContain('runtime: process_failed');
+    expect(text(renderer)).toContain("Couldn't read from the host.");
     expect(text(renderer)).toContain('Read failed · check systemd/DBus access.');
     await press('Refresh services');
     expect(text(renderer)).not.toMatch(/Last seen|process_failed|Read failed/);
@@ -802,7 +802,7 @@ describe('host states and authority', () => {
     host.readInventory.mockResolvedValue(inventory({ state, sources: [], problems: [{ source: 'runtime', code: 'process_failed' }] }));
     const { renderer } = await render();
     expect(text(renderer)).toContain(`Services: ${state === 'partial' ? 'Partial' : 'Unavailable'}`);
-    expect(text(renderer)).toContain('runtime: process_failed');
+    expect(text(renderer)).toContain("Couldn't read from the host.");
     expect(text(renderer)).toContain('Read failed · check systemd/DBus access.');
     expect(renderer.root.findAllByProps({ testID: 'orbi-attention-count' })).toHaveLength(0);
     expect(text(renderer)).not.toContain('No Orbi units found');
@@ -821,7 +821,7 @@ describe('host states and authority', () => {
     // The read already failed, so the screen reports the failure, not progress.
     expect(page).toContain('Services: Unavailable');
     expect(page).toContain('Unavailable · current activity unknown.');
-    expect(page).toContain('filesystem: refresh_failed');
+    expect(page).toContain("Refresh failed. Try again.");
     expect(page).not.toContain('Reading services…');
     expect(page).not.toContain('Services: Loading');
     expect(page).not.toContain('SECRET');
@@ -924,7 +924,7 @@ describe('host states and authority', () => {
     host.readCatalog.mockRejectedValue(new Error('SECRET'));
     await act(async () => { await vi.advanceTimersByTimeAsync(31000); }); await settle();
     expect(text(renderer)).toContain('Catalog: Stale');
-    expect(text(renderer)).toContain('filesystem: refresh_failed');
+    expect(text(renderer)).toContain("Refresh failed. Try again.");
     expect(text(renderer)).toContain('Catalog read failed');
     expect(text(renderer)).not.toContain('Repositories aren’t linked.');
     expect(text(renderer)).not.toContain('SECRET');

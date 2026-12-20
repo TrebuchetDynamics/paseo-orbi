@@ -32,7 +32,7 @@ for (const view of scenarioViews) {
     if (scenario === 'stale') { await assertState(page, view, 'available'); await state(host, 'stale'); await page.waitForTimeout(30100); await refresh(page, view); }
     await assertState(page, view, scenario);
     if (scenario !== 'empty') {
-      const repair = view === 'home' ? /systemd: process_failed/
+      const repair = view === 'home' ? /Couldn't read from the host/
         : /Ask the operator to repair the daemon user's existing gh authentication|Repair access externally, then Refresh/;
       await expect(page.getByText(repair).first()).toBeVisible();
       await state(host, 'available'); // only fixture writer repairs; the observer never mutates

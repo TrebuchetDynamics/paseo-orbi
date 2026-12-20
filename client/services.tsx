@@ -9,7 +9,7 @@ import { Text, View } from 'react-native';
 import type { DeploymentCatalog, Observation } from '../shared/common';
 import { servicesInventory, type InventoryGroup, type ServiceInventory } from '../shared/services';
 import { ServiceDetails } from './service-details';
-import { Section, StatusBadge } from './ui';
+import { ProblemDiagnostics, Section, StatusBadge } from './ui';
 import { serviceHealth } from './copy';
 import { claimOf, readingEvidence, statusWord, useObservationQuery } from './observation';
 import { ActionButton } from './action-button';
@@ -174,9 +174,7 @@ export function HostServices({ hostId, hostLabel, theme, compact, connected, for
   const state = claim.state;
   const current = claim.count;
   const absence = claim.absence;
-  const inventoryProblems = (data?.problems ?? []).map(problem => `${problem.source}: ${problem.code}`);
-  const transportProblems = observation?.problems.map(problem => `${problem.source}: ${problem.code}`) ?? [];
-  const problems = [...inventoryProblems, ...transportProblems].join('; ');
+  const problems = [...(data?.problems ?? []), ...(observation?.problems ?? [])];
   const limited = (data?.problems ?? []).some(problem => ['malformed_record', 'read_limit', 'row_limit'].includes(problem.code));
   const failed = (data?.problems ?? []).some(problem => ['process_failed', 'process_timeout', 'process_limit'].includes(problem.code));
   // Retained rows keep their last observed facts, labelled per row; no count or
@@ -212,7 +210,7 @@ export function HostServices({ hostId, hostLabel, theme, compact, connected, for
     </Section>
     {!connected && <Text style={text}>Offline · current activity unknown</Text>}
     {connected && !foreground && <Text style={text}>The app is in the background. Host service reads are paused.</Text>}
-    {!!problems && <Text accessibilityRole="alert" style={text}>{problems}</Text>}
+    <ProblemDiagnostics theme={theme} problems={problems} />
     {copies.map(copy => <Text key={copy} style={text}>{copy}</Text>)}
     {repositoryBlock}
     {rows.map(({ group, health }) => <ServiceRow health={health} key={`${hostId}:${group.label}`} group={group} name={names.get(group.label)!}

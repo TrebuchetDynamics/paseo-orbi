@@ -105,7 +105,7 @@ export class ConfigRepository {
     if (!manual && this.ports.clock().getTime() < this.nextRead) return Promise.resolve();
     this.inventory.invalidate();
     this.nextRead = this.ports.clock().getTime() + 60_000;
-    this.pending = this.discover().finally(() => {
+    this.pending = this.discover(manual).finally(() => {
       this.pending = undefined;
     });
     return this.pending;
@@ -113,15 +113,15 @@ export class ConfigRepository {
   async services(manual = false) {
     await this.refresh(manual);
     // The cached rows may predate discovery. Bind them to the current snapshot.
-    const snapshot = await this.inventory({});
+    const snapshot = await this.inventory({ manualRefresh: manual });
     const claims = this.unitClaims();
     return { ...snapshot, groups: snapshot.groups.map(group => ({ ...group,
       ...associate(group.label, group.kind, claims), notSetUp: this.missing.has(group.label),
     })) };
   }
-  private async discover() {
-    const snapshot = await this.inventory({});
-    // Home polls other readers concurrently. A full child pool is not evidence
+  private async discover(manual: boolean) {
+    const snapshot = await this.inventory({ manualRefresh: manual });
+    // A queue timeout during concurrent polling is not evidence
     // of removal or a missing TOML. Keep the last complete association snapshot.
     const busy = () => {
       this.view = { ...this.view, problems: [problem('refresh_failed', 'systemd'), problem('process_limit', 'systemd')] };
@@ -142,7 +142,7 @@ export class ConfigRepository {
       if (this.signal?.aborted) return;
       let configPath: string, text: string;
       try {
-        const path = configLocation(await this.ports.unitEnvironment(instance(group)));
+        const path = configLocation(await this.ports.unitEnvironment(instance(group), manual));
         if (!path || !absolutePath(path)) { missing.add(group.label); continue; }
         configPath = path;
         text = (await readBytes(dirname(path), path, this.signal)).toString('utf8');
@@ -182,7 +182,7 @@ export class ConfigRepository {
         const labels = await contractFacts(base, this.signal);
         if (!labels.ok) { safe.problems.push(problem(labels.code, 'labels')); continue; }
         if (!versions.has(deployHome)) {
-          const output = await this.ports.orbiVersion(deployHome).catch(() => '');
+          const output = await this.ports.orbiVersion(deployHome, manual).catch(() => '');
           versions.set(deployHome, output.match(/\b(\d+\.\d+\.\d+)\b/)?.[1] ?? 'unknown');
         }
         safe.adapter = `orbi-${versions.get(deployHome)}`;
