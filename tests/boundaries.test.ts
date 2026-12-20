@@ -319,7 +319,7 @@ describe('package_and_registration boundaries', () => {
     expect(read('server/read-ports.ts')).toContain("['--user', 'show', unit, '-p', 'WorkingDirectory', '-p', 'Environment']");
     const removal = 'server/remove-deployment.ts';
     expect(read(removal).match(/ctl\(\['--user'.*?\]\)/g)).toEqual([
-      "ctl(['--user', 'list-units', `${prefix}-insights@*.service`, '--state=active', ...flags])",
+      "ctl(['--user', 'list-units', `${prefix}-insights@*.service`, '--state=active,activating', ...flags])",
       "ctl(['--user', 'list-unit-files', `${prefix}*`, '--state=enabled', ...flags])",
       "ctl(['--user', 'disable', '--now', name])",
       "ctl(['--user', 'daemon-reload'])",

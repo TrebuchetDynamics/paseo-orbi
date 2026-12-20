@@ -33,10 +33,23 @@ export async function removeDeployment({ id, unitName, repoDir, deployHome, conf
   if (home !== deployHome || repo !== repoDir) return failure('deployment_unavailable');
   const original = await stat(home);
   if (original.dev !== await device(state)) return failure('cross_device');
-  const active = await ctl(['--user', 'list-units', `${prefix}-insights@*.service`, '--state=active', ...flags]);
+  // Insights runs as Type=oneshot, which stays activating while doing work.
+  const active = await ctl(['--user', 'list-units', `${prefix}-insights@*.service`, '--state=active,activating', ...flags]);
   if (active.trim()) return failure('insights_running');
   const enabled = await ctl(['--user', 'list-unit-files', `${prefix}*`, '--state=enabled', ...flags]);
   const timers = new Set(enabled.split('\n').map(line => line.trim().split(/\s+/)[0]).filter(timer));
+  // list-unit-files reports a template as indirect, omitting enabled
+  // instances that have only a timers.target.wants link and no unit file.
+  const wants = await readdir(join(units, 'timers.target.wants'), { withFileTypes: true }).catch(error => {
+    if (error.code === 'ENOENT') return [];
+    throw error;
+  });
+  for (const { name } of wants.filter(entry => entry.isSymbolicLink())) {
+    if (!timer(name) || timers.has(name)) continue;
+    const check = await run('remove', ['--user', 'is-enabled', name]);
+    if (check.code === 0 && check.stdout.trim() === 'enabled') timers.add(name);
+    else if (check.stdout.trim() !== 'disabled') return failure('process_failed');
+  }
   const { code, stdout } = await run('stop', ['-B', script, 'stop', '--repo-dir', repoDir, '--config', configPath, '--json'], repoDir);
   let doc;
   try { doc = JSON.parse(stdout); } catch { return failure('stop_unverified'); }

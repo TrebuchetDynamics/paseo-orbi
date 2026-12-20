@@ -45,6 +45,7 @@ echo "$*" >> "$HOME/calls"
 case "$2" in
 list-units) if test -f "$HOME/active"; then echo '${prefix}-insights@1.service loaded active running'; fi;;
 list-unit-files) echo '${runner} enabled'; echo '${insights} enabled'; echo '${prefix}2-insights@1.timer enabled';;
+is-enabled) echo enabled;;
 daemon-reload) test ! -d '${home}';;
 esac`, { mode: 0o755 });
   config = await discover({ ...f.entry, deployHome: home, id: deploymentId });
@@ -62,7 +63,7 @@ it('stops, archives just this family and its wants links, reloads and rediscover
   expect(await remove()).toEqual({ refused: 'busy' });
   expect(jobText(await finish())).toBe('Removed. The archive can restore it.');
   expect((await log()).trim().split('\n')).toEqual([
-    expect.stringContaining(`--user list-units ${prefix}-insights@*.service --state=active`),
+    expect.stringContaining(`--user list-units ${prefix}-insights@*.service --state=active,activating`),
     expect.stringContaining(`--user list-unit-files ${prefix}* --state=enabled`), 'stop',
     `--user disable --now ${insights}`, '--user daemon-reload', `--user reset-failed ${prefix}@* ${prefix}-insights@*`,
   ]);
@@ -112,4 +113,15 @@ it('fails closed when systemctl cannot verify insights activity', async () => {
   expect((await finish()).state).toBe('failed');
   expect(existsSync(`${f.root}/calls`)).toBe(false);
   expect(await readdir(state)).toEqual([]);
+});
+
+it('records and disables enabled template instances omitted by list-unit-files', async () => {
+  const instance = `${prefix}-insights@2.timer`;
+  await symlink(`../${prefix}-insights@.timer`, `${units}/timers.target.wants/${instance}`);
+  await remove();
+  expect((await finish()).state).toBe('succeeded');
+  expect(await log()).toContain(`--user is-enabled ${instance}\nstop\n`);
+  expect(await log()).toContain(`--user disable --now ${instance}`);
+  const [dir] = await readdir(state);
+  expect(await readFile(`${state}/${dir}/enabled-timers.txt`, 'utf8')).toContain(`${instance}\n`);
 });
