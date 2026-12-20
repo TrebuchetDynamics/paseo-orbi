@@ -339,16 +339,20 @@ describe('package_and_registration', () => {
     const cleanup = contributeClient({ addScreen: (s: PluginScreenContribution) => { screens.push(s); return remove; }, addSidebarHeaderItem: (s: PluginSidebarItemContribution) => { sidebar.push(s); return remove; }, openScreen } as unknown as PluginClientContext);
     // The stable ids plus the host-scoped Services screen.
     expect(screens.map(s => s.id)).toEqual(['fleet', 'services', 'issues', 'runs', 'blockers']);
-    expect(screens.map(s => s.title)).toEqual(['Home', 'Services', 'Issues', 'Runs', 'Blockers']);
+    const title = (screen: PluginScreenContribution, params: Record<string, string> = {}) =>
+      typeof screen.title === 'function' ? screen.title(params) : screen.title;
+    expect(screens.map(s => title(s))).toEqual(['Home', 'Services', 'Issues', 'Runs', 'Blockers']);
+    expect(screens.map(s => title(s, { issue: '42', runId: '84360d31' }))).toEqual(['Home', 'Services', 'Issue #42', 'Issue #42', 'Issue #42']);
     const client = queryClient();
     for (const screen of screens) {
       const detail: Record<string, string> = screen.id === 'runs' || screen.id === 'blockers' ? { issue: '42' } : {};
       const renderer = await render(client, React.createElement(screen.Component, { ...props, params: { deploymentId: 'demo', ...detail } }));
       // A selected available repository is named by the heading, not a prompt;
       // the other catalogs (rejected/empty/invalid) keep the selection prompt.
-      expect(JSON.stringify(renderer.toJSON())).toContain(screen.id === 'fleet' ? 'Needs you' : screen.id === 'services' ? 'Service check off · activity unknown' : `${screen.title} · Demo (Example/project)`);
+      expect(JSON.stringify(renderer.toJSON())).toContain(screen.id === 'fleet' ? 'Needs you' : screen.id === 'services' ? 'Service check off · activity unknown' : detail.issue ? 'Issue #42' : `${title(screen)} · Demo (Example/project)`);
       expect(JSON.stringify(renderer.toJSON())).toContain('config_mismatch');
       const screenText = () => renderer.root.findAllByType('Text' as any).map(node => node.children.join('')).join('\n');
+      if (detail.issue) expect(screenText()).toContain('Demo (Example/project)');
       // No route repeats the host the Paseo header already names.
       expect(screenText()).not.toContain('Selected host:');
       if (screen.id === 'fleet') {

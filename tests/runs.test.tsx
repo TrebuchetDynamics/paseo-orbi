@@ -343,10 +343,11 @@ import { host } from './helpers/host';
 import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { Runs } from '../client/runs';
 import { Shell } from '../client/shell';
 import { formatLocalTime } from '../client/time';
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-const screenProps = { theme: { colors: { foreground: '#eee', foregroundMuted: '#aaa', surface0: '#111' } }, host: { id: 'host-a', label: 'Host A' }, layout: { compact: true, platform: 'web' }, params: { deploymentId: 'demo', issue: '42' }, route: 'runs', openScreen: vi.fn() } as unknown as React.ComponentProps<typeof Shell>;
+const screenProps = { theme: { colors: { foreground: '#eee', foregroundMuted: '#aaa', surface0: '#111' } }, host: { id: 'host-a', label: 'Host A' }, layout: { compact: true, platform: 'web' }, params: { deploymentId: 'demo', issue: '' }, route: 'runs', openScreen: vi.fn() } as unknown as React.ComponentProps<typeof Shell>;
 const row: RunSummary = { deploymentId: 'demo', repo, issue: 42, runId: '22222222', membership: 'scope', lifecycle: 'Implementing', stage: 'checks', failure: null, observations: [], sessions: [{ sessionId: 'session-42', at: '2026-10-15T06:01:00Z', kind: 'command', state: 'available', problems: [] }], problems: [] };
 const observation = <T,>(data: T) => ({ state: 'available' as const, observedAt: new Date().toISOString(), lastSuccessfulAt: new Date().toISOString(), data, problems: [] });
 const pr = (checksState: string) => ({ summary: row, prIdentity: { status: 'available', runId: row.runId, number: 7, url: records.pull.html_url, source: 'scene' }, events: [], pr: { number: 7, url: records.pull.html_url, state: 'open', merged_at: null, head: { sha: 'a'.repeat(40) }, checksState, checks: [] } });
@@ -475,7 +476,10 @@ it('navigation_params_preselect_history_and_open_only_an_observed_run_once', asy
   host.readRun.mockReset().mockResolvedValue(observation(pr('passed')));
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   let renderer!: ReactTestRenderer;
-  const tree = (params: Record<string, string>) => <QueryClientProvider client={client}><Shell {...screenProps} params={params} /></QueryClientProvider>;
+  // Exercise the legacy component directly; numbered routes now belong to IssueDetail.
+  const tree = (params: Record<string, string>) => <QueryClientProvider client={client}>
+    <Runs key={params.deploymentId} deploymentId={params.deploymentId} repo={repo} hostId="host-a" connected foreground theme={screenProps.theme} params={params} />
+  </QueryClientProvider>;
   const settle = async () => { await act(async () => { await vi.advanceTimersByTimeAsync(2); }); };
   const mount = async (params: Record<string, string>) => {
     if (renderer) await act(async () => renderer.unmount());
@@ -554,11 +558,6 @@ it('navigation_params_preselect_history_and_open_only_an_observed_run_once', asy
     { deploymentId: 'demo', runId: '22222222' },
   ] as Record<string, string>[]) {
     await mount(params);
-    if (!params.issue) {
-      expect(visible()).toContain('Needs you');
-      expect(host.readRun).not.toHaveBeenCalled();
-      continue;
-    }
     expect(issueInput().props.value).toBe('');
     expect(host.readRuns).toHaveBeenLastCalledWith({ deploymentId: 'demo' });
     expect(visible()).toContain('Observed active issue scope — no current/live run inferred');
@@ -709,10 +708,11 @@ it('configured_runs_uses_the_only_available_repository_with_or_without_a_link', 
   expect(renderer.root.findAll(node => node.props.accessibilityLabel?.startsWith('Select '))).toHaveLength(0);
   expect(host.readRuns).toHaveBeenCalledWith({ deploymentId: 'demo' });
   host.readRuns.mockClear();
-  // A valid deployment deep link still opens the runs read for that repository.
+  // A valid issue deep link opens detail for that repository.
   await mount({ deploymentId: 'demo', issue: '42' });
-  expect(text()).toContain('Observed active issue scope');
-  expect(host.readRuns).toHaveBeenCalledWith({ deploymentId: 'demo' });
+  expect(text()).toContain('Issue #42');
+  expect(host.readIssue).toHaveBeenCalledWith({ deploymentId: 'demo', issue: 42 });
+  expect(host.readRuns).not.toHaveBeenCalled();
   expect(visible()).not.toContain('Link a repository to see its runs.');
 });
 
@@ -740,7 +740,8 @@ it('selected_runs_names_the_shown_repository_and_switches_between_available_ones
   const selector = (label: string) => renderer.root.findAll(node => node.props.accessibilityLabel === label);
   await mount({ deploymentId: 'demo', issue: '42' });
   // The heading names the repository that is shown, not a prompt to select one.
-  expect(text()).toContain('Runs · Demo (Example/project)');
+  expect(text()).toContain('Issue #42');
+  expect(text()).toContain('Demo (Example/project)');
   expect(text()).not.toContain('select a repository to browse');
   // Two available repositories keep a keyboard-reachable switch, with the shown one selected.
   expect(selector('Select Demo')).toHaveLength(1); expect(selector('Select Other')).toHaveLength(1);
@@ -751,7 +752,8 @@ it('selected_runs_names_the_shown_repository_and_switches_between_available_ones
   // One available repository has nothing to switch to: no list at all.
   catalog(demo);
   await mount({ deploymentId: 'demo', issue: '42' });
-  expect(text()).toContain('Runs · Demo (Example/project)');
+  expect(text()).toContain('Issue #42');
+  expect(text()).toContain('Demo (Example/project)');
   expect(text()).not.toContain('select a repository to browse');
   expect(selector('Select Demo')).toHaveLength(0);
 });
@@ -769,8 +771,8 @@ it('selected_issues_and_blockers_name_the_shown_repository_too', async () => {
     await act(async () => { renderer = create(<QueryClientProvider client={client}><Shell {...screenProps} route={route} params={{ deploymentId: 'demo', issue: '42' }} openScreen={vi.fn()} /></QueryClientProvider>); });
     await settle(); await settle();
     const text = () => renderer.root.findAllByType('Text' as any).map(node => node.children.join('')).join('\n');
-    const heading = route === 'issues' ? 'Issues' : 'Blockers';
-    expect(text(), route).toContain(`${heading} · Demo (Example/project)`);
+    expect(text(), route).toContain('Issue #42');
+    expect(text(), route).toContain('Demo (Example/project)');
     expect(text(), route).not.toContain('select a repository to browse');
     expect(renderer.root.findAll(node => node.props.accessibilityLabel === 'Select Demo'), route).toHaveLength(0);
     await act(async () => renderer.unmount()); client.clear();

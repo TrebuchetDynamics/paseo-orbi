@@ -156,11 +156,11 @@ export function useObservationQuery<T>(options: {
     refresh: () => enabled ? query.refetch({ cancelRefetch: false }) : Promise.resolve(undefined) };
 }
 
-export function ObservationView<T>({ connected, foreground, observation, refreshing, canRefresh, refresh, theme, refreshLabel = 'Refresh', repair = false, children }: Reach & {
+export function ObservationView<T>({ connected, foreground, observation, refreshing, canRefresh, refresh, theme, refreshLabel = 'Refresh', repair = false, compact = false, children }: Reach & {
   observation?: Observation<T>; refreshing: boolean; canRefresh: boolean; refresh: () => unknown;
   theme: PluginHostProps['theme']; refreshLabel?: string | null;
   // Opt in only where a reported problem has an operator repair step to show.
-  repair?: boolean; children: (data: T) => React.ReactNode;
+  repair?: boolean; compact?: boolean; children: (data: T) => React.ReactNode;
 }) {
   const text = { color: theme.colors.foreground };
   const { state } = claimOf(observation, { connected, foreground });
@@ -168,9 +168,9 @@ export function ObservationView<T>({ connected, foreground, observation, refresh
   const problems = observation?.problems.map(p => `${p.source}: ${p.code}`).join('; ') ?? '';
   const repairs = repair ? [...new Set((observation?.problems ?? []).flatMap(({ code }) => repairGuidance[code] ?? []))] : [];
   return <View>
-    <Text accessibilityLabel={`Observation status: ${status}`} style={text}>{status}</Text>
-    {observation && <Text style={text}>Observed: {formatLocalTime(observation.observedAt)}; Last success: {observation.lastSuccessfulAt !== null ? formatLocalTime(observation.lastSuccessfulAt) : 'never'}</Text>}
-    <Text accessibilityRole="alert" style={text}>{problems}</Text>
+    {(!compact || status !== 'Current') && <Text accessibilityLabel={`Observation status: ${status}`} style={text}>{status}</Text>}
+    {!compact && observation && <Text style={text}>Observed: {formatLocalTime(observation.observedAt)}; Last success: {observation.lastSuccessfulAt !== null ? formatLocalTime(observation.lastSuccessfulAt) : 'never'}</Text>}
+    {(!compact || problems) && <Text accessibilityRole="alert" style={text}>{problems}</Text>}
     {repairs.map((sentence, index) => <Text key={index} style={text}>{sentence}</Text>)}
     {observation?.data != null && children(observation.data)}
     {refreshLabel !== null && <ActionButton label={refreshing ? 'Refreshing' : 'Refresh'} accessibilityName={refreshLabel}

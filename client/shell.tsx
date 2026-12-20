@@ -9,6 +9,7 @@ import type { CatalogEvidence } from './repository-catalog';
 import { ActionButton } from './action-button';
 import { Home } from './home';
 import { HostServices, useHostServicesQuery } from './services';
+import { IssueDetail } from './issue-detail';
 import { Issues } from './issues';
 import { Runs } from './runs';
 import { Blockers } from './blockers';
@@ -16,7 +17,15 @@ import { Blockers } from './blockers';
 // Runs and Blockers remain deep-link destinations with no selected tab.
 export const routes = ['fleet', 'services', 'issues', 'runs', 'blockers'] as const;
 export const navigation = ['fleet', 'issues', 'services'] as const;
-export const routeTitle = (route: string) => route === 'fleet' ? 'Home' : route[0].toUpperCase() + route.slice(1);
+function issueNumber(value?: string) {
+  return value && /^[1-9][0-9]*$/.test(value) && Number.isSafeInteger(Number(value)) ? Number(value) : null;
+}
+export function routeTitle(route: string, issue?: string) {
+  if (route === 'fleet') return 'Home';
+  if (route === 'services') return 'Services';
+  const number = issueNumber(issue);
+  return number === null ? route[0].toUpperCase() + route.slice(1) : `Issue #${number}`;
+}
 const title = routeTitle;
 // Preserve the existing Home navigation parameter.
 export const workSurface = 'work';
@@ -83,7 +92,8 @@ export function Shell({ route, openScreen, ...props }: PluginScreenProps & {
   const selectedDeployment = selectableEntries.find(entry => entry.id === requested)
     ?? (requested === undefined || home ? selectableEntries[0] : undefined);
   const featureKey = `${props.host.id}:${selectedDeployment?.id}:${selectedDeployment?.repo}`;
-  const requestedIssue = props.params.issue !== undefined && /^[1-9][0-9]*$/.test(props.params.issue) ? Number(props.params.issue) : null;
+  const requestedIssue = issueNumber(props.params.issue);
+  const runId = props.params.runId && /^[0-9a-f]{8}$/.test(props.params.runId) ? props.params.runId : undefined;
   // The association's repository evidence: only a settled read confirms or rules
   // out a link. Until then it is pending, so an in-flight catalog is never shown
   // as a failed, absent or unauthorized deployment, and no action follows it.
@@ -162,9 +172,10 @@ export function Shell({ route, openScreen, ...props }: PluginScreenProps & {
       : home ? selectedDeployment && <Home key={featureKey} theme={props.theme} hostId={props.host.id} selected={selectedDeployment}
           connected={connected} foreground={foreground} inventory={inventory.observation} openScreen={openScreen} />
         : selectedDeployment && <View testID={`orbi-${route}`} style={{ gap: 12 }}>
-          {(route !== 'issues' || requestedIssue !== null) && <Text style={text}>{`${title(route)} · ${selectedDeployment.label} (${selectedDeployment.repo})`}</Text>}
-          {route === 'issues'
-            ? <Issues key={featureKey} deploymentLabel={selectedDeployment.label} deploymentId={selectedDeployment.id} repo={selectedDeployment.repo} hostId={props.host.id} connected={connected} foreground={foreground} theme={props.theme} openScreen={openScreen} initialIssue={requestedIssue} />
+          {requestedIssue === null && route !== 'issues' && <Text style={text}>{`${title(route)} · ${selectedDeployment.label} (${selectedDeployment.repo})`}</Text>}
+          {requestedIssue !== null
+            ? <IssueDetail key={`${featureKey}:${requestedIssue}:${runId ?? ''}`} issue={requestedIssue} runId={runId} deploymentLabel={selectedDeployment.label} deploymentId={selectedDeployment.id} repo={selectedDeployment.repo} hostId={props.host.id} connected={connected} foreground={foreground} theme={props.theme} openScreen={openScreen} />
+            : route === 'issues' ? <Issues key={featureKey} deploymentLabel={selectedDeployment.label} deploymentId={selectedDeployment.id} repo={selectedDeployment.repo} hostId={props.host.id} connected={connected} foreground={foreground} theme={props.theme} openScreen={openScreen} />
             : route === 'runs' ? <Runs key={`${featureKey}:${props.params.issue ?? ''}:${props.params.runId ?? ''}`} repo={selectedDeployment.repo} deploymentId={selectedDeployment.id} hostId={props.host.id} connected={connected} foreground={foreground} theme={props.theme} params={props.params} />
             : route === 'blockers' ? <Blockers key={featureKey} repo={selectedDeployment.repo} deploymentId={selectedDeployment.id} hostId={props.host.id} connected={connected} foreground={foreground} theme={props.theme} openScreen={openScreen} />
             : null}
