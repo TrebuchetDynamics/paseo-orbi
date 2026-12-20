@@ -26,7 +26,7 @@ export function Section({ theme, title, headingID, status, claim, observedAt, on
   return <View style={{ gap: 8 }}>
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
       <Text testID={headingID} accessibilityRole="header" style={{ color: theme.colors.foreground, fontWeight: '600', flexShrink: 1 }}>{title}</Text>
-      <Text style={{ color: status ? theme.colors.foreground : theme.colors.foregroundMuted, flex: 1 }}>{status ?? freshnessText(claim, relativeTime(observedAt))}</Text>
+      <Text style={{ color: status ? theme.colors.foreground : theme.colors.foregroundMuted, flex: 1, minWidth: 84 }}>{status ?? freshnessText(claim, relativeTime(observedAt))}</Text>
       {onRefresh && <ActionButton theme={theme} label="Refresh" accessibilityName={refreshName ?? `Refresh ${title}`} disabled={refreshDisabled} busy={refreshing} onPress={onRefresh} />}
     </View>
     {children}

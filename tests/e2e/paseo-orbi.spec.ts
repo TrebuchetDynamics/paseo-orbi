@@ -7,13 +7,22 @@ for (const view of views) {
     const host = lease.hosts[0]; await state(host, 'available'); await configure(host, 'available');
     await page.goto(host.url); await navigate(page, view); await select(page, view);
     await assertState(page, view, 'available');
-    const name = view === 'fleet' ? 'Active work for Demo' : view === 'issues' ? 'Inspect issue 42' : view === 'runs' ? 'Inspect run 42 84360d31' : 'Inspect blocker 43';
+    const name = view === 'fleet' ? 'Active work for Demo' : view === 'issues' ? /^#42 / : view === 'runs' ? 'Inspect run 42 84360d31' : 'Inspect blocker 43';
     const control = page.getByRole('button', { name, exact: true });
+    if (view === 'issues') {
+      await page.setViewportSize({ width: 375, height: 667 });
+      await expect(control).toBeInViewport({ ratio: 1 });
+      await page.getByLabel('Issue number', { exact: true }).fill('42');
+      await page.getByRole('button', { name: 'Open', exact: true }).click();
+      await expect(page.getByText('Issue #42', { exact: true })).toBeVisible();
+      await expect(control).toHaveCount(0);
+      await page.getByRole('button', { name: 'Open Issues', exact: true }).click();
+    }
     await control.focus(); await page.keyboard.press('Enter');
-    await expect(page.getByText(view === 'fleet' ? /Page 1\./ : view === 'issues' ? /Dependencies: no open blockers observed/ : view === 'runs' ? /Detail evidence — loaded only on selection/ : /Artifact metadata only/).first()).toBeVisible();
+    await expect(page.getByText(view === 'fleet' ? /^Page 1$/ : view === 'issues' ? /Dependencies: no open blockers observed/ : view === 'runs' ? /Detail evidence — loaded only on selection/ : /Artifact metadata only/).first()).toBeVisible();
     await page.setViewportSize({ width: 375, height: 667 });
     const target = view === 'fleet' ? 'issues' : view;
-    const end = page.getByTestId(`orbi-${target}`).getByRole('button', { name: pageRefresh(target), exact: true }).last();
+    const end = page.getByTestId(`orbi-${target}`).getByRole('button', { name: view === 'issues' ? 'Refresh selected issue' : pageRefresh(target), exact: true }).last();
     await end.scrollIntoViewIfNeeded(); await expect(end).toBeInViewport();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
     expect(await page.getByRole('button', { name: /^(Retry|Requeue|Merge|Approve|Restart|Stop service)$/i }).count()).toBe(0);
@@ -22,7 +31,7 @@ for (const view of views) {
     const host = lease.hosts[0];
     await state(host, scenario === 'stale' ? 'available' : scenario); await configure(host, 'available');
     await page.goto(host.url); await navigate(page, view); await select(page, view);
-    if (scenario === 'partial' && view === 'issues') await page.getByRole('button', { name: 'Inspect issue 42', exact: true }).click();
+    if (scenario === 'partial' && view === 'issues') await page.getByRole('button', { name: /^#42 /, exact: true }).click();
     if (scenario === 'stale') { await assertState(page, view, 'available'); await state(host, 'stale'); await page.waitForTimeout(30100); await refresh(page, view); }
     await assertState(page, view, scenario);
     if (scenario !== 'empty') {
@@ -101,15 +110,16 @@ test('two hosts with identical labels/IDs: selected detail/page, late result, no
   await page.goto(a.url); await navigate(page, 'issues');
   await page.getByTestId('plugin-host-filter-trigger').click(); await page.getByRole('button', { name: 'Qualification', exact: true }).nth(primaryIndex).click();
   await select(page, 'issues');
-  await page.getByRole('button', { name: 'Inspect issue 42', exact: true }).click();
+  await page.getByRole('button', { name: /^#42 /, exact: true }).click();
   await expect(page.getByText(/Reported run: 84360d31/).first()).toBeVisible();
+  await page.getByRole('button', { name: 'Open Issues', exact: true }).click();
   await page.getByRole('button', { name: 'Next page', exact: true }).click();
-  await expect(page.getByText(/Page 2\./)).toBeVisible();
-  await state(a, 'late'); await page.getByRole('button', { name: 'Inspect issue 142', exact: true }).click();
+  await expect(page.getByText(/^Page 2$/)).toBeVisible();
+  await state(a, 'late'); await page.getByRole('button', { name: /^#142 /, exact: true }).click();
   await page.getByTestId('plugin-host-filter-trigger').click();
   const choices = page.getByRole('button', { name: 'Qualification', exact: true }); await expect(choices).toHaveCount(2); await choices.nth(secondaryIndex).click();
   await expect(page.getByText(/host-b synthetic issue 42/).first()).toBeVisible();
-  await expect(page.getByText(/Page 2\./)).toHaveCount(0); // local selection identity, not just cache keys
+  await expect(page.getByText(/^Page 2$/)).toHaveCount(0); // local selection identity, not just cache keys
   // A detail request reads issue, comments, then dependencies sequentially. Wait
   // for its final delayed stand-in to complete, not merely the first 1.8s read.
   await expect.poll(async () => (await readFile(a.calls, 'utf8')).trim().split('\n').filter(Boolean).map(line => JSON.parse(line)).some(call =>
