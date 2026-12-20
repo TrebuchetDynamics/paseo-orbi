@@ -224,7 +224,7 @@ describe('package_and_registration boundaries', () => {
       }
       visit(source);
     }
-    expect(rpcNames.sort()).toEqual(['attention.list', 'blockers.list', 'blockers.read', 'deployments.act', 'deployments.candidates', 'deployments.config', 'deployments.list', 'fleet.read', 'github.account', 'issues.answer', 'issues.create', 'issues.explain', 'issues.get', 'issues.list', 'issues.relabel', 'jobs.list', 'runs.list', 'runs.read', 'services.inventory', 'workspace.shortcut']);
+    expect(rpcNames.sort()).toEqual(['attention.list', 'blockers.list', 'blockers.read', 'deployments.act', 'deployments.candidates', 'deployments.config', 'deployments.list', 'fleet.read', 'github.account', 'issues.answer', 'issues.create', 'issues.explain', 'issues.get', 'issues.list', 'issues.relabel', 'issues.suggest', 'issues.suggestions', 'jobs.list', 'runs.list', 'runs.read', 'services.inventory', 'workspace.shortcut']);
     const port = read('server/read-ports.ts');
     expect([...port.matchAll(/command = '([^']+)'/g)].map(m => m[1]).sort()).toEqual(['gh', 'journalctl', 'systemctl']);
     expect(port.match(/'(?:POST|DELETE|PATCH|PUT)'/g)).toEqual(["'POST'", "'DELETE'", "'PATCH'", "'PATCH'", "'POST'", "'POST'"]);
@@ -264,7 +264,9 @@ describe('package_and_registration boundaries', () => {
     expect(adapter).toContain("stdio: ['ignore', 'pipe', 'ignore']");
     expect(adapter).toContain('detached: true');
     expect(adapter).toContain("process.kill(-child.pid, 'SIGKILL')");
-    expect(adapter).toContain("spawn(step === 'clone' ? 'gh' : 'python3', args");
+    expect(adapter).toContain("spawn(childOptions?.orbiCli ?? (step === 'clone' ? 'gh' : 'python3'), args");
+    expect(adapter).toContain("['suggest', '--config', configPath, '--repo', repo, '--json', '--count', String(count)]");
+    expect(read('server/read-ports.ts')).toContain("envFor && path === resolve(root, '.orbi/env')");
     expect(adapter).toContain("['repo', 'clone', input.repo, dir]");
     expect(adapter).toContain("['-B', script, 'start', '--repo-dir', dir");
     expect(adapter).toContain("['-B', script, ...args]");
