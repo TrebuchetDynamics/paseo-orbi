@@ -1,3 +1,4 @@
+import { discover, discoveryHost } from './helpers/discovery';
 import { describe, expect, it } from 'vitest';
 import { waitGuidance, attention, BlockerPage, blockersList, blockersRead, artifactNames } from '../shared/blockers';
 import guidance from './fixtures/blockers/guidance.json';
@@ -34,7 +35,6 @@ import * as fs from 'node:fs/promises';
 vi.mock('node:fs/promises', async importOriginal => ({ ...await importOriginal<typeof import('node:fs/promises')>() }));
 import { join } from 'node:path';
 import { fixture, type FixtureProfile } from './helpers/fixtures';
-import { ConfigRepository } from '../server/config';
 import { ReadPorts } from '../server/read-ports';
 import { GitHubReader } from '../server/github';
 import { BlockersReader } from '../server/blockers';
@@ -51,7 +51,7 @@ const comments = (scene: unknown = guidance.scene) => [{ id: 1, user: { login: '
 const response = (data: unknown, status = 200) => `HTTP/2.0 ${status} Status\r\nContent-Type: application/json\r\n\r\n${JSON.stringify(data)}`;
 async function setup(profile: FixtureProfile = 'release') {
   const f = await fixture(profile); cleanups.push(f.cleanup);
-  const repository = await ConfigRepository.load(f.authorization);
+  const repository = await discover(f.entry);
   const ports = new ReadPorts(repository); cleanups.push(() => ports.dispose());
   let now = Date.parse(stamp), denied = false, scene: unknown = guidance.scene;
   vi.spyOn(ports, 'clock').mockImplementation(() => new Date(now));
@@ -82,7 +82,7 @@ it('retention_and_artifact_metadata', async () => {
     const good = blockersRead.output.parse(await f.reader.read({ deploymentId: 'demo', issue: 4 }));
     expect(good.data?.artifacts.map(a => a.status)).toEqual(Array(5).fill('present'));
     expect(good.data?.artifacts[1]).toMatchObject({ size: 23, modifiedAt: expect.any(String) });
-    expect(good.data?.retention).toEqual({ profile: f.entry.adapter, worktreeRetainHours: 72, keepFailedWorktrees: profile === 'release' ? null : true });
+    expect(good.data?.retention).toEqual({ profile: f.entry.adapter, worktreeRetainHours: 72, keepFailedWorktrees: true });
     expect(stats.mock.calls.every(([path]) => String(path).startsWith(join(f.repoDir, '.worktrees')))).toBe(true);
     expect(open).not.toHaveBeenCalled(); expect(read).not.toHaveBeenCalled(); expect(write).not.toHaveBeenCalled();
     expect(JSON.stringify(good)).not.toMatch(/CANARY|\/tmp\/|repoDir|external|failing_checks/);
@@ -124,16 +124,15 @@ it('validates_only_profile_supported_retention_values', async () => {
     const f = await fixture(profile); cleanups.push(f.cleanup);
     for (const value of ['true', '0', '-1', '"72"', 'nan', 'inf']) {
       await fs.writeFile(f.configPath, f.toml + `worktree_retain_hours = ${value}\n`);
-      expect((await ConfigRepository.load(f.authorization)).catalog().entries[0].status).toBe('invalid_config');
+      expect((await discover(f.entry)).catalog().entries[0].status).toBe('invalid_config');
     }
     for (const value of ['"true"', '1', '[]']) {
       await fs.writeFile(f.configPath, f.toml + `keep_failed_worktrees = ${value}\n`);
-      const config = await ConfigRepository.load(f.authorization);
-      expect(config.catalog().entries[0].status).toBe(profile === 'release' ? 'available' : 'invalid_config');
-      if (profile === 'release') expect(config.resolve('demo').keepFailedWorktrees).toBeNull();
+      const config = await discover(f.entry);
+      expect(config.catalog().entries[0].status).toBe('invalid_config');
     }
     await fs.writeFile(f.configPath, f.toml + 'worktree_retain_hours = 12.5\nkeep_failed_worktrees = false\n');
-    expect((await ConfigRepository.load(f.authorization)).resolve('demo')).toMatchObject({ worktreeRetainHours: 12.5, keepFailedWorktrees: profile === 'release' ? null : false });
+    expect((await discover(f.entry)).resolve('demo')).toMatchObject({ worktreeRetainHours: 12.5, keepFailedWorktrees: false });
   }
 }, 60000);
 
@@ -160,7 +159,7 @@ it('distinguishes_waits_and_base_states_and_rejects_unknown_formal_metadata', ()
 
 it('registered_rpc_journey_handles_partial_stale_and_empty_complete_scope', async () => {
   const f = await setup();
-  vi.stubEnv('PASEO_ORBI_CONFIG', f.authorization);
+  discoveryHost(f.entry);
   const handlers = new Map<unknown, (input: any) => Promise<any>>();
   cleanups.push(contribute({ handle: (contract: unknown, handler: (input: any) => Promise<any>) => handlers.set(contract, handler) } as unknown as PluginServerContext));
   vi.spyOn(ReadPorts.prototype, 'process').mockImplementation(f.process.getMockImplementation()!);

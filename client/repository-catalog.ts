@@ -51,6 +51,8 @@ const unconfirmedAssociation: Association = {
 // read, so a pending, failed or invalid catalog never reads as "not linked";
 // discovery alone is not authority either way.
 export function associationOf(group: InventoryGroup, entry: CatalogEntry | null, catalog: CatalogEvidence): Association {
+  if (group.notSetUp && catalog === 'confirmed') return { classification: 'unmatched',
+    note: 'Not set up: no Orbi config found', detail: 'Restore orbi.toml and refresh Services.' };
   if (group.association === 'matched') {
     if (entry) return {
       classification: 'matched',
@@ -62,7 +64,7 @@ export function associationOf(group: InventoryGroup, entry: CatalogEntry | null,
     return {
       classification: 'matched-unavailable',
       note: 'Associated deployment is not in the current authorized catalog.',
-      detail: 'Associated deployment is not in the current authorized catalog. Repository detail stays unavailable until the operator restores authorization and reloads.',
+      detail: 'Associated deployment is not in the current authorized catalog. Check orbi.toml and refresh Services.',
     };
   }
   if (group.association === 'ambiguous') return {

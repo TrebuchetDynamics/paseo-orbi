@@ -1,6 +1,6 @@
 // Redesign-only stand-in for the host Overview. It adds exactly the two fixed
 // `systemctl` list argv forms the host-scoped inventory port can issue, and
-// delegates every other read to the unchanged #12 stand-in. No argv is ever
+// delegates every other read to the shared stand-in. No argv is ever
 // forwarded to a real binary: anything unrecognized is refused with exit 64.
 import { readFileSync, appendFileSync } from 'node:fs';
 import { basename } from 'node:path';
@@ -54,7 +54,7 @@ async function delegate(name, args, data) {
 export async function operation(name, args, data) {
   if (name === 'systemctl' && exact(args, listArgs.runtime)) return inventory('runtime', data);
   if (name === 'systemctl' && exact(args, listArgs.installed)) return inventory('installed', data);
-  // Exact `show` reads remain the unchanged #12 behavior; everything else is refused.
+  // The shared stand-in checks discovery, status and account reads.
   return delegate(name, args, data);
 }
 

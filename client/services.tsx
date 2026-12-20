@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { githubAccount, type GithubAccount } from '../shared/github-account';
 import { githubAccountText, githubBudgetText, refreshGithubText } from '../shared/copy';
-import { useRef, useState, type ReactNode } from 'react';
+import { useRef, type ReactNode } from 'react';
 import type { PluginClientContext, PluginHostProps } from '@getpaseo/plugin/client';
 import { useRpc } from '@getpaseo/plugin/client';
 import { Text, View } from 'react-native';
@@ -79,7 +79,8 @@ function ServiceRow({ group, health, name, theme, entries, openScreen, showUnlin
     <Text style={secondary}>{failure ?? summary}</Text>
     <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
       {lastSeen !== null && <Text testID={`orbi-last-seen-${group.label}`} style={secondary}>{`Last seen ${formatLocalTime(lastSeen)}`}</Text>}
-      {showUnlinked && !entry && <Text style={secondary}>Unlinked</Text>}
+      {group.notSetUp && <Text style={secondary}>Not set up: no Orbi config found</Text>}
+      {!group.notSetUp && showUnlinked && !entry && <Text style={secondary}>Unlinked</Text>}
       <ActionButton label="Details" accessibilityName={`Details for ${name}`} theme={theme} onPress={onDetails} />
       {entry !== null && <ActionButton label="View repository" accessibilityName={`View repository ${entry.label}`} theme={theme}
         onPress={() => openScreen({ screenId: 'issues', params: { deploymentId: entry.id } })} />}
@@ -102,17 +103,18 @@ function GithubRow({ account, host, theme }: { account: GithubAccount; host: str
 // The Services screen owns the observed host inventory list. It is scoped to the
 // selected host, shows every observed group failures first, and hands one group
 // at a time to the diagnostic view.
-export function HostServices({ hostId, hostLabel, theme, compact, connected, foreground, entries, catalogUnconfigured, catalogEvidence, openScreen, query, selected, onSelect, onBack, repositoryBlock }: {
+export function HostServices({ hostId, hostLabel, theme, compact, connected, foreground, entries, catalogUnconfigured, catalogEvidence, openScreen, query, refreshHost, selected, onSelect, onBack, repositoryBlock }: {
   hostId: string; hostLabel: string; theme: PluginHostProps['theme']; compact: boolean;
   connected: boolean; foreground: boolean;
   entries: DeploymentCatalog['entries'] | null; catalogUnconfigured: boolean;
-  // The one shared repository block (setup notice and guide) belongs to the list,
+  // The one shared repository block (discovery notice) belongs to the list,
   // immediately above the rows, so host identity and service status lead.
   repositoryBlock?: ReactNode;
   // The shell's explicit repository-catalog evidence for this host: a match may
   // only be stated as absent, unavailable or confirmed from a settled read.
   catalogEvidence: CatalogEvidence;
   openScreen: PluginClientContext['openScreen'];
+  refreshHost: () => Promise<void>;
   query: ReturnType<typeof useHostServicesQuery>;
   // One selected family label; the list survives Back without a remount.
   selected: string | null;
@@ -120,7 +122,6 @@ export function HostServices({ hostId, hostLabel, theme, compact, connected, for
   onBack: () => void;
 }) {
   const text = { color: theme.colors.foreground };
-  const [setupExpanded, setSetupExpanded] = useState(false);
   const readAccount = useRpc(githubAccount);
   const manual = useRef(false);
   const active = connected && foreground && selected === null;
@@ -156,7 +157,8 @@ export function HostServices({ hostId, hostLabel, theme, compact, connected, for
   }
   const rows = families.map(group => ({ group, health: serviceHealth(group) }));
   rows.sort((a, b) => a.health.rank - b.health.rank || (a.group.label < b.group.label ? -1 : a.group.label > b.group.label ? 1 : 0));
-  const attention = rows.filter(row => row.health.failure !== null).length;
+  const attention = rows.filter(row => !row.group.notSetUp && row.health.failure !== null && row.group.units.some(unit =>
+    !unit.auxiliary && unit.runtime && !['not-found', 'masked'].includes(unit.runtime.loadState))).length;
   const off = claim.state === 'off';
   // A confirmed unconfigured catalog explains the missing repository detail once
   // on the Services screen instead of repeating a badge on every row. 'off' shows
@@ -197,7 +199,7 @@ export function HostServices({ hostId, hostLabel, theme, compact, connected, for
     <Section theme={theme} title={`Services · ${hostLabel}`} headingID="orbi-services-heading" claim={claim} observedAt={null}
       status={off ? 'Service check off · activity unknown' : stale ? 'Stale · current activity unknown' : `Services: ${statusWord(state, connected)}`}
       refreshName="Refresh services" refreshing={query.refreshing || account.isFetching} refreshDisabled={!query.canRefresh}
-      onRefresh={off ? undefined : () => { void query.refresh(); refreshAccount(); }}>
+      onRefresh={off ? undefined : () => { void refreshHost(); refreshAccount(); }}>
       {active && account.isSuccess && !account.isFetching && <GithubRow account={account.data} host={hostLabel} theme={theme} />}
       {off && active && <ActionButton label={refreshGithubText} accessibilityName={refreshGithubText} theme={theme} busy={account.isFetching} onPress={refreshAccount} />}
       {current && families.length > 0 && <Text testID="orbi-attention-count" style={text}>{`${attention} of ${families.length} ${claim.payload === 'partial' ? 'observed ' : ''}groups ${attention === 1 ? 'needs' : 'need'} attention`}</Text>}
@@ -205,14 +207,6 @@ export function HostServices({ hostId, hostLabel, theme, compact, connected, for
     {!connected && <Text style={text}>Offline · current activity unknown</Text>}
     {connected && !foreground && <Text style={text}>The app is in the background. Host service reads are paused.</Text>}
     {!!problems && <Text accessibilityRole="alert" style={text}>{problems}</Text>}
-    {off && <View style={{ gap: 8 }}>
-      <ActionButton label={setupExpanded ? 'Hide service access setup' : 'Set up service access'} accessibilityName="Set up service access"
-        expanded={setupExpanded} theme={theme} onPress={() => setSetupExpanded(value => !value)} />
-      {setupExpanded && <View accessibilityLabel="Service access setup" style={{ gap: 8 }}>
-        <Text style={text}>Host service inventory is not enabled on this host. The operator can opt in with PASEO_ORBI_HOST_INVENTORY=1 at plugin startup and explicitly authorize a reload.</Text>
-        <Text style={text}>Connected clients on this host can then see Orbi unit names. No other host is read. Refresh cannot enable access or reload this plugin.</Text>
-      </View>}
-    </View>}
     {copies.map(copy => <Text key={copy} style={text}>{copy}</Text>)}
     {repositoryBlock}
     {rows.map(({ group, health }) => <ServiceRow health={health} key={`${hostId}:${group.label}`} group={group} name={names.get(group.label)!}

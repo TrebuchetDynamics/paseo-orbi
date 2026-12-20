@@ -38,9 +38,9 @@ function waitingReason(item: DeploymentStatus['active'][number], runs: RunSummar
   return 'No worker holds this issue. The reason is unknown.';
 }
 
-export function Home({ theme, hostId, selected, inventory, openScreen, ...reach }: Reach & {
+export function Home({ theme, hostId, selected, inventory, refreshHost, openScreen, ...reach }: Reach & {
   theme: PluginScreenProps['theme']; hostId: string; selected: DeploymentCatalog['entries'][number];
-  inventory?: Observation<ServiceInventory>; openScreen: PluginClientContext['openScreen'];
+  refreshHost?: () => Promise<void>; inventory?: Observation<ServiceInventory>; openScreen: PluginClientContext['openScreen'];
 }) {
   const { id: deploymentId, repo } = selected;
   const scope = { hostId, deploymentId, ...reach };
@@ -81,12 +81,12 @@ export function Home({ theme, hostId, selected, inventory, openScreen, ...reach 
       onPress={() => openScreen({ screenId: 'issues', params: { deploymentId, issue: String(issue.number) } })} />;
   const observed = observedDeploymentIds(inventory?.data)?.includes(deploymentId);
   const timers = observed ? inventory?.data?.groups.find(group => group.deploymentId === deploymentId)
-    ?.units.filter(unit => unit.kind === 'timer' && !isTemplate(unit)) : undefined;
+    ?.units.filter(unit => unit.kind === 'timer' && !unit.auxiliary && !isTemplate(unit)) : undefined;
   const capacity = config.data?.keys.max_concurrency;
   const dispatch = config.data?.keys.dispatch_label;
   return <View testID="orbi-home" style={{ gap: 16 }}>
     <Text style={text}>{`Repository: ${selected.label} (${repo})`}</Text>
-    <Section title="Needs you" {...attentionSection} onRefresh={attentionProblem ? () => { void attention.refresh(); } : undefined}
+    <Section title="Needs you" {...attentionSection} onRefresh={attentionProblem ? async () => { await refreshHost?.(); void attention.refresh(); } : undefined}
       refreshDisabled={!attention.canRefresh} refreshing={attention.refreshing}>
       {needs.map(item => <View key={item.number} style={{ gap: 4 }}>
         {row(item, reason(item))}
@@ -96,7 +96,7 @@ export function Home({ theme, hostId, selected, inventory, openScreen, ...reach 
       {attentionProblem && <Text style={text}>{`${attentionProblem.source}: ${attentionProblem.code} ${repairGuidance[attentionProblem.code] ?? 'Try Refresh again later.'}`}</Text>}
       {attentionData?.complete && !needs.length && attentionSection.claim.reach && attentionSection.claim.state === 'available' && <Text style={text}>Nothing needs you.</Text>}
     </Section>
-    <Section title="Running now" {...section(fleet.observation)} onRefresh={() => { void fleet.refresh(); void runs.refresh(); }}
+    <Section title="Running now" {...section(fleet.observation)} onRefresh={async () => { await refreshHost?.(); void fleet.refresh(); void runs.refresh(); }}
       refreshDisabled={!fleet.canRefresh || !runs.canRefresh} refreshing={fleet.refreshing || runs.refreshing}>
       {fleet.observation?.problems.map(({ source, code }) => <Text key={`${source}:${code}`} style={text}>{`${source}: ${code} ${repairGuidance[code] ?? ''}`}</Text>)}
       {claimOf(runs.observation, reach).stale && <Text style={text}>Run activity is stale.</Text>}

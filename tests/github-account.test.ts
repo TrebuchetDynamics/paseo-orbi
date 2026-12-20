@@ -12,7 +12,6 @@ const gh = (script: string) => writeFile(join(dir, 'gh'), `#!/bin/sh\n${script}\
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'account-'));
   vi.stubEnv('PATH', dir);
-  vi.stubEnv('PASEO_ORBI_CONFIG', undefined);
   dispose = contribute({ handle(contract, handler) {
     if (contract.name === 'github.account') read = handler as unknown as typeof read;
   } } as Parameters<typeof contribute>[0]);

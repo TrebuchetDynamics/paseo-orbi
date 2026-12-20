@@ -1,3 +1,4 @@
+import { discover, discoveryHost } from './helpers/discovery';
 import { describe, expect, it } from 'vitest';
 import { classifyIssue } from '../shared/issues';
 import { selectReports } from '../server/reports';
@@ -501,7 +502,7 @@ describe('github_boundary_and_backoff', () => {
     const script = join(bin, 'gh');
     await writeFile(script, `#!${process.execPath}\nconsole.log(JSON.stringify(process.argv.slice(2)))\n`); await chmod(script, 0o755);
     vi.stubEnv('PATH', bin);
-    const ports = new ReadPorts(await ConfigRepository.load(f.authorization)); cleanups.push(() => ports.dispose());
+    const ports = new ReadPorts(await discover(f.entry)); cleanups.push(() => ports.dispose());
     const operations: [ProcessOperation, string][] = [
       [{ kind: 'gh-api-get', resource: 'issues', state: 'all', order: 'updated_desc', page: 2 }, 'issues?state=all&sort=updated&direction=desc&per_page=100&page=2'],
       [{ kind: 'gh-api-get', resource: 'issues', state: 'open', order: 'updated_desc', page: 1 }, 'issues?state=open&sort=updated&direction=desc&per_page=100&page=1'],
@@ -531,7 +532,7 @@ describe('github_boundary_and_backoff', () => {
     expect(await ports.process('demo', operations[0][0])).toBe(http);
   });
   it('registers strict typed list/detail RPCs using only safe catalog ids', async () => {
-    const f = await fixture(); cleanups.push(f.cleanup); vi.stubEnv('PASEO_ORBI_CONFIG', f.authorization);
+    const f = await fixture(); cleanups.push(f.cleanup); discoveryHost(f.entry);
     const handlers = new Map<unknown, (input: any) => Promise<unknown>>();
     cleanups.push(contribute({ handle: (contract: unknown, handler: (input: any) => Promise<unknown>) => { handlers.set(contract, handler); } } as unknown as PluginServerContext));
     expect([...handlers.keys()]).toEqual([githubAccount, attentionList, blockersList, blockersRead, deploymentsList, deploymentsConfig, servicesInventory, servicesControl, workspaceShortcutStatus, issuesList, issuesGet, issuesExplain, fleetRead, runsList, runsRead]);
@@ -1226,7 +1227,7 @@ it('explains only on selection and refresh, retaining attempts on scoped failure
 });
 
 it('runs explain v3 for the authorized issue and projects only public facts', async () => {
-  const f = await fixture(); cleanups.push(f.cleanup); vi.stubEnv('PASEO_ORBI_CONFIG', f.authorization);
+  const f = await fixture(); cleanups.push(f.cleanup); discoveryHost(f.entry);
   const handlers = new Map();
   cleanups.push(contribute({ handle: (contract: unknown, handler: unknown) => handlers.set(contract, handler) } as unknown as PluginServerContext));
   await mkdir(join(f.deployHome, '.orbi/bin'), { recursive: true });

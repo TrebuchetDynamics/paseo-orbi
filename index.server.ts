@@ -3,7 +3,6 @@ import { deploymentsList, type Observation } from './shared/common';
 import { deploymentsConfig, fleetRead } from './shared/fleet';
 import { readDeploymentConfig, readFleet } from './server/fleet';
 import { ConfigRepository } from './server/config';
-import { ReadPorts } from './server/read-ports';
 import { createGithubAccount } from './server/github-account';
 import { githubAccount } from './shared/github-account';
 import { GitHubReader } from './server/github';
@@ -16,25 +15,15 @@ import { AttentionReader } from './server/attention';
 import { BlockersReader } from './server/blockers';
 import { servicesInventory } from './shared/services';
 import { servicesControl } from './shared/service-control';
-import { createServiceInventory } from './server/service-inventory';
 import { createServiceControl, executeControl } from './server/service-control';
 import { workspaceShortcutStatus } from './shared/workspace-shortcut';
 
 export default function contribute(server: PluginServerContext) {
-  // Read the environment once, not per RPC or poll. No environment values are logged.
   const lifetime = new AbortController();
-  const repository = ConfigRepository.load(process.env.PASEO_ORBI_CONFIG, lifetime.signal);
-  const ports = repository.then(config => new ReadPorts(config));
+  const config = new ConfigRepository(lifetime.signal);
+  const ports = Promise.resolve(config.ports);
   server.handle(githubAccount, createGithubAccount(ports, lifetime.signal));
-  // Startup-only opt-in: a later environment change never enables disclosure.
-  const inventoryEnabled = process.env.PASEO_ORBI_HOST_INVENTORY === '1';
-  // One host-level snapshot for the plugin process, shared by every caller.
-  const inventory = Promise.all([repository, ports]).then(([config, reads]) => createServiceInventory({
-    enabled: inventoryEnabled, claims: () => config.unitClaims(), port: reads,
-    // Revocation ends the grant: disabling/removing/reloading this plugin or
-    // stopping the daemon aborts it, discarding cached and in-flight results.
-    signal: lifetime.signal,
-  }));
+  const repository = config.refresh().then(() => config);
   const github = Promise.all([repository, ports]).then(([config, reads]) => new GitHubReader(config, reads));
   const runs = Promise.all([repository, ports, github]).then(([config, reads, reports]) => new RunsReader(config, reads, reports));
   const blockers = Promise.all([repository, github, ports]).then(([config, reader, reads]) => new BlockersReader(config, reader, reads));
@@ -42,19 +31,14 @@ export default function contribute(server: PluginServerContext) {
   server.handle(attentionList, async input => (await attention).list(input));
   server.handle(blockersList, async input => (await blockers).list(input));
   server.handle(blockersRead, async input => (await blockers).read(input));
-  server.handle(deploymentsList, async () => (await repository).catalog());
+  server.handle(deploymentsList, async input => {
+    await config.refresh(input?.manualRefresh === true);
+    return config.catalog();
+  });
   server.handle(deploymentsConfig, async input => readDeploymentConfig(await repository, (await ports).orbi, input.deploymentId, input.manualRefresh));
-  server.handle(servicesInventory, async input => (await inventory)(input));
-  // Operator-granted service controls. Authorization is the explicit startup
-  // grant in the operator config; the pinned host supplies no authenticated
-  // actor, which the result records as null instead of inventing one. The
-  // action runs through a separate mutation adapter, and its resulting state is
-  // re-read through the existing bounded read port.
-  const control = Promise.all([repository, ports, inventory]).then(([config, reads, serviceInventory]) => createServiceControl({
+  server.handle(servicesInventory, async input => config.services(input.manualRefresh));
+  const control = Promise.all([repository, ports]).then(([config, reads]) => createServiceControl({
     repository: config, signal: lifetime.signal, actor: null,
-    // A successful action discards the snapshot read before it, so the next
-    // Refresh services or poll reads the host again.
-    onSucceeded: () => serviceInventory.invalidate(),
     port: {
       now: () => new Date(),
       run: (argv, timeoutMs) => executeControl(argv, timeoutMs),
@@ -62,7 +46,7 @@ export default function contribute(server: PluginServerContext) {
     },
   }));
   server.handle(servicesControl, async input => (await control)(input));
-  server.handle(workspaceShortcutStatus, async input => (await ports).shortcut(input.deploymentId));
+  server.handle(workspaceShortcutStatus, async input => (await repository).ports.shortcut(input.deploymentId));
   server.handle(issuesList, async input => (await github).listIssues(input.deploymentId, input.page, input.state, input.label ?? null));
   server.handle(issuesGet, async input => (await github).getIssue(input.deploymentId, input.issue));
   server.handle(issuesExplain, async ({ deploymentId, issue, manualRefresh }): Promise<Observation<Explanation>> => {

@@ -4,8 +4,7 @@ import { start } from './harness';
 
 for (const c of matrix) test(`screenshot ${c.id}`, async ({ page, browser, lease }) => {
   if (c.scenario === 'unconfigured') {
-    // Startup authorization is snapshotted by the real plugin. A missing environment
-    // requires a NEW owned pair, never patching/restarting an existing daemon.
+    // Use a fresh pair with no readable deployment TOML.
     const isolated = await start({ ...process.env, PASEO_E2E_OUTPUT: `${lease.input.output}/unconfigured` }, 'unconfigured');
     try {
       lease.hosts.push(...isolated.hosts);

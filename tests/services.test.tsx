@@ -25,7 +25,7 @@ afterEach(async () => {
 const unit = (id: string, kind: InventoryUnit['kind'], activeState: string | null, subState: string | null, loadState = 'loaded'): InventoryUnit =>
   ({ id, kind, runtime: activeState === null ? null : { loadState, activeState, subState }, unitFileState: 'enabled' } as InventoryUnit);
 const family = (label: string, association: InventoryGroup['association'], deploymentId: string | null, units: InventoryUnit[]): InventoryGroup =>
-  ({ label, kind: 'runner-family', association, deploymentId, units });
+  ({ notSetUp: false, label, kind: 'runner-family', association, deploymentId, units });
 const inventory = (value: Pick<ServiceInventory, 'state'> & Partial<ServiceInventory>): ServiceInventory => servicesInventory.output.parse({
   observedAt: stamp, sources: [
     { source: 'runtime', state: 'complete', observedAt: stamp, problems: [] },
@@ -407,7 +407,6 @@ describe('service details lead with the service and slot status', () => {
     expect(renderer.root.findAllByProps({ testID: 'orbi-setup' })).toHaveLength(0);
     expect(renderer.root.findAllByProps({ accessibilityLabel: 'Setup guide' })).toHaveLength(0);
     expect(page).not.toContain('Repositories aren’t linked.');
-    expect(page).not.toContain('PASEO_ORBI_CONFIG');
     expect(page).not.toContain('orbi-unclaimed@1.service');
     expect(page).not.toContain('load loaded');
     expect(renderer.root.findAllByProps({ testID: 'orbi-service-units' })).toHaveLength(0);
@@ -556,7 +555,7 @@ describe('service details without numbered slots', () => {
   // The known auxiliary exporter has no @N instance: one observed unit carries
   // the whole group's state, so no slot line can name it.
   const exporter = (activeState: string, subState: string) => inventory({ state: 'complete', groups: [
-    { label: 'orbi-exporter', kind: 'auxiliary', association: 'unmatched', deploymentId: null,
+    { notSetUp: false, label: 'orbi-exporter', kind: 'auxiliary', association: 'unmatched', deploymentId: null,
       units: [unit('orbi-exporter.service', 'service', activeState, subState)] } as InventoryGroup,
   ] });
   const slotted = inventory({ state: 'complete', groups: [family('orbi-unclaimed', 'unmatched', null, [
@@ -630,7 +629,7 @@ describe('compact first-screen triage', () => {
     // Refresh services rereads inventory only, never the repository catalog.
     await press('Refresh services');
     expect(host.readInventory).toHaveBeenCalledTimes(2);
-    expect(host.readCatalog).toHaveBeenCalledTimes(1);
+    expect(host.readCatalog).toHaveBeenLastCalledWith({ manualRefresh: true });
   });
 
   it('keeps worker and timer facts independent with Timer waiting and preserves transitional states', async () => {
@@ -664,16 +663,12 @@ describe('compact first-screen triage', () => {
 });
 
 describe('host states and authority', () => {
-  it('keeps off undecided, count-free and Refresh-free, with opt-in prose behind a disclosure even offline', async () => {
+  it('keeps revoked inventory count-free without setup actions even offline', async () => {
     const { renderer, press, switchTo } = await render();
     expect(text(renderer)).toContain('Service check off · activity unknown');
     expect(text(renderer)).not.toContain('groups need attention');
     expect(renderer.root.findAllByProps({ accessibilityLabel: 'Refresh services' })).toHaveLength(0);
-    expect(text(renderer)).not.toContain('PASEO_ORBI_HOST_INVENTORY=1');
-    await press('Set up service access');
-    expect(text(renderer)).toContain('PASEO_ORBI_HOST_INVENTORY=1');
-    expect(text(renderer)).toContain('Refresh cannot enable access');
-    expect(text(renderer)).toContain('Connected clients on this host');
+    expect(text(renderer)).not.toContain('Set up service access');
     host.hosts[0].status = 'offline';
     await switchTo('host-a');
     expect(text(renderer)).toContain('Offline · current activity unknown');
@@ -851,15 +846,14 @@ describe('host states and authority', () => {
     expect(host.readInventory).not.toHaveBeenCalled();
   });
 
-  it.each(['unconfigured', 'invalid'] as const)('keeps %s visible with the guide collapsed and grants no repository authority', async state => {
+  it.each(['unconfigured', 'invalid'] as const)('keeps %s visible without a setup guide and grants no repository authority', async state => {
     host.readCatalog.mockResolvedValue({ state, entries: [], problems: [] });
     host.readInventory.mockResolvedValue(hostA);
     const { renderer, press } = await render();
     if (state === 'unconfigured') {
       // One notice above the rows; a confirmed unconfigured catalog explains the
       // missing repository detail once instead of repeating the badge on every row.
-      expect(text(renderer)).toContain('Repositories aren’t linked. Link repositories to see GitHub issues.');
-      expect(text(renderer)).not.toContain('PASEO_ORBI_CONFIG');
+      expect(text(renderer)).toContain('No Orbi deployments found on Host A.');
     }
     expect(rowPage(renderer, 'orbi-demo')).not.toContain('Unlinked');
     expect(repositoryActions(renderer)).toHaveLength(0);
@@ -870,13 +864,11 @@ describe('host states and authority', () => {
       ? 'not in the current authorized catalog'
       : 'Repository link not confirmed: this host’s repository catalog could not be read.');
     await press('Back to Services');
-    await press('Setup guide');
-    expect(text(renderer)).toContain('PASEO_ORBI_CONFIG');
     for (const read of [host.readFleet, host.readIssues, host.readIssue, host.readRuns, host.readRun, host.readBlockers, host.readBlocker]) expect(read).not.toHaveBeenCalled();
   });
 
-  it('explains a confirmed unconfigured catalog once above the rows and offers inventory-only refresh', async () => {
-    const explanation = 'Repositories aren’t linked. Link repositories to see GitHub issues.';
+  it('explains a confirmed unconfigured catalog once above the rows and refreshes discovery with inventory', async () => {
+    const explanation = 'No Orbi deployments found on Host A.';
     host.readCatalog.mockResolvedValue({ state: 'unconfigured', entries: [], problems: [] });
     host.readInventory.mockResolvedValue(hostA);
     const { renderer, press } = await render();
@@ -895,27 +887,21 @@ describe('host states and authority', () => {
     expect(firstRow).toBeGreaterThan(notice);
     // The one shared repository block lives inside the service panel on this route.
     expect(renderer.root.findByProps({ testID: 'orbi-host-services' }).findByProps({ testID: 'orbi-catalog' })).toBeDefined();
-    const instructions = () => renderer.root.findByProps({ accessibilityLabel: 'Setup guide' });
-    expect(instructions().props).toMatchObject({ accessibilityRole: 'button', accessibilityState: { expanded: false } });
-    expect(instructions().props.style({ pressed: false })).toMatchObject({ minHeight: 44 });
-    await press('Setup guide');
-    expect(instructions().props.accessibilityState.expanded).toBe(true);
-    expect(text(renderer)).toContain('PASEO_ORBI_CONFIG');
-    expect(text(renderer)).toContain('explicitly reload');
+    expect(text(renderer)).not.toContain('Setup guide');
     expect(text(renderer).split(explanation)).toHaveLength(2);
     for (const group of hostA.groups) expect(rowPage(renderer, group.label)).not.toContain('Unlinked');
     expect(repositoryActions(renderer)).toHaveLength(0);
-    // The guide applies no settings: no catalog Refresh and no extra catalog read.
+    // The one Services refresh also refreshes the catalog.
     expect(renderer.root.findAllByProps({ testID: 'orbi-catalog' }).flatMap(node => node.findAllByProps({ accessibilityLabel: 'Refresh' }))).toHaveLength(0);
     const catalogReads = host.readCatalog.mock.calls.length;
     const inventoryReads = host.readInventory.mock.calls.length;
     await press('Refresh services');
     expect(host.readInventory.mock.calls.length).toBe(inventoryReads + 1);
-    expect(host.readCatalog.mock.calls.length).toBe(catalogReads);
+    expect(host.readCatalog.mock.calls.length).toBe(catalogReads + 1);
   });
 
   it('keeps loading, invalid and offline catalog states distinguishable from unconfigured', async () => {
-    const explanation = 'Repositories aren’t linked. Link repositories to see GitHub issues.';
+    const explanation = 'No Orbi deployments found on Host A.';
     let finishCatalog!: (value: DeploymentCatalog) => void;
     host.readCatalog.mockImplementationOnce(() => new Promise(resolve => { finishCatalog = resolve; }));
     host.readInventory.mockResolvedValue(hostA);
@@ -1472,4 +1458,15 @@ it('keeps the shared refresh busy until the initial GitHub read finishes and pol
   expect(text(renderer)).toContain("GitHub CLI (gh) isn't installed");
   await press('Refresh services');
   expect(host.readAccount).toHaveBeenNthCalledWith(3, { manualRefresh: true });
+});
+
+it('does not count missing configuration, masked or not-found families as needing attention', async () => {
+  const groups = ['casino', 'masked', 'missing'].map((id, i) => ({
+    ...family(`orbi-${id}`, 'unmatched', null, [unit(`orbi-${id}@1.timer`, 'timer', 'failed', 'failed', ['loaded', 'masked', 'not-found'][i])]),
+    notSetUp: id === 'casino',
+  }));
+  host.readInventory.mockResolvedValue(inventory({ state: 'complete', groups }));
+  const { renderer } = await render();
+  expect(rowPage(renderer, 'orbi-casino')).toContain('Not set up: no Orbi config found');
+  expect(text(renderer)).toContain('0 of 3 groups need attention');
 });

@@ -106,7 +106,7 @@ export async function readBytes(root: string, path: string, signal?: AbortSignal
 // process group (helpers can inherit the output pipes), then reap the child.
 class ChildOperations {
   constructor(private readonly children: Map<ChildProcess, () => Promise<void>>) {}
-  async run(command: string, args: string[], timeoutMs: number, options: { includeHttpError?: boolean; fixedLocale?: boolean; orbi?: ValidatedDeployment } = {}): Promise<string> {
+  async run(command: string, args: string[], timeoutMs: number, options: { includeHttpError?: boolean; fixedLocale?: boolean; orbi?: Pick<ValidatedDeployment, 'deployHome'> & { configPath?: string } } = {}): Promise<string> {
     if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > (options.orbi ? 20000 : 10000)) throw new ReadError('unsafe_path');
     if (this.children.size >= 2) throw new ReadError('process_limit');
     const env = options.orbi ? { PATH: process.env.PATH, HOME: process.env.HOME, ORBI_CONFIG: options.orbi.configPath }
@@ -192,7 +192,7 @@ export class ReadPorts {
   constructor(private readonly repository: ConfigRepository) {
     this.orbi = new OrbiCli(repository, async (binary, args, orbi) => {
       try {
-        await boundedFile(dirname(binary), binary, true, this.lifetime.signal);
+        binary = await this.checkCli(binary, orbi.deployHome);
         this.assertActive();
         return await this.operations.run(binary, args, 20000, { orbi });
       } catch (error) {
@@ -344,6 +344,24 @@ export class ReadPorts {
     this.assertActive();
     if (endpoint !== 'user' && endpoint !== 'rate_limit') throw new ReadError('unsafe_path');
     return this.operations.run('gh', ['api', endpoint], 10000);
+  }
+  async unitEnvironment(unit: string): Promise<string> {
+    this.assertActive();
+    if (!/^orbi(?:-[A-Za-z0-9_-]{1,80})?@[0-9]+\.service$/.test(unit)) throw new ReadError('unsafe_path');
+    const args = ['--user', 'show', unit, '-p', 'WorkingDirectory', '-p', 'Environment'];
+    return this.operations.run('systemctl', args, 10000, { fixedLocale: true });
+  }
+  // uv installs bin/orbi as a symlink into the deployment's private tool tree.
+  private async checkCli(binary: string, deployHome: string) {
+    const target = await boundedOperation(() => realpath(binary), this.lifetime.signal);
+    await boundedFile(deployHome, target, true, this.lifetime.signal);
+    return target;
+  }
+  async orbiVersion(deployHome: string): Promise<string> {
+    this.assertActive();
+    const binary = await this.checkCli(resolve(deployHome, '.orbi/bin/orbi'), deployHome);
+    this.assertActive();
+    return this.operations.run(binary, ['--version'], 10000, { orbi: { deployHome } });
   }
   // Dedicated host-scoped inventory port: two fixed systemctl argv forms only.
   // It never resolves a deployment/config entry, so a name match can never

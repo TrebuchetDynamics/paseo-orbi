@@ -14,7 +14,7 @@ const demo: DeploymentCatalog['entries'][number] = {
   status: 'available', problems: [], controls: null,
 };
 const family = (association: InventoryGroup['association'], deploymentId: string | null = null): InventoryGroup =>
-  ({ label: 'orbi-demo', kind: 'runner-family', units: [], association, deploymentId });
+  ({ notSetUp: false, label: 'orbi-demo', kind: 'runner-family', units: [], association, deploymentId });
 
 const matched = {
   classification: 'matched',
@@ -24,7 +24,7 @@ const matched = {
 const matchedUnavailable = {
   classification: 'matched-unavailable',
   note: 'Associated deployment is not in the current authorized catalog.',
-  detail: 'Associated deployment is not in the current authorized catalog. Repository detail stays unavailable until the operator restores authorization and reloads.',
+  detail: 'Associated deployment is not in the current authorized catalog. Check orbi.toml and refresh Services.',
 } as const;
 const ambiguous = {
   classification: 'ambiguous',
@@ -117,4 +117,10 @@ describe('the repository association has one owner', () => {
       expect(owner, `client/repository-catalog.ts: owns the association copy`).toContain(sentence);
     }
   });
+});
+
+it('names a missing configuration and its repair after discovery confirms it', () => {
+  const group = { ...family('unmatched'), notSetUp: true };
+  expect(associationOf(group, null, 'confirmed')).toEqual({ classification: 'unmatched',
+    note: 'Not set up: no Orbi config found', detail: 'Restore orbi.toml and refresh Services.' });
 });

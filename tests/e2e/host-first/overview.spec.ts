@@ -1,9 +1,10 @@
+import { writeFile } from 'node:fs/promises';
 import { test, assertReadOnly, openIssue, state as setScenario, theme } from '../fixtures/browser';
 import { start } from '../harness';
 import { hostFirstScreenshots, hostFirstTitles as titles, hostFirstCaptureTitle } from './contract.mjs';
 import {
   openPlugin, openNav, openHome, openServices, pressEnter, configureHost, assertServicesState,
-  captureOverview, hostCalls, expect, type Lease, type OverviewCase,
+  captureOverview, expect, type Lease, type OverviewCase,
 } from './fixtures';
 
 const shots = hostFirstScreenshots as OverviewCase[];
@@ -102,15 +103,15 @@ test(titles[1], async ({ page, lease }) => {
   await pressEnter(page, 'button', 'Show diagnostics');
   await expect(page.getByText(/Unit origin is not verified; this association is display-only\./)).toBeVisible();
   // The authorized association is the only drill-down route.
-  await pressEnter(page, 'button', 'View repository Demo');
+  await pressEnter(page, 'button', 'View repository project');
   await expect(page.getByTestId('plugin-surface-title')).toHaveText('Issues');
   // The drill-down already selects Demo: the heading names the repository that is
   // shown instead of asking again, and the one available repository leaves
   // nothing to switch to.
-  await expect(page.getByText('Issues · Demo (Example/project)', { exact: true })).toBeVisible();
+  await expect(page.getByText('Issues · project (Example/project)', { exact: true })).toBeVisible();
   await expect(page.getByTestId('orbi-label-chip').first()).toBeVisible();
   await expect(page.getByText(/select a repository to browse/)).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Select Demo', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Select project', exact: true })).toHaveCount(0);
   await expect(page.getByText(/host-a synthetic issue 42/).first()).toBeVisible();
   // Keyboard return to Orbi, then the persistent Services navigation.
   await pressEnter(page, 'button', 'Orbi');
@@ -123,37 +124,27 @@ test(titles[2], async ({ page, lease }) => {
   const host = lease.hosts[0];
   await setScenario(host, 'available'); await configureHost(host, 'norepo');
   await openServices(page, host);
-  await expect(page.getByText('No configured deployments.', { exact: true })).toBeVisible();
+  await expect(page.getByText(/No Orbi deployments found on/)).toBeVisible();
   const unclaimed = page.getByTestId('orbi-family-orbi-unclaimed');
-  await expect(unclaimed.getByText('Unlinked', { exact: true })).toBeVisible();
+  await expect(unclaimed.getByText('Not set up: no Orbi config found', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: /^View repository / })).toHaveCount(0);
   await pressEnter(page, 'button', 'Details for orbi-unclaimed');
-  await expect(page.getByText('No repository linked. Issue and run details aren\'t available for this service.', { exact: true })).toBeVisible();
-  await expect(page.getByText(/Discovered on this host only; no configured deployment claims this unit name/)).toHaveCount(0);
+  await expect(page.getByText('Not set up: no Orbi config found', { exact: true })).toBeVisible();
+  await expect(page.getByText(/Restore orbi.toml and refresh Services/)).toHaveCount(0);
   await pressEnter(page, 'button', 'Show diagnostics');
-  await expect(page.getByText(/Discovered on this host only; no configured deployment claims this unit name/)).toBeVisible();
+  await expect(page.getByText(/Restore orbi.toml and refresh Services/)).toBeVisible();
 });
 
 test(titles[3], async ({ page, lease }) => {
-  const isolated = await start({ ...process.env, PASEO_E2E_OUTPUT: `${lease.input.output}/inventory-off` }, 'available', 'host-first', false);
-  lease.hosts.push(...isolated.hosts);
-  try {
-    const host = isolated.hosts[0];
-    await openServices(page, host);
-    await expect(page.getByText('Service check off · activity unknown', { exact: true })).toBeVisible();
-    await pressEnter(page, 'button', 'Set up service access');
-    await expect(page.getByText(/PASEO_ORBI_HOST_INVENTORY=1/)).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Refresh services', exact: true })).toHaveCount(0);
-    // The authorized catalog is independent of the inventory opt-in: Home keeps
-    // its GitHub issue rows and one activated row opens the real issue screen.
-    await openHome(page, host);
-    await openIssue(page, 'home');
-    const calls = await hostCalls(host);
-    expect(calls.some((call: { args: string[] }) => call.args.includes('list-units') || call.args.includes('list-unit-files'))).toBe(false);
-  } finally {
-    lease.hosts.splice(lease.hosts.length - isolated.hosts.length);
-    await isolated.cleanup();
-  }
+  const host = lease.hosts[0];
+  await setScenario(host, 'available'); await configureHost(host, 'norepo');
+  await openServices(page, host);
+  await expect(page.getByText(/No Orbi deployments found on/)).toBeVisible();
+  await writeFile(host.data.configPath, host.data.toml);
+  await pressEnter(page, 'button', 'Refresh services');
+  await expect(page.getByRole('button', { name: 'Details for Example/project' })).toBeVisible();
+  await openNav(page, 'Home');
+  await expect(page.getByRole('button', { name: 'Select project' })).toBeVisible();
 });
 
 test(titles[4], async ({ page, lease }) => {
@@ -162,13 +153,13 @@ test(titles[4], async ({ page, lease }) => {
   await openServices(page, host);
   await pressEnter(page, 'button', 'Details for Example/project');
   await pressEnter(page, 'button', 'Show diagnostics');
-  await pressEnter(page, 'button', 'View repository Demo');
-  await expect(page.getByText('Issues · Demo (Example/project)', { exact: true })).toBeVisible();
+  await pressEnter(page, 'button', 'View repository project');
+  await expect(page.getByText('Issues · project (Example/project)', { exact: true })).toBeVisible();
 });
 
 test(titles[5], async ({ page, lease }) => {
   const host = lease.hosts[0];
-  await configureHost(host, 'available'); await setScenario(host, 'denied');
+  await setScenario(host, 'denied'); await configureHost(host, 'available');
   await openServices(page, host);
   await expect(page.getByText('installed: process_failed', { exact: true })).toBeVisible();
   // Confirmed runtime families survive; a denied source is never an empty host.
@@ -261,7 +252,7 @@ test(titles[8], async ({ page, lease }) => {
   await assertServicesState(page, 'complete');
   await assertReadOnly(page);
   await openNav(page, 'Issues');
-  await expect(page.getByText('Issues · Demo (Example/project)', { exact: true })).toBeVisible();
+  await expect(page.getByText('Issues · project (Example/project)', { exact: true })).toBeVisible();
   await expect(page.getByTestId('orbi-label-chip').first()).toBeVisible();
   await openIssue(page, 'issues');
   await expect(page.getByText('Reported run: 84360d31; reports complete', { exact: true })).toBeVisible();
@@ -271,19 +262,17 @@ test(titles[8], async ({ page, lease }) => {
   lease.hosts.push(...unconfigured.hosts);
   try {
     await openPlugin(page, unconfigured.hosts[0]);
-    await expect(page.getByText('Repositories aren’t linked. Link repositories to see GitHub issues.', { exact: true })).toHaveCount(1);
+    await expect(page.getByText(/No Orbi deployments found on/)).toHaveCount(1);
     await expect(page.getByTestId('orbi-home')).toHaveCount(0);
     await openNav(page, 'Services');
     await expect(page.getByTestId('orbi-host-services')).toBeVisible();
-    await expect(page.getByText('Repositories aren’t linked. Link repositories to see GitHub issues.', { exact: true })).toHaveCount(1);
+    await expect(page.getByText(/No Orbi deployments found on/)).toHaveCount(1);
     // Issues has the same single setup notice and no impossible selector.
     await openNav(page, 'Issues');
-    await expect(page.getByText('Repositories aren’t linked. Link repositories to see GitHub issues.', { exact: true })).toHaveCount(1);
+    await expect(page.getByText(/No Orbi deployments found on/)).toHaveCount(1);
     await expect(page.getByText(/select a repository to browse/)).toHaveCount(0);
-    await expect(page.getByRole('button', { name: 'Select Demo', exact: true })).toHaveCount(0);
-    await expect(page.getByRole('button', { name: 'Setup guide', exact: true })).toHaveCount(1);
-    await pressEnter(page, 'button', 'Setup guide');
-    await expect(page.getByText(/PASEO_ORBI_CONFIG/)).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Select project', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Setup guide' })).toHaveCount(0);
   } finally {
     lease.hosts.splice(lease.hosts.length - unconfigured.hosts.length);
     await unconfigured.cleanup();
@@ -293,8 +282,8 @@ test(titles[8], async ({ page, lease }) => {
 test(hostFirstCaptureTitle, async ({ page, lease, browser }) => {
   const host = lease.hosts[0];
   for (const c of shots.filter(item => item.state !== 'unconfigured')) {
-    await configureHost(host, 'available');
     await setScenario(host, c.scenario);
+    await configureHost(host, 'available');
     await theme(page, host.url, c.theme);
     await page.setViewportSize(c.viewport);
     await openServices(page, host);

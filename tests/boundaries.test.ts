@@ -261,18 +261,13 @@ describe('package_and_registration boundaries', () => {
     const { servicesControl } = await import('../shared/service-control');
     expect(Object.keys((servicesControl.input as unknown as { shape: Record<string, unknown> }).shape).sort())
       .toEqual(['action', 'deploymentId', 'slot']);
-    // Only the validated config derives the exact unit from the approved action,
-    // so a display label, slug or prefix match can never become a target.
-    expect(read('server/config.ts')).toContain("token === '{unit}' ? unit : token");
-    expect(read('server/config.ts')).toContain('controlGrant(id: string, action: ControlAction, slot: number): ControlGrant');
-    expect(read('server/service-control.ts')).not.toContain('{unit}');
+    expect(read('server/config.ts')).toContain('controls: null');
+    expect(read('index.server.ts')).not.toContain('process.env');
+    expect(read('server/config.ts')).not.toContain('process.env');
+    expect(read('server/read-ports.ts')).toContain("['--user', 'show', unit, '-p', 'WorkingDirectory', '-p', 'Environment']");
     // Raw systemctl mutation is never assembled anywhere: the lifecycle command is
     // the operator's, not something this plugin invents.
     for (const file of modules) expect(read(file), file).not.toMatch(/'--user',\s*'(?:start|stop|restart|enable|disable)'/);
-    // The same prohibition is enforced on the operator's grant: a system-manager or
-    // privilege-escalation program is refused as the bound program.
-    expect(read('server/config.ts')).toContain("forbiddenPrograms.has(basename(argv[0]))");
-    expect(read('server/config.ts')).toContain("const forbiddenPrograms = new Set(['systemctl', 'systemd-run', 'env', 'sudo', 'doas', 'pkexec', 'su']);");
   });
 
   it('allows only the four read-only Orbi argv forms through the bounded child runner', () => {
@@ -295,6 +290,8 @@ describe('package_and_registration boundaries', () => {
       'this.operations.run(binary, args, 20000, { orbi })',
       "this.operations.run(command, args, timeoutMs, { includeHttpError: operation.kind === 'gh-api-get' })",
       "this.operations.run('gh', ['api', endpoint], 10000)",
+      "this.operations.run('systemctl', args, 10000, { fixedLocale: true })",
+      "this.operations.run(binary, ['--version'], 10000, { orbi: { deployHome } })",
       "this.operations.run('systemctl', args, timeoutMs, { fixedLocale: true })",
     ]);
     expect(read(port).match(/\bspawn\s*\(/g)).toHaveLength(1);
@@ -363,7 +360,7 @@ describe('documented_phone_services_and_work_review', () => {
   });
   it('keeps the consent gate, the exact candidate pre-checks and the supplementary-simulation rule', () => {
     const { section } = documentedPhoneCases();
-    for (const required of ['npm run test:e2e:typecheck', 'env -u PASEO_ORBI_HOST_INVENTORY npm test', 'PASEO_ORBI_HOST_INVENTORY=1']) {
+    for (const required of ['npm run test:e2e:typecheck', 'npm test', 'discovery']) {
       expect(section, `phone review states ${required}`).toContain(required);
     }
     expect(section, 'a desktop viewport is never phone proof').toContain('never phone proof');

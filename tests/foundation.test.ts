@@ -1,9 +1,9 @@
+import { discover, discoveryHost } from './helpers/discovery';
 import { afterEach, describe, it, expect, vi } from 'vitest';
 import { writeFile, mkdir, symlink, chmod } from 'node:fs/promises';
 import * as filesystem from 'node:fs/promises';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { ConfigRepository } from '../server/config';
 import { ReadPorts, readBytes, boundedFile, FILE_LIMIT } from '../server/read-ports';
 import { deploymentsList, DeploymentCatalog, observationSchema } from '../shared/common';
 import { servicesInventory } from '../shared/services';
@@ -17,8 +17,8 @@ vi.mock('node:fs/promises', { spy: true });
 const cleanups: (() => unknown)[] = [];
 async function setup(profile: FixtureProfile = 'release') { const f = await fixture(profile); cleanups.push(f.cleanup); return f; }
 afterEach(async () => { vi.restoreAllMocks(); vi.useRealTimers(); vi.unstubAllEnvs(); for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
-async function rpc(path?: string) {
-  if (path === undefined) vi.stubEnv('PASEO_ORBI_CONFIG', undefined); else vi.stubEnv('PASEO_ORBI_CONFIG', path);
+async function rpc(...entries: Awaited<ReturnType<typeof fixture>>['entry'][]) {
+  discoveryHost(...entries);
   let handler: (() => unknown) | undefined;
   const cleanup = contribute({ handle: (contract: unknown, callback: () => unknown) => { if (contract === deploymentsList) handler = callback; } } as unknown as PluginServerContext);
   cleanups.push(cleanup);
@@ -30,7 +30,7 @@ async function rpc(path?: string) {
 describe('config_and_compatibility', () => {
   it('rejects_unauthorized_deployment', async () => {
     const f = await setup();
-    const repository = await ConfigRepository.load(f.authorization);
+    const repository = await discover(f.entry);
     const ports = new ReadPorts(repository); cleanups.push(() => ports.dispose());
     expect(() => repository.resolve('unauthorized')).toThrow('deployment_unavailable');
     await expect(ports.status.read('unauthorized')).rejects.toThrow('deployment_unavailable');
@@ -44,45 +44,27 @@ describe('config_and_compatibility', () => {
     const opened = vi.spyOn(filesystem, 'open');
     const stats = vi.spyOn(filesystem, 'stat');
     opened.mockClear(); stats.mockClear();
-    const repository = await ConfigRepository.load(f.authorization);
+    const repository = await discover(f.entry);
     expect(repository.catalog().entries[0].status).toBe('available');
-    const allowed = new Set([f.authorization, f.configPath, f.labelsPath]);
+    const allowed = new Set([f.configPath, f.labelsPath]);
     for (const [path] of opened.mock.calls) expect(allowed.has(String(path))).toBe(true);
     expect(stats.mock.calls.map(([path]) => path)).toEqual([f.repoDir, f.deployHome]);
-    expect(JSON.stringify(await rpc(f.authorization))).not.toMatch(/SECRET_CANARY|publisher-canary|configPath|engineSourcePath|repoDir|deployHome/);
+    expect(JSON.stringify(await rpc(f.entry))).not.toMatch(/SECRET_CANARY|publisher-canary|configPath|engineSourcePath|repoDir|deployHome/);
   });
-  it('deployments.list reports missing and global-invalid configuration without private fields', async () => {
+  it('reports no deployments or a malformed TOML without leaking bytes', async () => {
     expect(await rpc()).toEqual({ state: 'unconfigured', entries: [], problems: [] });
-    const f = await setup();
-    for (const value of ['{SECRET_CANARY', 'null', '{"schema":2,"deployments":[]}']) {
-      await writeFile(f.authorization, value);
-      const catalog = await rpc(f.authorization);
-      expect(catalog.state).toBe('invalid'); expect(catalog.entries).toEqual([]);
-      expect(JSON.stringify(catalog)).not.toContain('SECRET_CANARY');
-    }
-    expect((await ConfigRepository.load('relative/path')).catalog().problems[0].code).toBe('unsafe_path');
-  });
-  it('duplicates, invalid identities and entry caps are global failures', async () => {
-    const f = await setup();
-    for (const entries of [
-      [f.entry, { ...f.entry, repo: 'Other/repo' }],
-      [f.entry, { ...f.entry, id: 'other', repo: 'example/PROJECT' }],
-      [{ ...f.entry, id: '../secret' }], [{ ...f.entry, label: 'x'.repeat(81) }],
-      [{ ...f.entry, label: 'line\nbreak' }], [{ ...f.entry, repo: 'https://github.com/owner/repo' }],
-      Array.from({ length: 17 }, (_, i) => ({ ...f.entry, id: `d${i}`, repo: `Example/repo${i}` })),
-    ]) {
-      await f.save(entries); const catalog = await rpc(f.authorization);
-      expect(catalog.state).toBe('invalid'); expect(catalog.entries).toEqual([]);
-    }
+    const f = await setup(); await writeFile(f.configPath, '{SECRET_CANARY');
+    const catalog = await rpc(f.entry);
+    expect(catalog.entries[0].status).toBe('invalid_config');
+    expect(JSON.stringify(catalog)).not.toContain('SECRET_CANARY');
   });
   it('mixed catalog retains safe identities; rejected entries cannot resolve', async () => {
-    const f = await setup();
-    await f.save([f.entry, { ...f.entry, id: 'other', repo: 'Other/repo', engineSourcePath: join(f.root, 'missing') }]);
-    const catalog = await rpc(f.authorization);
+    const f = await setup(), other = await setup();
+    const repository = await discover(f.entry, { ...other.entry, id: 'other' });
+    const catalog = repository.catalog();
     expect(catalog.entries.map(e => e.status)).toEqual(['available', 'invalid_config']);
     expect(Object.keys(catalog.entries[0]).sort()).toEqual(['adapter', 'controls', 'id', 'label', 'problems', 'repo', 'status']);
     expect(JSON.stringify(catalog)).not.toContain(f.root);
-    const repository = await ConfigRepository.load(f.authorization);
     repository.catalog().entries[0].id = 'tampered';
     expect(repository.catalog().entries[0].id).toBe('demo');
     expect(repository.resolve('demo').id).toBe('demo');
@@ -90,41 +72,34 @@ describe('config_and_compatibility', () => {
   });
   it.each([
     ['repo_dir', 'repo_dir = "/unauthorized"'], ['deploy_home', 'deploy_home = "/unauthorized"'],
-    ['source_repos', 'source_repos = ["Other/repo"]'], ['max_concurrency', 'max_concurrency = 6'],
+    ['source_repos', 'source_repos = ["bad"]'], ['max_concurrency', 'max_concurrency = 6'],
     ['unit_name', 'unit_name = "bad;command"'], ['repo_dir', 'repo_dir = "$HOME/secret"'],
   ])('rejects mismatched TOML %s', async (field, replacement) => {
     const f = await setup(); await writeFile(f.configPath, f.toml.replace(new RegExp(`^${field} = .*`, 'm'), replacement));
-    expect((await rpc(f.authorization)).entries[0]).toMatchObject({ status: 'invalid_config', problems: [{ code: 'config_mismatch' }] });
-  });
-  it('ignores legacy source paths and accepts new adapter names', async () => {
-    const f = await setup();
-    for (const engineSourcePath of [undefined, '/missing', '../unsafe']) {
-      await f.save([{ ...f.entry, engineSourcePath, adapter: 'next' }]);
-      expect((await rpc(f.authorization)).entries[0].status).toBe('available');
-    }
+    expect((await rpc(f.entry)).entries[0]).toMatchObject({ status: 'invalid_config', problems: [{ code: replacement.includes('unauthorized') ? 'read_failed' : 'config_mismatch' }] });
   });
   it('available startup reads only approved files; secrets and fixture bytes remain untouched', async () => {
     const f = await setup();
     await mkdir(join(f.repoDir, '.orbi')); await mkdir(join(f.repoDir, '.git'));
     const secretPaths = ['.orbi/env', '.orbi/providers.json', '.git/HEAD', '.orbi/runner.lock'].map(path => join(f.repoDir, path));
     for (const path of secretPaths) await writeFile(path, 'SECRET_CANARY');
-    const observed = [f.authorization, f.configPath, ...secretPaths, f.labelsPath];
+    const observed = [f.configPath, ...secretPaths, f.labelsPath];
     const before = await Promise.all(observed.map(path => filesystem.readFile(path)));
     const opened = vi.spyOn(filesystem, 'open'); opened.mockClear();
     vi.stubEnv('CANARY_TOKEN', 'ENV_SECRET_CANARY');
-    const catalog = await rpc(f.authorization);
+    const catalog = await rpc(f.entry);
     expect(catalog.entries[0].status).toBe('available');
-    const approved = new Set([f.authorization, f.configPath, f.labelsPath]);
+    const approved = new Set([f.configPath, f.labelsPath]);
     expect(opened.mock.calls).toHaveLength(approved.size);
     for (const [path] of opened.mock.calls) expect(approved.has(String(path))).toBe(true);
     expect(JSON.stringify(catalog)).not.toMatch(/SECRET_CANARY|publisher-canary/);
     expect(await Promise.all(observed.map(path => filesystem.readFile(path)))).toEqual(before);
   });
-  it('server snapshots startup environment; contracts are synchronous JSON-only and transform-free', async () => {
-    const f = await setup(); vi.stubEnv('PASEO_ORBI_CONFIG', f.authorization);
+  it('server discovers at startup; contracts are synchronous JSON-only and transform-free', async () => {
+    const f = await setup(); discoveryHost(f.entry);
     let handler!: () => Promise<unknown>;
     cleanups.push(contribute({ handle: (contract: unknown, h: () => Promise<unknown>) => { if (contract === deploymentsList) handler = h; } } as unknown as PluginServerContext));
-    vi.stubEnv('PASEO_ORBI_CONFIG', '/SECRET_CANARY');
+
     expect(DeploymentCatalog.parse(await handler()).state).toBe('configured');
     expect(() => deploymentsList.input.parse({ path: '/secret' })).toThrow();
     for (const schema of [deploymentsList.input, deploymentsList.output, observationSchema(z.object({ count: z.number() }))]) expect(z.toJSONSchema(schema)).toBeDefined();
@@ -145,7 +120,7 @@ describe('bounded_reads_and_lifecycle', () => {
     const alias = join(f.root, 'alias'); await symlink(f.configPath, alias);
     await expect(readBytes(f.root, alias)).rejects.toThrow('unsafe_path');
     expect(await boundedFile(f.root, path, true)).toMatchObject({ size: FILE_LIMIT + 1 });
-    const ports = new ReadPorts(await ConfigRepository.load(f.authorization)); cleanups.push(() => ports.dispose());
+    const ports = new ReadPorts(await discover(f.entry)); cleanups.push(() => ports.dispose());
     await expect(ports.sessionRange('demo', 42, '22222222', '../env', 0, 10)).rejects.toThrow('unsafe_path');
     await expect(ports.process('demo', { kind: 'shell' } as any)).rejects.toThrow('unsafe_path');
     const pathRoot = join(f.repoDir, '.worktrees/orbi-Example-project-issue-42-22222222/.pi-session');
@@ -184,7 +159,7 @@ describe('bounded_reads_and_lifecycle', () => {
     });
     vi.useFakeTimers();
     let result: DeploymentCatalog | undefined;
-    const loading = ConfigRepository.load(f.authorization).then(repository => { result = repository.catalog(); });
+    const loading = discover(f.entry).then(repository => { result = repository.catalog(); });
     await blocked; await vi.advanceTimersByTimeAsync(10000);
     const atDeadline = result;
     release(); await loading;
@@ -195,7 +170,7 @@ describe('bounded_reads_and_lifecycle', () => {
     vi.spyOn(filesystem, 'stat').mockImplementationOnce(async (...args) => {
       entered(); await new Promise<void>(resolve => { release = resolve; }); return actual.stat(...args);
     });
-    vi.stubEnv('PASEO_ORBI_CONFIG', f.authorization);
+    discoveryHost(f.entry);
     const cleanup = contribute({ handle: () => {} } as unknown as PluginServerContext);
     await blocked;
     const opened = vi.spyOn(filesystem, 'open'); opened.mockClear();
@@ -221,7 +196,7 @@ describe('bounded_reads_and_lifecycle', () => {
   });
   it('disposal aborts pending file reads, closes handles, and clears deadlines', async () => {
     const f = await setup();
-    const ports = new ReadPorts(await ConfigRepository.load(f.authorization)); cleanups.push(() => ports.dispose());
+    const ports = new ReadPorts(await discover(f.entry)); cleanups.push(() => ports.dispose());
     const dir = join(f.repoDir, '.worktrees/orbi-Example-project-issue-42-22222222/.pi-session');
     await mkdir(dir, { recursive: true });
     const path = join(dir, 'one.jsonl'); await writeFile(path, '{}');
@@ -240,7 +215,7 @@ describe('bounded_reads_and_lifecycle', () => {
     const f = await setup(); const bin = join(f.root, 'bin'); await mkdir(bin);
     for (const name of ['systemctl', 'journalctl', 'gh']) { const path = join(bin, name); await writeFile(path, `#!${process.execPath}\n${script}`); await chmod(path, 0o755); }
     vi.stubEnv('PATH', bin);
-    const ports = new ReadPorts(await ConfigRepository.load(f.authorization)); cleanups.push(() => ports.dispose());
+    const ports = new ReadPorts(await discover(f.entry)); cleanups.push(() => ports.dispose());
     return ports;
   }
   it('uses only documented fixed argv; no shell or client endpoint', async () => {
@@ -352,8 +327,8 @@ describe('package_and_registration', () => {
   it('registers five routes; SidebarRow and injected screen navigation open screens; rejected entries are not selectable', async () => {
     vi.useFakeTimers();
     const f = await setup();
-    await f.save([f.entry, { ...f.entry, id: 'rejected', repo: 'Other/repo' }]);
-    const catalog = await rpc(f.authorization);
+    const other = await setup();
+    const catalog = await rpc(f.entry, { ...other.entry, id: 'other' });
     host.readCatalog.mockResolvedValue(catalog);
     const screens: PluginScreenContribution[] = [], sidebar: PluginSidebarItemContribution[] = [];
     const remove = vi.fn(), openScreen = vi.fn();
@@ -370,10 +345,10 @@ describe('package_and_registration', () => {
       const renderer = await render(client, React.createElement(screen.Component, { ...props, params: { deploymentId: 'demo', ...detail } }));
       // A selected available repository is named by the heading, not a prompt;
       // the other catalogs (rejected/empty/invalid) keep the selection prompt.
-      expect(JSON.stringify(renderer.toJSON())).toContain(screen.id === 'fleet' ? 'Needs you' : screen.id === 'services' ? 'Service check off · activity unknown' : detail.issue ? 'Issue #42' : `${title(screen)} · Demo (Example/project)`);
+      expect(JSON.stringify(renderer.toJSON())).toContain(screen.id === 'fleet' ? 'Needs you' : screen.id === 'services' ? 'Service check off · activity unknown' : detail.issue ? 'Issue #42' : `${title(screen)} · project (Example/project)`);
       expect(JSON.stringify(renderer.toJSON())).toContain('config_mismatch');
       const screenText = () => renderer.root.findAllByType('Text' as any).map(node => node.children.join('')).join('\n');
-      if (detail.issue) expect(screenText()).toContain('Demo (Example/project)');
+      if (detail.issue) expect(screenText()).toContain('project (Example/project)');
       // No route repeats the host the Paseo header already names.
       expect(screenText()).not.toContain('Selected host:');
       if (screen.id === 'fleet') {
@@ -382,7 +357,7 @@ describe('package_and_registration', () => {
         expect(screenText()).toMatch(/^Home\nIssues\nServices\n/);
         // The persistent navigation names the surface; no duplicate inner title.
         expect(screenText()).not.toContain('Work · Host A');
-        expect(screenText()).toContain('Repository: Demo (Example/project)');
+        expect(screenText()).toContain('Repository: project (Example/project)');
         expect(screenText()).not.toContain('Host A · Fleet');
         expect(renderer.root.findAllByProps({ accessibilityLabel: 'Services (technical details)' })).toHaveLength(0);
         expect(renderer.root.findAllByProps({ testID: 'orbi-host-services' })).toHaveLength(0);
@@ -393,7 +368,7 @@ describe('package_and_registration', () => {
         expect(renderer.root.findAll(node => node.props.accessibilityLabel === 'Open Issues')).toHaveLength(1);
         await act(async () => renderer.root.findByProps({ accessibilityLabel: 'Open Issues' }).props.onPress());
         expect(openScreen).toHaveBeenCalledWith({ screenId: 'issues', params: { deploymentId: 'demo' } });
-        expect(renderer.root.findAll(node => node.props.accessibilityLabel?.startsWith('Select '))).toHaveLength(0);
+        expect(renderer.root.findAllByProps({ accessibilityLabel: 'Select project' })).toHaveLength(1);
       } else if (screen.id === 'services') {
         // Services is host-scoped: no repository selector and no repository read.
         expect(screenText()).toContain('Services · Host A');
@@ -460,10 +435,11 @@ describe('package_and_registration', () => {
     cleanups.push(stop);
     const features = [host.readFleet, host.readIssues, host.readIssue, host.readRuns, host.readRun, host.readBlockers, host.readBlocker];
     for (const read of features) read.mockClear();
-    const f = await setup(); await writeFile(f.authorization, '{SECRET_CANARY');
-    const invalid = await rpc(f.authorization), unconfigured = await rpc();
-    await f.save([]); const empty = await rpc(f.authorization);
-    await f.save([{ ...f.entry, repo: 'Other/repo' }]); const rejected = await rpc(f.authorization);
+    const f = await setup();
+    const unconfigured = await rpc();
+    const invalid = DeploymentCatalog.parse({state: 'invalid', entries: [], problems: [{source: 'systemd', code: 'process_failed'}]});
+    const empty = DeploymentCatalog.parse({state: 'configured', entries: [], problems: []});
+    const rejected = await rpc({ ...f.entry, id: 'other' });
     const catalogs = [unconfigured, invalid, empty, rejected];
     const setupLabel = (catalog: DeploymentCatalog) => catalog.state === 'unconfigured' || catalog.state === 'invalid';
     for (const catalog of catalogs) for (const screen of screens) {
@@ -476,29 +452,9 @@ describe('package_and_registration', () => {
       expect(renderer.root.findAllByProps({ testID: 'orbi-navigation' })).toHaveLength(1);
       expect(renderer.root.findAllByProps({ accessibilityLabel: 'Orbi setup' })).toHaveLength(setupLabel(catalog) ? 1 : 0);
       if (setupLabel(catalog)) {
-        const guide = renderer.root.findByProps({ accessibilityLabel: 'Setup guide' });
-        expect(guide.props).toMatchObject({ accessibilityRole: 'button', accessibilityState: { expanded: false } });
-        expect(guide.props.style({ pressed: false })).toMatchObject({ minHeight: 44 });
-        if (catalog.state === 'unconfigured') expect(json()).not.toContain('PASEO_ORBI_CONFIG');
-        await act(async () => guide.props.onPress());
-        expect(json()).toContain('PASEO_ORBI_CONFIG'); expect(json()).toContain('explicitly reload');
-        expect(json()).toContain('does not configure authorization');
-        // The guide is instructions only: it never saves settings or discovers authority.
-        const setupText = () => renderer.root.findByProps({ accessibilityLabel: 'Repository setup guide' })
-          .findAllByType('Text' as any).map(node => node.children.join('')).join('\n');
-        expect(setupText()).toContain('Host service inventory is independent');
-        expect(setupText()).not.toMatch(/\bSave\b|auto-?discover|Discover repositories/);
-        if (catalog.state === 'unconfigured') {
-          // Runs names its own capability in the one shared notice; every other
-          // route keeps the issue copy and never shows both.
-          expect(json()).toContain(screen.id === 'runs'
-            ? 'Link a repository to see its runs.'
-            : 'Repositories aren’t linked. Link repositories to see GitHub issues.');
-          if (screen.id === 'runs') expect(json()).not.toContain('Repositories aren’t linked.');
-          // A confirmed unconfigured catalog is not a read failure: rereading startup
-          // configuration cannot repair it, so no catalog Refresh is offered.
-          expect(renderer.root.findAllByProps({ accessibilityLabel: 'Refresh' })).toHaveLength(0);
-        } else {
+        expect(renderer.root.findAllByProps({ accessibilityLabel: 'Setup guide' })).toHaveLength(0);
+        if (catalog.state === 'unconfigured') expect(json()).toContain('No Orbi deployments found on');
+        else {
           expect(json()).toContain('Issue reads are unavailable');
           expect(json()).toContain('the configured repository catalog is invalid');
         }
@@ -537,7 +493,7 @@ describe('package_and_registration', () => {
         { source: 'runtime', state: 'complete', observedAt: '2026-11-14T23:00:00.000Z', problems: [] },
         { source: 'installed', state: 'complete', observedAt: '2026-11-14T23:00:00.000Z', problems: [] },
       ],
-      problems: [], groups: [{ label: 'orbi-demo', kind: 'runner-family', association: 'matched', deploymentId: 'demo', units: [] }],
+      problems: [], groups: [{ notSetUp: false, label: 'orbi-demo', kind: 'runner-family', association: 'matched', deploymentId: 'demo', units: [] }],
     }));
     host.readCatalog.mockReset().mockResolvedValue(unconfigured);
     const inventoryRenderer = await render(queryClient(), React.createElement(screens[1].Component, { ...props, params: { deploymentId: 'demo' } }));
@@ -545,7 +501,7 @@ describe('package_and_registration', () => {
     expect(inventoryRenderer.root.findAllByProps({ testID: 'orbi-navigation' })).toHaveLength(1);
     expect(inventoryRenderer.root.findAll(node => node.props.accessibilityLabel?.startsWith('View repository'))).toHaveLength(0);
     // One explanation above the rows replaces the repeated Unlinked badge.
-    expect(JSON.stringify(inventoryRenderer.toJSON())).toContain('Repositories aren’t linked. Link repositories to see GitHub issues.');
+    expect(JSON.stringify(inventoryRenderer.toJSON())).toContain('No Orbi deployments found on');
     expect(JSON.stringify(inventoryRenderer.toJSON())).not.toContain('Unlinked');
     await act(async () => inventoryRenderer.root.findByProps({ accessibilityLabel: 'Details for orbi-demo' }).props.onPress());
     expect(JSON.stringify(inventoryRenderer.toJSON())).toContain('not in the current authorized catalog');

@@ -1,8 +1,8 @@
+import { discover } from './helpers/discovery';
 import { afterEach, describe, it, expect } from 'vitest';
 import { rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { contractFacts } from '../server/contract-facts';
-import { ConfigRepository } from '../server/config';
 import { fixture } from './helpers/fixtures';
 
 const cleanups: (() => unknown)[] = [];
@@ -13,9 +13,8 @@ describe('public label contract', () => {
   it('admits a deployment with only public labels, without an engine checkout', async () => {
     const f = await setup();
     await rm(f.source, { recursive: true });
-    await f.save([{ ...f.entry, adapter: 'next', engineSourcePath: undefined }]);
     expect(await contractFacts(f.root)).toMatchObject({ ok: true, facts: expect.arrayContaining(['label queue=ai-ready', 'reserved bug=bug']) });
-    expect((await ConfigRepository.load(f.authorization)).catalog().entries[0].status).toBe('available');
+    expect((await discover(f.entry)).catalog().entries[0].status).toBe('available');
   });
 
   it.each([
@@ -28,7 +27,7 @@ describe('public label contract', () => {
     const f = await setup();
     if (text === null) await rm(f.labelsPath); else await writeFile(f.labelsPath, text);
     expect(await contractFacts(f.root)).toMatchObject({ ok: false, reason });
-    const config = await ConfigRepository.load(f.authorization);
+    const config = await discover(f.entry);
     expect(config.catalog().entries[0].status).toBe('invalid_config');
     expect(() => config.resolve('demo')).toThrow('deployment_unavailable');
   });

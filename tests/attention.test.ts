@@ -1,3 +1,4 @@
+import { discoveryHost } from './helpers/discovery';
 import type { PluginServerContext } from '@getpaseo/plugin/server';
 import { afterEach, expect, it, vi } from 'vitest';
 import contribute from '../index.server';
@@ -26,7 +27,7 @@ afterEach(async () => {
 });
 async function setup(rows: ReturnType<typeof issue>[], comments: Record<number, unknown[]> = {}) {
   const f = await fixture(); cleanups.push(f.cleanup);
-  vi.stubEnv('PASEO_ORBI_CONFIG', f.authorization);
+  discoveryHost(f.entry);
   const handlers = new Map<unknown, (input: unknown) => Promise<unknown>>();
   cleanups.push(contribute({ handle: (contract: unknown, handler: (input: unknown) => Promise<unknown>) => {
     handlers.set(contract, handler);

@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, menu, cli, type Lease, type LeaseHost } from '../fixtures/browser';
 import { provenance, pngSize, sha256 } from '../evidence.mjs';
@@ -38,12 +38,9 @@ export async function openServices(page: Page, host: LeaseHost) {
   await expect(page.getByTestId('orbi-services-heading')).toBeVisible();
 }
 
-// Startup-only inventory authorization is separate from the authorized catalog:
-// removing/emptying the config never toggles inventory, and inventory never
-// grants repository detail.
 export async function configureHost(host: LeaseHost, kind: 'available' | 'norepo' | 'new-adapter') {
-  await writeFile(host.data.authorization, JSON.stringify({ schema: 1, deployments: kind === 'norepo' ? []
-    : [{ ...(host.data.entry as Record<string, unknown>), ...(kind === 'new-adapter' ? { adapter: 'next', engineSourcePath: undefined } : {}) }] }));
+  if (kind === 'norepo') await rm(host.data.configPath, { force: true });
+  else await writeFile(host.data.configPath, host.data.toml);
   await cli(host, 'reload', 'paseo-orbi');
 }
 
@@ -56,10 +53,7 @@ export async function assertServicesState(page: Page, state: 'complete' | 'parti
     await expect(page.getByText('Partial · units may be missing.', { exact: true })).toBeVisible();
     await expect(page.getByText('installed: process_failed', { exact: true })).toBeVisible();
   } else {
-    // One notice with an instructions-only guide; no repository authority.
-    await expect(page.getByText('Repositories aren’t linked. Link repositories to see GitHub issues.', { exact: true })).toBeVisible();
-    await pressEnter(page, 'button', 'Setup guide');
-    await expect(page.getByText(/PASEO_ORBI_CONFIG/)).toBeVisible();
+    await expect(page.getByText(/No Orbi deployments found on/)).toBeVisible();
   }
   // No state may claim confirmed absence without a current complete empty read.
   await expect(page.getByText('No Orbi units found.', { exact: true })).toHaveCount(0);

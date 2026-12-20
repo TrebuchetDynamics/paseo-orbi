@@ -36,14 +36,14 @@ export function Sidebar({ currentScreen, openScreen }: PluginSidebarItemProps) {
 export function Shell({ route, openScreen, ...props }: PluginScreenProps & {
   route: string; openScreen: PluginClientContext['openScreen'];
 }) {
-  const [guideOpen, setGuideOpen] = useState(false);
+  const manual = useRef(false);
   const [selectedService, setSelectedService] = useState<string | null>(null);
   // The list keeps its own scroll offset: Back from a diagnostic view returns to
   // the same place instead of jumping to the top of the Services screen.
   const listOffset = useRef(0);
   const restoreList = useRef(false);
   const scroller = useRef<ScrollView>(null);
-  useEffect(() => { setSelectedService(null); setGuideOpen(false); }, [props.host.id]);
+  useEffect(() => { setSelectedService(null); }, [props.host.id]);
   useEffect(() => {
     if (!restoreList.current || selectedService !== null) return;
     restoreList.current = false;
@@ -57,7 +57,9 @@ export function Shell({ route, openScreen, ...props }: PluginScreenProps & {
   const query = useObservationQuery<DeploymentCatalog>({
     hostId: props.host.id, deploymentId: 'catalog', selector: 'deployments.list', foreground, connected,
     read: async (): Promise<Observation<DeploymentCatalog>> => {
-      const catalog = await list({});
+      const input = manual.current ? { manualRefresh: true } : {};
+      manual.current = false;
+      const catalog = await list(input);
       const now = new Date().toISOString();
       // This envelope records transport freshness only, not deployment health or setup success.
       return { state: 'available', observedAt: now, lastSuccessfulAt: now, data: catalog, problems: catalog.problems };
@@ -68,23 +70,19 @@ export function Shell({ route, openScreen, ...props }: PluginScreenProps & {
   const inventory = useHostServicesQuery({ hostId: props.host.id, connected: connected && (home || route === 'services'), foreground });
   const text = { color: props.theme.colors.foreground };
   const catalog = query.observation?.data;
-  // One projection of the confirmed unconfigured state: no repeated Unlinked badge
-  // on the Services rows, one explanation above them, and no catalog Refresh
-  // because rereading startup configuration cannot configure authorization. A real
-  // read failure (including one that retained previous data) keeps the retry.
+  const refreshHost = async () => {
+    if (!query.canRefresh) return;
+    manual.current = true;
+    await query.refresh();
+    await inventory.refresh();
+  };
   const catalogReadFailed = query.observation?.problems.some(problem => problem.code === 'refresh_failed') ?? false;
   const unconfiguredCatalog = catalog?.state === 'unconfigured' && !catalogReadFailed;
-  // The one shared setup/repair notice names what this route can do: Runs points
-  // at linking a repository for its runs, every other route keeps the issue copy.
-  const unconfiguredNotice = route === 'runs'
-    ? 'Link a repository to see its runs.'
-    : 'Repositories aren’t linked. Link repositories to see GitHub issues.';
+  const unconfiguredNotice = `No Orbi deployments found on ${props.host.label}.`;
   // A catalog that was actually read (configured, or confirmed unconfigured)
   // confirms this host's repository associations; a failed, invalid or loading
   // catalog cannot.
   const catalogConfirmed = !catalogReadFailed && (catalog?.state === 'configured' || unconfiguredCatalog);
-  // The service details view owns its own facts: the shared repository notice and
-  // Setup guide are suppressed there, and stay on every other screen.
   const serviceDetail = route === 'services' && selectedService !== null;
   const selectableEntries = catalog?.entries.filter(entry => entry.status === 'available') ?? [];
   // Home can fall back to the first available repository, but never retarget a stale detail link.
@@ -126,25 +124,19 @@ export function Shell({ route, openScreen, ...props }: PluginScreenProps & {
           ? 'Catalog read failed. Reconnect the selected host or ask the operator to check the plugin, then Refresh.'
           : unconfiguredCatalog
             ? unconfiguredNotice
-            : 'Issue reads are unavailable: the configured repository catalog is invalid. Ask the operator to repair the authorized JSON file provided through PASEO_ORBI_CONFIG and explicitly reload this plugin.'}</Text>
-      <ActionButton label="Setup guide" accessibilityName="Setup guide" expanded={guideOpen} theme={props.theme}
-        onPress={() => setGuideOpen(value => !value)} />
-      {guideOpen && <View accessibilityLabel="Repository setup guide" style={{ gap: 8 }}>
-        <Text style={text}>Repositories come from an authorized JSON file the operator provides through PASEO_ORBI_CONFIG at plugin startup. The operator must provide or repair that file, then explicitly reload this plugin.</Text>
-        <Text style={text}>The Setup guide only explains that operator procedure: it does not configure authorization, apply settings, discover repositories or reload the plugin. Host service inventory is independent, so Services still shows discovered Orbi units without a repository catalog.</Text>
-      </View>}
+            : 'Issue reads are unavailable: the configured repository catalog is invalid. Check the user services and orbi.toml, then Refresh.'}</Text>
       {(catalogReadFailed || !catalog || catalog.state === 'invalid') && <ActionButton label={query.refreshing ? 'Refreshing' : 'Refresh'} accessibilityName="Refresh"
-        disabled={!query.canRefresh} busy={query.refreshing} theme={props.theme} onPress={() => { void query.refresh(); }} />}
+        disabled={!query.canRefresh} busy={query.refreshing} theme={props.theme} onPress={() => { void refreshHost(); }} />}
     </View>}
     {/* The configured-catalog listing and its repair instruction are repository facts
         about this host, not about the one service a detail view opened: another
         repository's rejection stays on every list route and never leads a detail. */}
     {!serviceDetail && catalog?.state === 'configured' && <>
       {catalog.entries.length === 0 && <Text style={text}>No configured deployments.</Text>}
-      {catalog.entries.filter(entry => entry.status !== 'available').map(entry => <View key={entry.id}>
+      {catalog.entries.filter(entry => entry.status !== 'available').map((entry, index) => <View key={`${entry.id}:${index}`}>
         <Text style={text}>{entry.label} ({entry.repo}): {entry.status}</Text>
         {entry.problems.map((p, i) => <Text key={i} style={text}>{p.source}: {p.code}</Text>)}
-        <Text style={text}>Ask the operator to repair the authorized configuration and reload this plugin.</Text>
+        <Text style={text}>Check orbi.toml and labels, then Refresh.</Text>
       </View>)}
     </>}
   </View>;
@@ -155,7 +147,7 @@ export function Shell({ route, openScreen, ...props }: PluginScreenProps & {
       {navigation.map(next => <ActionButton key={next} label={title(next)} accessibilityName={`Open ${title(next)}`} selected={home ? next === 'fleet' : route === next}
         theme={props.theme} onPress={() => openScreen(target(next))} />)}
     </View>
-    {selectableEntries.length > 1 && <View testID="orbi-repositories" style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+    {route !== 'services' && (selectableEntries.length > 1 || (route === 'fleet' && selectableEntries.length === 1)) && <View testID="orbi-repositories" style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
       {selectableEntries.map(entry => <ActionButton key={entry.id} label={`${entry.label} (${entry.repo})`}
         accessibilityName={`Select ${entry.label}`} selected={entry.id === selectedDeployment?.id} theme={props.theme}
         onPress={() => openScreen({ screenId: route, params: { deploymentId: entry.id } })} />)}
@@ -165,11 +157,11 @@ export function Shell({ route, openScreen, ...props }: PluginScreenProps & {
       hostId={props.host.id} hostLabel={props.host.label} connected={connected} foreground={foreground}
       theme={props.theme} compact={props.layout.compact}
       entries={catalog?.entries ?? null} catalogUnconfigured={unconfiguredCatalog} catalogEvidence={catalogEvidence}
-      openScreen={openScreen} query={inventory} selected={selectedService} repositoryBlock={repositoryBlock}
+      openScreen={openScreen} query={inventory} refreshHost={refreshHost} selected={selectedService} repositoryBlock={repositoryBlock}
       onSelect={label => setSelectedService(label)}
       onBack={() => { restoreList.current = true; setSelectedService(null); }} />
       : home ? selectedDeployment && <Home key={featureKey} theme={props.theme} hostId={props.host.id} selected={selectedDeployment}
-          connected={connected} foreground={foreground} inventory={inventory.observation} openScreen={openScreen} />
+          connected={connected} foreground={foreground} inventory={inventory.observation} refreshHost={refreshHost} openScreen={openScreen} />
         : selectedDeployment && <View testID="orbi-issues" style={{ gap: 12 }}>
           {requestedIssue !== null
             ? <IssueDetail key={`${featureKey}:${requestedIssue}:${runId ?? ''}`} issue={requestedIssue} runId={runId} deploymentLabel={selectedDeployment.label} deploymentId={selectedDeployment.id} repo={selectedDeployment.repo} hostId={props.host.id} connected={connected} foreground={foreground} theme={props.theme} openScreen={openScreen} />

@@ -21,7 +21,7 @@ export const hostFirstTitles = [
   'Services: failed timer beside running service and starting/active-exited are distinguishable without color',
   'Services: unique repository drill-down and keyboard-only diagnostics with Back',
   'Services: no configured repository keeps discovered families unlinked and refuses detail',
-  'Services: inventory off keeps the authorized repository reachable',
+  'Services: manual refresh links a restored deployment without reload',
   'Services: new adapter without a source checkout permits repository detail',
   'Services: partial denied read stays visible and is never published as empty',
   'Services: same-label host switch shows the selected host without stale carryover',

@@ -84,12 +84,12 @@ One worker owns shared host lifecycle. Two fresh homes and reserved loopback por
 
 - `PASEO_HOME=<owned-home>` and `PASEO_LISTEN=127.0.0.1:<owned-port>`;
 - `PASEO_WEB_UI_ENABLED=true`, `PASEO_RELAY_ENABLED=false`;
-- only generated `PASEO_ORBI_CONFIG`, except the independently isolated unconfigured startup;
+- generated systemd and TOML discovery fixtures, except the independently isolated unconfigured startup;
 - version-1 config with `daemon.listen`, `daemon.relay.enabled=false`, `features.webUi.enabled=true`, disabled MCP/browser-tools/usage/voice/dictation/terminal hooks and agent auto-resume/metadata providers, and consent-gated root `pluginsEnabled=true`.
 
 Startup preserves HTTP health at `/api/health` and listener-ownership checks, then requires a valid **unfiltered** `plugin ls --json` RPC response before installation. HTTP health alone is unconditional in the pinned runtime and does not prove WebSocket readiness. Only the explicit owned endpoint’s known `Unexpected server response: 503` upgrade rejection is retried, using the same 60-second startup deadline and remaining-time-capped CLI attempts; other errors fail immediately. Installation is attempted exactly once, never automatically retried after an ambiguous result. The installed candidate must then reach status `running` within that same budget. Install uses absolute pinned CLI `--host tcp://127.0.0.1:<owned-port> plugin install <archived-candidate> --id paseo-orbi`. Every subsequent command names that owned host. The unconfigured screenshot needs absent startup authorization, not a missing file (which is invalid configuration): it uses another **fresh independent pair**, then disposes it, never restarts/reuses an existing home/port. Generated files remain below owned temporary roots. No system service manager, user daemon or agent is controlled.
 
-Synthetic telemetry is below the real adapters: the existing `release.json.gz`/`installed.json.gz`, generated authorization/TOML/health/session files, and gh/systemctl/journalctl stand-ins. Stand-ins use the same acknowledged pre-entry protocol as other children; their call log is advisory telemetry, not ownership authority. They allow only fixed GET/show/journal reads and fail every unknown operation without forwarding. Paseo actually compiles/loads the candidate, transports RPC, and renders the real sidebar/screens/themes/host controls. No replacement RPC, alternate plugin or RN Web gallery is used. Browser contexts are fresh and external HTTP/WebSocket destinations are rejected. Network/profiles/providers are not seeded.
+Synthetic telemetry is below the real adapters: the existing `release.json.gz`/`installed.json.gz`, generated TOML/health/session files, and gh/systemctl/journalctl stand-ins. Stand-ins use the same acknowledged pre-entry protocol as other children; their call log is advisory telemetry, not ownership authority. They allow only fixed GET/show/journal reads and fail every unknown operation without forwarding. Paseo actually compiles/loads the candidate, transports RPC, and renders the real sidebar/screens/themes/host controls. No replacement RPC, alternate plugin or RN Web gallery is used. Browser contexts are fresh and external HTTP/WebSocket destinations are rejected. Network/profiles/providers are not seeded.
 
 ## Inventory and timing
 
@@ -250,7 +250,7 @@ The lane requires **all** of: an owner comment on issue #32 recording separate c
 
 ### Synthetic inventory boundary
 
-The redesign stand-in accepts exactly the two fixed `systemctl` argv forms issued by `server/read-ports.ts` `hostInventory()` — `--user list-units --all --type=service,timer --plain --no-legend --no-pager --full 'orbi*.service' 'orbi*.timer'` and `--user list-unit-files --type=service,timer --no-legend --no-pager --full 'orbi*.service' 'orbi*.timer'` — plus the unchanged #12 `show`/`journalctl`/`gh` reads. Any other argv exits 64 with `Fixture command refused: unrecognized read operation`; nothing is executed, forwarded or resolved from the real binary, and the fixture module imports no process-spawning capability. The delegation seam added to the shared stand-in only suppresses its own entry when the redesign entry sets `ORBI_E2E_DELEGATED`; #12 never sets it, so that fixture's allowed/refused argv set is unchanged. Delegated reads resolve the unchanged #12 tool at `<root>/fixtures/tool.mjs`: `installStandin` writes that file only for host-first hosts, and the executed proof runs the same layout, so a shim whose delegation cannot resolve fails the fixture gate instead of a journey. `PASEO_ORBI_HOST_INVENTORY=1` is added only to the two redesign fixture daemon environments, is startup-only, and is asserted absent from every #12 host. Two synthetic hosts share an identical family label but different slot facts so a host switch cannot carry rows across; no real service inventory, personal host or real `systemctl` call is involved.
+The stand-ins accept the two fixed inventory list forms, exact `show` properties for discovery and status, and the bounded `journalctl` and `gh` reads. Unknown argv exits 64 and never reaches a live tool. Two synthetic hosts share an identical family label but different slot facts so a host switch cannot carry rows across; no real service inventory, personal host or real `systemctl` call is involved.
 
 ### Journeys (automated assertions, all NOT_RUN)
 
@@ -260,7 +260,7 @@ The redesign stand-in accepts exactly the two fixed `systemctl` argv forms issue
 | unique repository drill-down, keyboard diagnostics and return | running family with `View repository` | `Matches configured deployment … by unit name` (display-only) | Issues for the authorized repository; Back restores the Services list | NOT_RUN |
 | no configured repository | discovered family, `Unlinked`; one notice and `Setup guide` | `Discovered on this host only …` | no repository detail offered | NOT_RUN |
 | Home and unlinked setup | Needs you and Running now start above the fold at 375×667 | fixture issues and slot, one setup notice without authorization | Home / Issues / Services and Issue #42 | NOT_RUN |
-| inventory off with authorized repository | `Service check off · activity unknown` | no observation claimed | setup copy names `PASEO_ORBI_HOST_INVENTORY=1`; catalog still navigable | NOT_RUN |
+| automatic discovery | Services: Current | synthetic user units | repository navigable | NOT_RUN |
 | new adapter, no checkout | matched family | repository available | open repository detail | NOT_RUN |
 | partial/denied read | confirmed runtime families only | `Partial · units may be missing.` + `installed: process_failed` | refresh/repair, never a zero count | NOT_RUN |
 | same-label host switch | selected host's slots | identical labels, host identity decides | no stale carryover | NOT_RUN |
@@ -326,7 +326,7 @@ Exclusions: no modification of historical PR #22 or reuse of failed output/old S
 The review needs all of:
 
 - an owner comment that names the phone (model and OS build), the disposable test host and catalog, and the exact committed candidate (40-lowercase-hex SHA) to install, and that approves synthetic repository and service evidence, on-device capture, redaction and removal;
-- a source-bound disposable host running that candidate with `PASEO_ORBI_HOST_INVENTORY=1` at startup, a synthetic catalog and synthetic service families, and the operator control grant only if Start/Stop/Restart is meant to be reviewed;
+- a source-bound disposable host running that candidate with discovery from synthetic service families and TOML;
 - the recorded phone facts for every case: candidate SHA, daemon and app version, phone model and OS, CSS viewport width×height and device pixel ratio, the Paseo app browser engine, the theme and the system text scale.
 
 A URL, CLI flag, bot comment, green offline suite or author identity is not technical proof of consent; the execution owner must read and verify the recorded instruction. Missing consent or prerequisite keeps every case NOT_RUN, never PASS. Issue #91 excludes production grant or catalog changes, worker control, real service mutations and public screenshots without consent: never use a real host, real repository telemetry or the operator's own phone as this fixture.
@@ -337,7 +337,7 @@ Before any phone step, on the exact committed candidate and the documented basel
 
 ```sh
 timeout 60 npm run test:e2e:typecheck
-timeout 240 env -u PASEO_ORBI_HOST_INVENTORY npm test
+timeout 240 npm test
 ```
 
 Both must exit 0. A nonzero exit stops the review with that command's own output: repair the candidate or pin a new committed SHA and rerun, and never record a phone case against an unverified revision. A local host whose Node differs (for example 26.8.2) can show harness-only failures from the Node 22.19.0 process-registration lanes, such as `Process registration requires Linux Node 22.19.0 with process.execve; no spawn fallback`; the PR's GitHub Actions checks are the test authority, and neither a green local suite nor a green CI run is a phone result.
@@ -369,7 +369,7 @@ Publish only approved redacted captures: no tokens, private repository names, re
 
 | Gate | Result | Missing input or note |
 | --- | --- | --- |
-| Offline pre-checks on the exact candidate (`npm run test:e2e:typecheck`, `env -u PASEO_ORBI_HOST_INVENTORY npm test`) | delivered through the repository's own commands | the PR's GitHub Actions checks are the authority; no phone case follows from them |
+| Offline pre-checks on the exact candidate (`npm run test:e2e:typecheck`, `npm test`) | delivered through the repository's own commands | the PR's GitHub Actions checks are the authority; no phone case follows from them |
 | Owner consent naming phone, test host and catalog, candidate, capture handling and cleanup | NOT_RUN | no recorded owner instruction |
 | Candidate installed on the named phone and disposable host with synthetic evidence | NOT_RUN | no authorized installation, fixture or capture approval |
 | The 12 phone cases above | NOT_RUN | captured 0, inspected 0 |
