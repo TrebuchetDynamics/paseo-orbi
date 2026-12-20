@@ -414,15 +414,14 @@ describe('host_inventory_port', () => {
     await expect(ports.hostInventory('shell' as never)).rejects.toThrow('unsafe_path');
   });
 
-  it('bounds two children, times out and reaps on disposal', async () => {
+  it('bounds four children, times out and reaps on disposal', async () => {
     const ports = await portFixture('setInterval(()=>{},1000)');
     vi.useFakeTimers();
-    const first = ports.hostInventory('runtime');
-    const second = ports.hostInventory('installed');
-    const timedOut = Promise.all([expect(first).rejects.toThrow('process_timeout'), expect(second).rejects.toThrow('process_timeout')]);
-    await expect(ports.hostInventory('runtime')).rejects.toThrow('process_limit');
+    const running = Array.from({ length: 4 }, () => ports.hostInventory('runtime'));
+    const checks = running.map(read => expect(read).rejects.toThrow('process_timeout'));
+    const queued = expect(ports.hostInventory('runtime')).rejects.toThrow('process_limit');
     await vi.advanceTimersByTimeAsync(10000);
-    await timedOut;
+    await Promise.all([...checks, queued]);
     const pending = ports.hostInventory('runtime');
     const disposed = expect(pending).rejects.toThrow('disposed');
     await ports.dispose();

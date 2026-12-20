@@ -146,19 +146,50 @@ function environmentFile(bytes: Buffer) {
 }
 
 // Shared bounded child execution for every fixed operation: no shell, stdin
-// ignored, at most two concurrent children, 10 seconds (20 for Orbi) and
+// ignored, at most four concurrent children, 10 seconds (20 for Orbi) and
 // 1 MiB combined stdout/stderr. Timeout and disposal kill each child's own
 // process group (helpers can inherit the output pipes), then reap the child.
+type Waiter = { start(): void; dispose(): void };
 class ChildOperations {
+  private readonly manual: Waiter[] = [];
+  private readonly background: Waiter[] = [];
+  private active = 0;
+  private disposed = false;
+
+  private wait(timeoutMs: number, priority = false) {
+    const queue = priority ? this.manual : this.background;
+    return new Promise<void>((resolve, reject) => {
+      const waiter = {
+        start() { clearTimeout(timer); resolve(); },
+        dispose() { clearTimeout(timer); reject(new ReadError('disposed')); },
+      };
+      const timer = setTimeout(() => {
+        queue.splice(queue.indexOf(waiter), 1);
+        reject(new ReadError('process_limit'));
+      }, Math.min(15000, timeoutMs));
+      queue.push(waiter);
+    });
+  }
+
   constructor(private readonly children: Map<ChildProcess, () => Promise<void>>) {}
-  async run(command: string, args: string[], timeoutMs: number, options: { github?: boolean; githubWrite?: boolean; includeHttpError?: boolean; fixedLocale?: boolean; orbi?: Pick<ValidatedDeployment, 'deployHome'> & { configPath?: string } } = {}): Promise<string> {
+  async run(command: string, args: string[], timeoutMs: number, options: { priority?: boolean; deadline?: boolean; github?: boolean; githubWrite?: boolean; includeHttpError?: boolean; fixedLocale?: boolean; orbi?: Pick<ValidatedDeployment, 'deployHome'> & { configPath?: string } } = {}): Promise<string> {
     if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > (options.orbi ? 20000 : 10000)) throw new ReadError('unsafe_path');
-    if (this.children.size >= 2) throw new ReadError('process_limit');
     const { githubWrite } = options;
     const env = command === 'git' ? { PATH: process.env.PATH, HOME: process.env.HOME, GIT_CEILING_DIRECTORIES: dirname(args[1]) }
       : githubWrite || options.github ? { ...process.env, GH_HOST: 'github.com' } : options.orbi ? { PATH: process.env.PATH, HOME: process.env.HOME, ORBI_CONFIG: options.orbi.configPath }
       : options.fixedLocale ? { ...process.env, LC_ALL: 'C', LANG: 'C', SYSTEMD_COLORS: '0' } : process.env;
-    return new Promise((resolveResult, reject) => {
+    if (this.disposed) throw new ReadError('disposed');
+    if (this.active >= 4) {
+      const queuedAt = Date.now();
+      await this.wait(timeoutMs, options.priority);
+      // Inventory and GitHub pass a remaining budget, not a fresh child timeout.
+      const elapsed = Math.max(0, Date.now() - queuedAt);
+      if (elapsed >= Math.min(timeoutMs, 15000)) timeoutMs = 0;
+      else if (options.deadline) timeoutMs -= elapsed;
+    } else this.active++;
+    return new Promise<string>((resolveResult, reject) => {
+      if (this.disposed) throw new ReadError('disposed');
+      if (timeoutMs <= 0) throw new ReadError('process_limit');
       const account = command === 'gh' && (args[1] === 'user' || args[1] === 'rate_limit');
       const spawnError = (error: unknown) => account && (error as NodeJS.ErrnoException)?.code === 'ENOENT'
         ? new GithubAccountError('not_installed') : new ReadError('process_failed');
@@ -215,9 +246,18 @@ class ChildOperations {
         else if ((options.orbi || account || githubWrite) && !failure) stderr.push(chunk);
       };
       child.stdout!.on('data', collect(true)); child.stderr!.on('data', collect(false));
+    }).finally(() => {
+      // Transfer the reserved slot before a new arrival can take it.
+      const next = this.manual.shift() ?? this.background.shift();
+      if (next) next.start();
+      else this.active--;
     });
   }
-  async dispose() { await Promise.all([...this.children.values()].map(stop => stop())); }
+  async dispose() {
+    this.disposed = true;
+    for (const waiter of [...this.manual.splice(0), ...this.background.splice(0)]) waiter.dispose();
+    await Promise.all([...this.children.values()].map(stop => stop()));
+  }
 }
 
 // One closed order per caller: the Issues browser reads newest updates first,
@@ -246,11 +286,11 @@ export class ReadPorts {
   readonly orbi: OrbiCli;
   readonly status: StatusReader;
   constructor(private readonly repository: ConfigRepository) {
-    this.orbi = new OrbiCli(repository, async (binary, args, orbi) => {
+    this.orbi = new OrbiCli(repository, async (binary, args, orbi, priority) => {
       try {
         binary = await this.checkCli(binary, orbi.deployHome);
         this.assertActive();
-        return await this.operations.run(binary, args, 20000, { orbi });
+        return await this.operations.run(binary, args, 20000, { orbi, priority });
       } catch (error) {
         const code = error instanceof ReadError ? error.code : 'process_failed';
         return { source: 'orbi', code: code === 'read_failed' || code === 'unsafe_path' ? 'process_failed' : code };
@@ -351,7 +391,7 @@ export class ReadPorts {
     }
   }
   private assertActive() { if (this.disposed) throw new ReadError('disposed'); }
-  async process(id: string, operation: ProcessOperation, timeoutMs = 10000): Promise<string> {
+  async process(id: string, operation: ProcessOperation, timeoutMs = 10000, priority = false): Promise<string> {
     this.assertActive();
     if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 10000) throw new ReadError('unsafe_path');
     const deployment = this.repository.resolve(id);
@@ -398,7 +438,8 @@ export class ReadPorts {
       command = 'gh'; args = ['api', '--hostname', 'github.com', '--method', 'GET', '--include',
         '-H', 'Accept: application/vnd.github+json', '-H', 'X-GitHub-Api-Version: 2022-11-28', endpoint];
     } else throw new ReadError('unsafe_path');
-    return this.operations.run(command, args, timeoutMs, { includeHttpError: operation.kind === 'gh-api-get' });
+    const github = operation.kind === 'gh-api-get';
+    return this.operations.run(command, args, timeoutMs, { priority, includeHttpError: github, deadline: github });
   }
   async changeLabel(id: string, repo: string, issue: number, change: 'add' | 'remove', label: string) {
     this.assertActive();
@@ -448,16 +489,16 @@ export class ReadPorts {
     this.assertActive();
     return this.operations.run('git', ['-C', dir, 'remote', 'get-url', 'origin'], 10000);
   }
-  async githubAccount(endpoint: 'user' | 'rate_limit'): Promise<string> {
+  async githubAccount(endpoint: 'user' | 'rate_limit', priority = false): Promise<string> {
     this.assertActive();
     if (endpoint !== 'user' && endpoint !== 'rate_limit') throw new ReadError('unsafe_path');
-    return this.operations.run('gh', ['api', endpoint], 10000);
+    return this.operations.run('gh', ['api', endpoint], 10000, { priority });
   }
-  async unitEnvironment(unit: string): Promise<string> {
+  async unitEnvironment(unit: string, priority = false): Promise<string> {
     this.assertActive();
     if (!/^orbi(?:-[A-Za-z0-9_-]{1,80})?@[0-9]+\.service$/.test(unit)) throw new ReadError('unsafe_path');
     const args = ['--user', 'show', unit, '-p', 'WorkingDirectory', '-p', 'Environment'];
-    return this.operations.run('systemctl', args, 10000, { fixedLocale: true });
+    return this.operations.run('systemctl', args, 10000, { fixedLocale: true, priority });
   }
   // uv installs bin/orbi as a symlink into the deployment's private tool tree.
   private async checkCli(binary: string, deployHome: string) {
@@ -475,24 +516,24 @@ export class ReadPorts {
     if (assignments.PYTHONDONTWRITEBYTECODE === '1') delete assignments.PYTHONDONTWRITEBYTECODE;
     return { env, privateValues: Object.values(assignments).filter(Boolean) };
   }
-  async orbiVersion(deployHome: string): Promise<string> {
+  async orbiVersion(deployHome: string, priority = false): Promise<string> {
     this.assertActive();
     const binary = await this.checkCli(resolve(deployHome, '.orbi/bin/orbi'), deployHome);
     this.assertActive();
-    return this.operations.run(binary, ['--version'], 10000, { orbi: { deployHome } });
+    return this.operations.run(binary, ['--version'], 10000, { orbi: { deployHome }, priority });
   }
   // Dedicated host-scoped inventory port: two fixed systemctl argv forms only.
   // It never resolves a deployment/config entry, so a name match can never
   // become a repository read capability. The caller passes the remaining
   // overall deadline; the shared child ceiling, byte cap and disposal apply.
-  async hostInventory(operation: 'runtime' | 'installed', timeoutMs = 10000): Promise<string> {
+  async hostInventory(operation: 'runtime' | 'installed', timeoutMs = 10000, priority = false): Promise<string> {
     this.assertActive();
     if (operation !== 'runtime' && operation !== 'installed') throw new ReadError('unsafe_path');
     const args = operation === 'runtime'
       ? ['--user', 'list-units', '--all', '--type=service,timer', '--plain', '--no-legend', '--no-pager', '--full', 'orbi*.service', 'orbi*.timer']
       : ['--user', 'list-unit-files', '--type=service,timer', '--no-legend', '--no-pager', '--full', 'orbi*.service', 'orbi*.timer'];
     // Fixed C locale and disabled colors keep the plain columns stable.
-    return this.operations.run('systemctl', args, timeoutMs, { fixedLocale: true });
+    return this.operations.run('systemctl', args, timeoutMs, { fixedLocale: true, priority, deadline: true });
   }
   async dispose() {
     this.disposed = true;

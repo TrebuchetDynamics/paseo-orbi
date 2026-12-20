@@ -161,7 +161,7 @@ test(titles[5], async ({ page, lease }) => {
   const host = lease.hosts[0];
   await setScenario(host, 'denied'); await configureHost(host, 'available');
   await openServices(page, host);
-  await expect(page.getByText('installed: process_failed', { exact: true })).toBeVisible();
+  await expect(page.getByText("Couldn't read from the host.", { exact: true })).toBeVisible();
   // Confirmed runtime families survive; a denied source is never an empty host.
   await expect(page.getByTestId('orbi-family-orbi-demo')).toBeVisible();
   await expect(page.getByText('No Orbi units found.', { exact: true })).toHaveCount(0);

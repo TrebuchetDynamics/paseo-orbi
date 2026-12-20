@@ -1,3 +1,4 @@
+import { ProblemDiagnostics } from './ui';
 import { useEffect, useRef, useState } from 'react';
 import type { PluginClientContext, PluginScreenProps, PluginSidebarItemProps } from '@getpaseo/plugin/client';
 import { useHosts, useRpc } from '@getpaseo/plugin/client';
@@ -117,7 +118,7 @@ export function Shell({ route, openScreen, ...props }: PluginScreenProps & {
     {!connected && <Text style={text}>Selected host is offline. No other host will be used.</Text>}
     {!foreground && <Text style={text}>App is in the background. Catalog reads are paused.</Text>}
     {catalogWord !== 'Current' && <Text accessibilityLabel={`Catalog transport: ${catalogWord}`} style={text}>{`Catalog: ${catalogWord}`}</Text>}
-    {!!catalogProblems.length && <Text accessibilityRole="alert" style={text}>{catalogProblems.map(p => `${p.source}: ${p.code}`).join('; ')}</Text>}
+    <ProblemDiagnostics theme={props.theme} problems={catalogProblems} />
     {!serviceDetail && (!catalog || unconfiguredCatalog || catalog.state === 'invalid' || catalogReadFailed) && <View accessibilityLabel="Orbi setup" testID="orbi-setup" style={{ gap: 8 }}>
       <Text style={text}>{!catalog
         ? (catalogClaim.state === 'loading' ? 'Loading the selected host catalog.' : 'Catalog unavailable. Reconnect the selected host or ask the operator to check the plugin, then Refresh.')
@@ -138,8 +139,8 @@ export function Shell({ route, openScreen, ...props }: PluginScreenProps & {
     {!serviceDetail && catalog?.state === 'configured' && <>
       {catalog.entries.length === 0 && <Text style={text}>No configured deployments.</Text>}
       {catalog.entries.filter(entry => entry.status !== 'available').map((entry, index) => <View key={`${entry.id}:${index}`}>
-        <Text style={text}>{entry.label} ({entry.repo}): {entry.status}</Text>
-        {entry.problems.map((p, i) => <Text key={i} style={text}>{p.source}: {p.code}</Text>)}
+        <Text style={text}>{entry.label} ({entry.repo}): Invalid configuration</Text>
+        <ProblemDiagnostics theme={props.theme} problems={entry.problems} />
         <Text style={text}>Check orbi.toml and labels, then Refresh.</Text>
       </View>)}
     </>}

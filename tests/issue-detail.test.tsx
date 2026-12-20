@@ -58,7 +58,7 @@ it('reads checks and plain resume status only on open and Refresh, retaining att
   expect(host.explain).toHaveBeenCalledTimes(1); expect(host.readRun).toHaveBeenCalledTimes(1);
   host.explain.mockResolvedValueOnce({ ...available(null), state: 'unavailable', lastSuccessfulAt: null, problems: [{ source: 'orbi', code: 'rate_limited' }] });
   await press('Refresh selected issue');
-  expect(text()).toMatch(/Status.*Stale.*rate_limited.*Progress.*Attempts.*11111111/s);
+  expect(text()).toMatch(/Status.*Stale.*GitHub's limit was reached.*Progress.*Attempts.*11111111/s);
   expect(host.readRun).toHaveBeenCalledTimes(2);
 });
 
@@ -81,9 +81,9 @@ it('keeps PR checks on the reported run when a deep link focuses an earlier atte
 it('keeps the issue usable when explain is unavailable on open and repairs it on Refresh', async () => {
   host.explain.mockResolvedValueOnce({ ...available(null), state: 'unavailable', lastSuccessfulAt: null, problems: [{ source: 'orbi', code: 'rate_limited' }] });
   await open('issues');
-  expect(text()).toMatch(/Status.*Restore builds.*Unavailable.*rate_limited.*Wait for GitHub.*Refresh.*Progress.*Pull request.*Attempts unavailable/s);
+  expect(text()).toMatch(/Status.*Restore builds.*Unavailable.*GitHub's limit was reached.*Wait for GitHub.*Refresh.*Progress.*Pull request.*Attempts unavailable/s);
   await press('Refresh selected issue');
-  expect(text()).toContain('Waiting for'); expect(text()).not.toContain('rate_limited');
+  expect(text()).toContain('Waiting for'); expect(text()).not.toContain("GitHub's limit was reached. Retrying in a minute.");
 });
 
 it.each(['ai-fix-needed', 'ai-merged', 'ai-ready'])('keeps retained failures out of Needs you for %s', async label => {

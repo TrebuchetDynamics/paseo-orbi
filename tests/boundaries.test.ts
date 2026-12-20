@@ -242,7 +242,7 @@ describe('package_and_registration boundaries', () => {
     expect(port).toContain('const endpoint = `repos/${deployment.repo}/issues/${issue}/labels`;');
     expect(port).toContain("'--method', 'GET'");
     expect(port).toContain('constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK');
-    expect(port).toContain('this.children.size >= 2');
+    expect(port).toContain('this.active >= 4');
     expect(port).toContain('length > 1024 * 1024');
     expect(port).toContain('timeoutMs > 10000');
     // Presence/type only: the shortcut adapter has one fd-relative metadata read and
@@ -316,20 +316,21 @@ describe('package_and_registration boundaries', () => {
     ]);
     expect(read(cli)).toContain('if (!Number.isSafeInteger(issue) || issue < 1) return null;');
     expect(read(cli)).toContain('const args = argv(command);');
-    expect(read(cli).match(/this\.execute\(.*\)/g)).toEqual(['this.execute(binary, args, deployment)']);
+    expect(read(cli).match(/this\.execute\(.*\)/g)).toEqual(['this.execute(binary, args, deployment, priority)']);
+    expect(read(port)).toContain("const github = operation.kind === 'gh-api-get';");
     expect(read(port).match(/this\.operations\.run\(.*\)/g)).toEqual([
-      'this.operations.run(binary, args, 20000, { orbi })',
-      "this.operations.run(command, args, timeoutMs, { includeHttpError: operation.kind === 'gh-api-get' })",
+      'this.operations.run(binary, args, 20000, { orbi, priority })',
+      "this.operations.run(command, args, timeoutMs, { priority, includeHttpError: github, deadline: github })",
       "this.operations.run('gh', args, 10000, { githubWrite: true })",
       "this.operations.run('gh', args, 10000, { githubWrite: true })",
       "this.operations.run('gh', args, 10000, { githubWrite: true })",
       "this.operations.run('gh', args, 10000, { githubWrite: true })",
       "this.operations.run('gh', ['api', endpoint], 10000, { github: true })",
       "this.operations.run('git', ['-C', dir, 'remote', 'get-url', 'origin'], 10000)",
-      "this.operations.run('gh', ['api', endpoint], 10000)",
-      "this.operations.run('systemctl', args, 10000, { fixedLocale: true })",
-      "this.operations.run(binary, ['--version'], 10000, { orbi: { deployHome } })",
-      "this.operations.run('systemctl', args, timeoutMs, { fixedLocale: true })",
+      "this.operations.run('gh', ['api', endpoint], 10000, { priority })",
+      "this.operations.run('systemctl', args, 10000, { fixedLocale: true, priority })",
+      "this.operations.run(binary, ['--version'], 10000, { orbi: { deployHome }, priority })",
+      "this.operations.run('systemctl', args, timeoutMs, { fixedLocale: true, priority, deadline: true })",
     ]);
     expect(read(port).match(/\bspawn\s*\(/g)).toHaveLength(1);
     expect(read(port)).toContain('spawn(command, args, { shell: false');

@@ -262,14 +262,15 @@ describe('bounded_reads_and_lifecycle', () => {
     }
     expect(vi.getTimerCount()).toBe(0);
   });
-  it('limits concurrency, kills timed-out children and reaps on disposal', async () => {
+  it('bounds four children, kills timed-out children and reaps on disposal', async () => {
     const ports = await processFixture('setInterval(()=>{},1000)');
     vi.useFakeTimers();
     const op = { kind: 'systemctl-show', slot: 1, unit: 'service' } as const;
-    const a = ports.process('demo', op); const b = ports.process('demo', op);
-    const checks = Promise.all([expect(a).rejects.toThrow('process_timeout'), expect(b).rejects.toThrow('process_timeout')]);
-    await expect(ports.process('demo', op)).rejects.toThrow('process_limit');
-    await vi.advanceTimersByTimeAsync(10000); await checks;
+    const running = Array.from({ length: 4 }, () => ports.process('demo', op));
+    const checks = running.map(read => expect(read).rejects.toThrow('process_timeout'));
+    const queued = expect(ports.process('demo', op)).rejects.toThrow('process_limit');
+    await vi.advanceTimersByTimeAsync(10000);
+    await Promise.all([...checks, queued]);
     const pending = ports.process('demo', op); const disposed = expect(pending).rejects.toThrow('disposed');
     await ports.dispose(); await disposed;
     expect(vi.getTimerCount()).toBe(0);
@@ -346,7 +347,7 @@ describe('package_and_registration', () => {
       // A selected available repository is named by the heading, not a prompt;
       // the other catalogs (rejected/empty/invalid) keep the selection prompt.
       expect(JSON.stringify(renderer.toJSON())).toContain(screen.id === 'fleet' ? 'Needs you' : screen.id === 'services' ? 'Service check off · activity unknown' : detail.issue ? 'Issue #42' : `${title(screen)} · project (Example/project)`);
-      expect(JSON.stringify(renderer.toJSON())).toContain('config_mismatch');
+      expect(JSON.stringify(renderer.toJSON())).toContain("The configuration does not match this deployment.");
       const screenText = () => renderer.root.findAllByType('Text' as any).map(node => node.children.join('')).join('\n');
       if (detail.issue) expect(screenText()).toContain('project (Example/project)');
       // No route repeats the host the Paseo header already names.
@@ -458,7 +459,7 @@ describe('package_and_registration', () => {
           expect(json()).toContain('Issue reads are unavailable');
           expect(json()).toContain('the configured repository catalog is invalid');
         }
-      } else if (catalog.entries.length) expect(json()).toContain('config_mismatch');
+      } else if (catalog.entries.length) expect(json()).toContain("The configuration does not match this deployment.");
       else expect(json()).toContain('No configured deployments.');
       expect(json()).not.toMatch(/Observation status:|Last success:|Observed:|SECRET_CANARY/);
       if (screen.id !== 'fleet') expect(renderer.root.findAll(node => node.props.accessibilityLabel?.startsWith('Select '))).toHaveLength(0);
@@ -520,7 +521,7 @@ describe('package_and_registration', () => {
     expect(renderer.root.findAllByProps({ testID: 'orbi-navigation' })).toHaveLength(1);
     for (const read of features) expect(read).not.toHaveBeenCalled();
     await act(async () => { fail(new Error('SECRET_CANARY')); }); await settle();
-    expect(JSON.stringify(renderer.toJSON())).toContain('refresh_failed');
+    expect(JSON.stringify(renderer.toJSON())).toContain("Refresh failed. Try again.");
     expect(JSON.stringify(renderer.toJSON())).toContain('Catalog transport: Unavailable');
     expect(JSON.stringify(renderer.toJSON())).toContain('Catalog: Unavailable');
     expect(JSON.stringify(renderer.toJSON())).not.toContain('SECRET_CANARY');
@@ -566,7 +567,7 @@ describe('bounded_reads_and_lifecycle client', () => {
     const read = vi.fn().mockImplementationOnce(() => new Promise<Observation<Value>>(resolve => { complete = resolve; }));
     const client = queryClient();
     const renderer = await render(client, React.createElement(Harness, options(read)));
-    const button = () => renderer.root.findByType('Pressable' as any);
+    const button = () => renderer.root.findByProps({ accessibilityLabel: 'Refresh selected issue' });
     const alert = () => renderer.root.findByProps({ accessibilityRole: 'alert' });
     const status = (value: string) => renderer.root.findByProps({ accessibilityLabel: `Observation status: ${value}` });
     const gate = (disabled: boolean, busy: boolean) => {
@@ -620,7 +621,7 @@ describe('bounded_reads_and_lifecycle client', () => {
     gate(false, false);
     expect(status('Stale').children).toEqual(['Stale']);
     const problemRegion = alert();
-    expect(problemRegion.children).toEqual(['filesystem: refresh_failed']);
+    expect(problemRegion.children).toEqual(['Refresh failed. Try again.']);
     expect(JSON.stringify(renderer.toJSON())).toContain('retained data');
     expect(JSON.stringify(renderer.toJSON())).not.toContain('SECRET_CANARY');
     expect(problemRegion.findAllByType('Pressable' as any)).toHaveLength(0);
@@ -634,7 +635,7 @@ describe('bounded_reads_and_lifecycle client', () => {
     expect(read).toHaveBeenCalledTimes(3);
     expect(current.observation!.observedAt).not.toBe(previousTime);
     expect(alert()).toBe(problemRegion);
-    expect(alert().children).toEqual(['filesystem: refresh_failed']);
+    expect(alert().children).toEqual(['Refresh failed. Try again.']);
     // The detail heading owns the relative timestamp, separate from the problem alert.
     expect(renderer.root.findAllByType('Text' as any).some(node => node !== alert() && node.children.includes('Stale · Updated just now'))).toBe(true);
 
