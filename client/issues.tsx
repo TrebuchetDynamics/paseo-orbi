@@ -1,21 +1,30 @@
 import { ActionButton } from './action-button';
-import { ProblemDiagnostics, LabeledInput, Row, Section } from './ui';
+import { ProblemDiagnostics, LabeledInput, ListRow, Sheet } from './ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { createIssueText as copy, labelText, jobText, refusedCopy, suggestText } from '../shared/copy';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Text, View } from 'react-native';
 import { useRpc, type PluginClientContext, type PluginScreenProps } from '@getpaseo/plugin/client';
 import { IssueActions } from './issue-detail';
 import { issuesSuggest, issuesSuggestions, jobsList } from '../shared/jobs';
-import { issuesGet, type IssueDetail, issuesCreate, issuesList, issueBrowseStates, issueBrowseStateTitle, issueLabelShortcuts, validIssueLabel, type IssueBrowseState, type IssuePage } from '../shared/issues';
+import { issuesGet, type IssueDetail, issuesCreate, issuesList, issuesSearch, lifecycleBadge, issueBrowseStates, issueBrowseStateTitle, issueLabelShortcuts, validIssueLabel, type IssueBrowseState, type IssuePage } from '../shared/issues';
 import { claimOf, repairGuidance, statusWord, useObservationQuery } from './observation';
-import { LabelChips } from './label-chip';
 
-type Props = { deploymentLabel: string; deploymentId: string; hostId: string; repo: string; connected: boolean; foreground: boolean; theme: PluginScreenProps['theme']; openScreen: PluginClientContext['openScreen'] };
+type Props = { deploymentId: string; hostId: string; repo: string; connected: boolean; foreground: boolean; theme: PluginScreenProps['theme']; openScreen: PluginClientContext['openScreen'] };
 
 function stage(badge: string | null, state: string) {
   if (!badge?.startsWith('ai-') || badge === 'ai-planning' || badge === 'ai-paused') return state;
   return labelText(badge === 'ai-ready' ? 'queue' : badge.slice(3).replaceAll('-', '_'));
+}
+
+function stageTone(badge: string | null) {
+  switch (badge) {
+    case 'ai-in-progress': return 'running';
+    case 'ai-blocked': case 'ai-needs-detail': return 'attention';
+    case 'ai-ready': case 'ai-awaiting-merge': return 'waiting';
+    case 'ai-merged': return 'ok';
+    default: return 'muted';
+  }
 }
 
 function ExistingSuggestion({ props, issue, open }: { props: Props; issue: number; open: (issue: number) => void }) {
@@ -110,10 +119,12 @@ function NewIssue(props: Props & { onCreated: (issue: number) => void }) {
     onCreated(result.issue);
   };
   return <>
-    <ActionButton theme={theme} label={copy.newIssue} accessibilityName={copy.newIssue} expanded={expanded} disabled={busy} onPress={() => setExpanded(!expanded)} />
-    {!expanded && <Suggestions props={props} open={onCreated} prefill={(title, body) => {
-      setTitle(title); setBody(body); setQueue(true); setError(''); setExpanded(true);
-    }} />}
+    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+      <ActionButton theme={theme} variant="primary" label={copy.newIssue} accessibilityName={copy.newIssue} expanded={expanded} disabled={busy} onPress={() => setExpanded(!expanded)} />
+      {!expanded && <Suggestions props={props} open={onCreated} prefill={(title, body) => {
+        setTitle(title); setBody(body); setQueue(true); setError(''); setExpanded(true);
+      }} />}
+    </View>
     {expanded && <>
       <LabeledInput theme={theme} label={copy.title} value={title} onChangeText={setTitle} maxLength={256} editable={!busy} />
       <LabeledInput theme={theme} label={copy.body} value={body} onChangeText={setBody} multiline maxLength={60000} editable={!busy} style={{ minHeight: 100, textAlignVertical: 'top' }} />
@@ -132,14 +143,30 @@ export function Issues(props: Props) {
   const [menu, setMenu] = useState<'state' | 'label' | 'other' | null>(null);
   const [draft, setDraft] = useState('');
   const [issueText, setIssueText] = useState('');
-  const read = useRpc(issuesList);
-  const query = useObservationQuery<IssuePage>({ ...props, selector: `issues.list:${props.repo}:${browseState}:${label ?? ''}:${page}`,
-    read: () => read({ deploymentId, page, state: browseState, ...(label === null ? {} : { label }) }) });
+  const term = issueText.trim();
+  const number = term.replace(/^#/, '');
+  const lookup = /^[1-9]\d*$/.test(number) && Number.isSafeInteger(Number(number));
+  const title = term.length >= 3 && !/^#?\d+$/.test(term) ? term : '';
+  const [searchText, setSearchText] = useState('');
+  useEffect(() => {
+    setSearchText('');
+    if (!title) return;
+    const timer = setTimeout(() => setSearchText(title), 500);
+    return () => clearTimeout(timer);
+  }, [title]);
+  const pending = !!title && title !== searchText;
+  const read = useRpc(issuesList), search = useRpc(issuesSearch);
+  const query = useObservationQuery<IssuePage>({ ...props, ...(title ? {
+    selector: `issues.search:${props.repo}:${pending ? '' : title}`, poll: pending ? 'manual' : false,
+    read: () => search({ deploymentId, text: title }),
+  } : {
+    selector: `issues.list:${props.repo}:${browseState}:${label ?? ''}:${page}`,
+    read: () => read({ deploymentId, page, state: browseState, ...(label === null ? {} : { label }) }),
+  }) });
   const applyFilter = (state: IssueBrowseState, next: string | null) => {
     setBrowseState(state); setLabel(next); setPage(1); setMenu(null);
   };
   const open = (issue: number) => props.openScreen({ screenId: 'issues', params: { deploymentId, issue: String(issue) } });
-  const lookup = /^[1-9][0-9]*$/.test(issueText) && Number.isSafeInteger(Number(issueText));
   const validDraft = validIssueLabel(draft);
   const observation = query.observation;
   const data = observation?.data;
@@ -149,26 +176,25 @@ export function Issues(props: Props) {
   const text = { color: theme.colors.foreground };
   const line = { flexDirection: 'row', gap: 8 } as const;
   const stateTitle = (state: IssueBrowseState) => state === 'all' ? 'All' : issueBrowseStateTitle(state);
-  return <Section title={`Issues · ${props.deploymentLabel} (${props.repo})`} theme={theme} claim={claim} observedAt={observation?.observedAt ?? null}
-    status={limit && status === 'Current' ? 'Limit' : status} refreshName="Refresh issue page" refreshing={query.refreshing}
-    refreshDisabled={!query.canRefresh} onRefresh={() => { void query.refresh(); }}>
+  return <View style={{ gap: 8 }}>
     <NewIssue {...props} onCreated={open} />
-    <View style={line}>
-      <View style={{ flex: 1 }}><LabeledInput theme={theme} label="Issue number" value={issueText} onChangeText={setIssueText} keyboardType="number-pad" /></View>
-      <ActionButton theme={theme} label="Open" accessibilityName="Open" disabled={!lookup} style={{ alignSelf: 'flex-end' }} onPress={() => open(Number(issueText))} />
+    <LabeledInput theme={theme} label="Search issues or #number" value={issueText} autoCapitalize="none" onChangeText={setIssueText} />
+    <View testID="orbi-issue-filters" style={{ ...line, alignItems: 'center' }}>
+      {!title && <>
+        <ActionButton theme={theme} label={`${stateTitle(browseState)} ▾`} accessibilityName={`State: ${stateTitle(browseState)}`} expanded={menu === 'state'} onPress={() => setMenu('state')} />
+        <ActionButton theme={theme} label={`${label ?? 'All labels'} ▾`} accessibilityName={`Label: ${label ?? 'All labels'}`} style={{ flexShrink: 1 }} expanded={menu === 'label'} onPress={() => setMenu('label')} />
+      </>}
+      <ActionButton theme={theme} variant="quiet" label="Refresh" accessibilityName="Refresh issue page" busy={query.refreshing}
+        disabled={!query.canRefresh || pending} onPress={() => { void query.refresh(); }} />
     </View>
-    <View testID="orbi-issue-filters" style={line}>
-      <ActionButton theme={theme} label={`${stateTitle(browseState)} ▾`} accessibilityName={`State: ${stateTitle(browseState)}`} expanded={menu === 'state'} onPress={() => setMenu(menu === 'state' ? null : 'state')} />
-      <ActionButton theme={theme} label={`${label ?? 'All labels'} ▾`} accessibilityName={`Label: ${label ?? 'All labels'}`} style={{ flexShrink: 1 }} expanded={menu === 'label'} onPress={() => setMenu(menu === 'label' ? null : 'label')} />
-    </View>
-    {menu === 'state' && <View style={{ ...line, flexWrap: 'wrap' }}>
-      {issueBrowseStates.map(next => <ActionButton key={next} theme={theme} label={stateTitle(next)} accessibilityName={`Browse ${next} issues`} selected={browseState === next} onPress={() => applyFilter(next, label)} />)}
-    </View>}
-    {menu === 'label' && <View style={{ ...line, flexWrap: 'wrap' }}>
-      {[null, ...issueLabelShortcuts].map(next => <ActionButton key={next ?? 'all'} theme={theme} label={next ?? 'All labels'} accessibilityName={next === null ? 'All labels' : `Filter by label ${next}`} selected={label === next} onPress={() => applyFilter(browseState, next)} />)}
-      <ActionButton theme={theme} label="Other label…" accessibilityName="Other label…" onPress={() => { setDraft(label ?? ''); setMenu('other'); }} />
-    </View>}
-    {menu === 'other' && <>
+    <Sheet theme={theme} title="State" open={menu === 'state'} onOpenChange={() => setMenu(null)}
+      items={issueBrowseStates.map(next => ({ id: next, title: stateTitle(next), onPress: () => applyFilter(next, label) }))} />
+    <Sheet theme={theme} title="Label" open={menu === 'label'} onOpenChange={() => setMenu(current => current === 'label' ? null : current)}
+      items={[...[null, ...issueLabelShortcuts].map(next => ({ id: next ?? 'all', title: next ?? 'All labels', onPress: () => applyFilter(browseState, next) })),
+        { id: 'other', title: 'Other label…', onPress: () => { setDraft(label ?? ''); setMenu('other'); } }]} />
+    {lookup && <ListRow theme={theme} title={`Open #${number}`} onPress={() => open(Number(number))} />}
+    {(limit || status !== 'Current') && <Text style={text}>{limit && status === 'Current' ? 'Limit' : status}</Text>}
+    {!title && menu === 'other' && <>
       <LabeledInput theme={theme} label="Exact label filter" value={draft} onChangeText={setDraft} autoCapitalize="none" />
       {draft && !validDraft ? <Text accessibilityRole="alert" style={text}>A label filter is 1-100 printable characters and cannot contain commas.</Text> : null}
       <ActionButton theme={theme} label="Apply" accessibilityName="Apply label filter" disabled={!validDraft} onPress={() => applyFilter(browseState, draft)} />
@@ -176,21 +202,22 @@ export function Issues(props: Props) {
     <ProblemDiagnostics theme={theme} problems={observation?.problems} />
     {[...new Set(observation?.problems.flatMap(({ code }) => repairGuidance[code] ?? []))].map(message => <Text key={message} style={text}>{message}</Text>)}
     {data && <>
-      {!data.records.length && <Text style={text}>{data.hasNextPage
+      {!data.records.length && (!title || observation?.state === 'available') && <Text style={text}>{title ? 'No matching issues.' : data.hasNextPage
         ? 'No issues on this observed page. Pull-request entries are excluded; continue to the next page.'
         : 'No issues on this observed page.'}</Text>}
-      {data.records.map(issue => <View key={issue.number} style={{ gap: 4 }}>
-        <Row theme={theme} title={`#${issue.number} ${issue.title}`} meta={`${stage(issue.badge, issue.state)} · ${updatedAge(issue.updatedAt)}`} onPress={() => open(issue.number)} />
-        <LabelChips labels={issue.labelDetails} />
-        {issue.warning && <Text style={text}>Evidence warning: conflicting lifecycle labels.</Text>}
-      </View>)}
-      <View style={{ ...line, alignItems: 'center', flexWrap: 'wrap' }}>
-        <ActionButton theme={theme} label="Previous" accessibilityName="Previous page" disabled={page === 1} onPress={() => setPage(page - 1)} />
-        <Text style={text}>Page {page}</Text>
-        <ActionButton theme={theme} label="Next" accessibilityName="Next page" disabled={!data.hasNextPage || page >= 10} onPress={() => setPage(page + 1)} />
+      <View>
+        {data.records.map((issue, index) => <ListRow key={issue.number} theme={theme} divider={index > 0}
+          title={`#${issue.number} ${issue.title}`} tone={stageTone(issue.badge)}
+          meta={`${stage(issue.badge, issue.state)} · ${updatedAge(issue.updatedAt)}${issue.warning ? ' · Evidence warning: conflicting lifecycle labels.' : ''}`}
+          labels={issue.labelDetails?.filter(label => !lifecycleBadge(label.role)).map(label => label.name)} onPress={() => open(issue.number)} />)}
       </View>
+      {!title && <View style={{ ...line, alignItems: 'center' }}>
+        <ActionButton theme={theme} variant="quiet" label="Previous" accessibilityName="Previous page" disabled={page === 1} onPress={() => setPage(page - 1)} />
+        <Text style={text}>Page {page}</Text>
+        <ActionButton theme={theme} variant="quiet" label="Next" accessibilityName="Next page" disabled={!data.hasNextPage || page >= 10} onPress={() => setPage(page + 1)} />
+      </View>}
     </>}
-  </Section>;
+  </View>;
 }
 
 function updatedAge(updatedAt: string, now = Date.now()) {

@@ -12,8 +12,17 @@ for (const view of views) {
     if (view === 'issues') {
       const control = page.getByRole('button', { name: /^#42 / });
       await expect(control).toBeInViewport({ ratio: 1 });
-      await page.getByLabel('Issue number', { exact: true }).fill('42');
-      await page.getByRole('button', { name: 'Open', exact: true }).click();
+      const field = page.getByLabel('Search issues or #number', { exact: true });
+      const button = (name: string | RegExp) => page.getByRole('button', { name, exact: true });
+      let previous = -1;
+      for (const item of [button(/^Select /), button('New issue'), field, page.getByTestId('orbi-issue-filters'), control]) {
+        const { y } = (await item.boundingBox())!;
+        expect(y).toBeGreaterThan(previous);
+        previous = y;
+      }
+      await expect(page.getByLabel('Issue number', { exact: true })).toHaveCount(0);
+      await field.fill('#42');
+      await page.getByRole('button', { name: 'Open #42', exact: true }).click();
       await assertState(page, 'issue-detail', 'available');
       await expect(control).toHaveCount(0);
       await page.getByRole('tab', { name: 'Issues', exact: true }).click();

@@ -6,7 +6,7 @@ import { ConfigRepository } from './server/config';
 import { createGithubAccount } from './server/github-account';
 import { githubAccount } from './shared/github-account';
 import { GitHubReader } from './server/github';
-import { issuesList, issuesGet, issuesAnswer, issuesCreate, issuesRelabel, issuesExplain } from './shared/issues';
+import { issuesList, issuesSearch, issuesGet, issuesAnswer, issuesCreate, issuesRelabel, issuesExplain } from './shared/issues';
 import { runsList, runsRead } from './shared/runs';
 import { RunsReader } from './server/runs';
 import { blockersList, blockersRead } from './shared/blockers';
@@ -62,6 +62,7 @@ export default function contribute(server: PluginServerContext) {
   });
   server.handle(workspaceShortcutStatus, async input => (await repository).ports.shortcut(input.deploymentId));
   server.handle(issuesList, async input => (await github).listIssues(input.deploymentId, input.page, input.state, input.label ?? null));
+  server.handle(issuesSearch, async input => (await github).searchIssues(input.deploymentId, input.text));
   server.handle(issuesGet, async input => (await github).getIssue(input.deploymentId, input.issue));
   server.handle(issuesCommand, async input => jobs.ticket(input, await github));
   server.handle(issuesAnswer, async input => {

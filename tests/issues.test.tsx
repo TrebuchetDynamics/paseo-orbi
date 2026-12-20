@@ -24,7 +24,7 @@ describe('Issues', () => {
 import { afterEach, vi } from 'vitest';
 import { readFile, mkdir, writeFile, chmod } from 'node:fs/promises';
 import { join } from 'node:path';
-import { ReportSelection, IssueDetail, IssuePage, issuesList, issuesGet, issuesAnswer, issuesCreate, issuesRelabel, issuesExplain, issueStates, neutralLabelColor, labelForeground, labelLuminance } from '../shared/issues';
+import { ReportSelection, IssueDetail, IssuePage, issuesList, issuesSearch, issuesGet, issuesAnswer, issuesCreate, issuesRelabel, issuesExplain, issueStates, neutralLabelColor, labelForeground, labelLuminance } from '../shared/issues';
 import { GitHubReader } from '../server/github';
 import { BlockersReader } from '../server/blockers';
 import { ReadPorts, type ProcessOperation } from '../server/read-ports';
@@ -62,6 +62,23 @@ function fakeReader() {
 }
 
 describe('lifecycle_and_pagination', () => {
+  it('scopes title search, strips qualifiers, bounds text and maps deployment roles on both reads', async () => {
+    const repo = 'XelHaku/arenaton';
+    const item = { ...rest.issue, repository_url: `https://api.github.com/repos/${repo}`, labels: [{ name: 'working' }, { name: 'design' }] };
+    const search = vi.fn().mockResolvedValue(response({ total_count: 3, incomplete_results: false,
+      items: [item, { ...item, repository_url: `${item.repository_url}2` }, { ...item, pull_request: {} }] }));
+    const resolve = () => ({ repo, labels: { in_progress: 'working' } } as unknown as ReturnType<ConfigRepository['resolve']>);
+    const reader = new GitHubReader({ resolve }, { search, clock: () => new Date(), process: async () => response([item]) });
+    const result = issuesSearch.output.parse(await reader.searchIssues('demo', 'hero'));
+    expect(search).toHaveBeenCalledWith(`repo:${repo} is:issue in:title "hero"`, 20);
+    expect(result.data?.records).toHaveLength(1);
+    expect(result.data?.records).toEqual((await reader.listIssues('demo', 1)).data?.records);
+    expect(result.data?.records[0]).toMatchObject({ state: 'Implementing', labelDetails: [{ name: 'working', role: 'in_progress' }, { name: 'design' }] });
+    await reader.searchIssues('demo', 'hero "repo:other/x"');
+    expect(search).toHaveBeenLastCalledWith(`repo:${repo} is:issue in:title "hero repoother/x"`, 20);
+    await reader.searchIssues('demo', 'x'.repeat(110));
+    expect(search).toHaveBeenLastCalledWith(`repo:${repo} is:issue in:title "${'x'.repeat(100)}"`, 20);
+  });
   it('covers every lifecycle combination and authoritative closed/merged facts', () => {
     const labels = ['ai-merged', 'ai-blocked', 'ai-needs-detail', 'ai-epic', 'ai-awaiting-merge', 'ai-pr-opened', 'ai-fix-needed', 'ai-in-progress', 'ai-planning', 'ai-paused', 'ai-ready'];
     const states = ['Merged', 'Blocked', 'Needs detail', 'Coordination', 'Reviewing', 'Reviewing', 'Reviewing', 'Implementing', 'Planning', 'Paused', 'Ready candidate'];
@@ -515,6 +532,10 @@ describe('github_boundary_and_backoff', () => {
     await writeFile(script, `#!${process.execPath}\nconsole.log(JSON.stringify(process.argv.slice(2)))\n`); await chmod(script, 0o755);
     vi.stubEnv('PATH', bin);
     const ports = new ReadPorts(await discover(f.entry)); cleanups.push(() => ports.dispose());
+    const q = `repo:${repo} is:issue in:title "hero"`;
+    expect(JSON.parse(await ports.search(q, 20))).toEqual(['api', '--hostname', 'github.com', '--method', 'GET', '--include',
+      '-H', 'Accept: application/vnd.github+json', '-H', 'X-GitHub-Api-Version: 2022-11-28', 'search/issues',
+      '-f', `q=${q}`, '-f', 'per_page=20', '-f', 'sort=updated', '-f', 'order=desc']);
     const operations: [ProcessOperation, string][] = [
       [{ kind: 'gh-api-get', resource: 'issues', state: 'all', order: 'updated_desc', page: 2 }, 'issues?state=all&sort=updated&direction=desc&per_page=100&page=2'],
       [{ kind: 'gh-api-get', resource: 'issues', state: 'open', order: 'updated_desc', page: 1 }, 'issues?state=open&sort=updated&direction=desc&per_page=100&page=1'],
@@ -555,7 +576,7 @@ describe('github_boundary_and_backoff', () => {
     const f = await fixture(); cleanups.push(f.cleanup); discoveryHost(f.entry);
     const handlers = new Map<unknown, (input: any) => Promise<unknown>>();
     cleanups.push(contribute({ handle: (contract: unknown, handler: (input: any) => Promise<unknown>) => { handlers.set(contract, handler); } } as unknown as PluginServerContext));
-    expect([...handlers.keys()]).toEqual([githubAccount, attentionList, homeOverview, blockersList, blockersRead, deploymentsList, deploymentsConfig, servicesInventory, deploymentsCandidates, deploymentsAct, jobsList, issuesSuggest, issuesSuggestions, workspaceShortcutStatus, issuesList, issuesGet, issuesCommand, issuesAnswer, issuesCreate, issuesRelabel, issuesExplain, fleetRead, runsList, runsRead]);
+    expect([...handlers.keys()]).toEqual([githubAccount, attentionList, homeOverview, blockersList, blockersRead, deploymentsList, deploymentsConfig, servicesInventory, deploymentsCandidates, deploymentsAct, jobsList, issuesSuggest, issuesSuggestions, workspaceShortcutStatus, issuesList, issuesSearch, issuesGet, issuesCommand, issuesAnswer, issuesCreate, issuesRelabel, issuesExplain, fleetRead, runsList, runsRead]);
     const process = vi.spyOn(ReadPorts.prototype, 'process').mockImplementation(async (_id, op) => response(op.kind === 'gh-api-get' && op.resource === 'issues' ? [rest.issue] : []));
     const result = issuesList.output.parse(await handlers.get(issuesList)!({ deploymentId: 'demo', page: 1 }));
     expect(result.data?.records[0].state).toBe('Blocked');
@@ -572,9 +593,10 @@ import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { PluginScreenProps } from '@getpaseo/plugin/client';
+import { StatusDot } from '../client/ui';
 import { Shell } from '../client/shell';
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-const screenProps = { theme: { colors: { accent: '#abc', foreground: '#eee', foregroundMuted: '#aaa', surface0: '#111' } }, host: { id: 'host-a', label: 'Host A' }, layout: { compact: true, platform: 'web' }, params: { deploymentId: 'demo' }, route: 'issues', openScreen: vi.fn() } as unknown as React.ComponentProps<typeof Shell>;
+const screenProps = { theme: { colors: { accent: '#abc', accentForeground: '#eee', foreground: '#eee', foregroundMuted: '#aaa', surface0: '#111' } }, host: { id: 'host-a', label: 'Host A' }, layout: { compact: true, platform: 'web' }, params: { deploymentId: 'demo' }, route: 'issues', openScreen: vi.fn() } as unknown as React.ComponentProps<typeof Shell>;
 // Label chips derive their own contrast foreground from the repository color, so
 // they are the only Text exempt from the screen theme color.
 const themedTexts = (renderer: ReactTestRenderer) => renderer.root.findAllByType('Text' as any).filter(node => {
@@ -736,7 +758,7 @@ describe('Issues user journey', () => {
     expect(rpcCounts()).toEqual(beforeNewOpen);
     expect(host.openExternalUrl).toHaveBeenCalledTimes(5); // no render/selection/error-handler navigation
     // SDK does not revoke retained callbacks or cancel already-dispatched opens; no such claim here.
-    for (const text of themedTexts(renderer)) expect(text.children[0] === 'Refresh' ? ['#abc'] : ['#eee', '#aaa']).toContain(text.props.style.color);
+    for (const text of themedTexts(renderer)) expect(['Refresh', 'Next', 'Previous'].includes(String(text.children[0])) ? ['#abc'] : ['#eee', '#aaa']).toContain(text.props.style.color);
   });
   it('opens safe selected repository, shows lifecycle evidence, paginates and inspects dependency/report uncertainty', async () => {
     vi.useFakeTimers();
@@ -768,13 +790,13 @@ describe('Issues user journey', () => {
     expect(JSON.stringify(renderer.toJSON())).toContain('#');
     expect(host.readIssues).toHaveBeenCalledWith({ deploymentId: 'demo', page: 2, state: 'open' });
     expect(renderer.root.findByProps({ accessibilityLabel: 'Next page' }).props.disabled).toBe(true);
-    for (const text of themedTexts(renderer)) expect(text.children[0] === 'Refresh' ? ['#abc'] : ['#eee', '#aaa']).toContain(text.props.style.color);
+    for (const text of themedTexts(renderer)) expect(['Refresh', 'Next', 'Previous'].includes(String(text.children[0])) ? ['#abc'] : ['#eee', '#aaa']).toContain(text.props.style.color);
   });
-  it('filters server-side state and one exact label, resets paging and renders literal wrapping label chips', async () => {
+  it('filters server-side state and one exact label, resets paging and keeps only meaningful labels in rows', async () => {
     vi.useFakeTimers(); vi.setSystemTime('2026-11-14T23:00:00Z');
     const record = (number: number, title: string) => ({ number, title, url: `https://github.com/${repo}/issues/${number}`,
       githubState: 'open' as const, updatedAt: '2026-10-15T06:20:00Z', labels: ['ai-ready', 'good first issue'],
-      labelDetails: [{ name: 'ai-ready', color: '#00ff00' }, { name: 'good first issue', color: '#0d1117' }],
+      labelDetails: [{ name: 'ai-ready', role: 'queue', color: '#00ff00' }, { name: 'good first issue', color: '#0d1117' }],
       ...classifyIssue('open', ['ai-ready', 'good first issue']) });
     const observation = (page: number, state: 'open' | 'closed' | 'all', label: string | null) => issuesList.output.parse({
       state: 'available', observedAt: '2026-11-14T23:00:00Z', lastSuccessfulAt: '2026-11-14T23:00:00Z', problems: [],
@@ -792,27 +814,20 @@ describe('Issues user journey', () => {
     expect(renderer.root.findByProps({ accessibilityLabel: 'State: Open' }).props.accessibilityState.expanded).toBe(false);
     expect(text()).toContain('OPEN_ALL_PAGE_1');
     expect(text()).toContain('All labels');
-    // GitHub-style chips: wrapping pills, literal names, validated colors and
-    // contrast-derived foregrounds, never a theme-colored or translated name.
-    const chips = renderer.root.findAll(node => node.props.testID === 'orbi-label-chip');
-    expect(chips.map(chip => chip.findByType('Text' as any).children.join(''))).toEqual(['ai-ready', 'good first issue']);
-    expect(chips[0].props.style).toMatchObject({ backgroundColor: '#00ff00', borderRadius: 999 });
-    expect(chips[0].findByType('Text' as any).props.style.color).toBe('#000000');
-    expect(chips[1].props.style.backgroundColor).toBe('#0d1117');
-    expect(chips[1].findByType('Text' as any).props.style.color).toBe('#ffffff');
-    expect(chips[0].parent?.props.style).toMatchObject({ flexDirection: 'row', flexWrap: 'wrap' });
+    expect(text()).toContain('good first issue');
+    expect(text()).not.toContain('ai-ready');
     // Paging, then a state change starts a new page 1 in a now filtered observation.
     await press('Next page');
     expect(host.readIssues).toHaveBeenLastCalledWith({ deploymentId: 'demo', page: 2, state: 'open' });
     expect(text()).toContain('OPEN_ALL_PAGE_2');
-    await press('State: Open'); await press('Browse closed issues');
+    await press('State: Open'); await press('Closed');
     expect(host.readIssues).toHaveBeenLastCalledWith({ deploymentId: 'demo', page: 1, state: 'closed' });
     expect(text()).toContain('CLOSED_ALL_PAGE_1'); expect(text()).not.toContain('OPEN_ALL_PAGE_2');
-    await press('State: Closed'); await press('Browse all issues');
+    await press('State: Closed'); await press('All');
     expect(host.readIssues).toHaveBeenLastCalledWith({ deploymentId: 'demo', page: 1, state: 'all' });
-    await press('State: All'); await press('Browse closed issues');
+    await press('State: All'); await press('Closed');
     // One exact label shortcut and one exact literal label, both server-side only.
-    await press('Label: All labels'); await press('Filter by label ai-ready');
+    await press('Label: All labels'); await press('ai-ready');
     expect(host.readIssues).toHaveBeenLastCalledWith({ deploymentId: 'demo', page: 1, state: 'closed', label: 'ai-ready' });
     expect(text()).toContain('CLOSED_ai-ready_PAGE_1');
     await press('Label: ai-ready'); await press('Other label…');
@@ -838,7 +853,7 @@ describe('Issues user journey', () => {
     expect(client.getQueryData(['paseo-orbi', 'host-a', 'demo', `issues.list:${repo}:closed:ai-ready:1`])).toBeDefined();
     expect(client.getQueryData(['paseo-orbi', 'host-a', 'demo', `issues.list:${repo}:open::2`])).toBeDefined();
     const reads = host.readIssues.mock.calls.length;
-    await press('State: Closed'); await press('Browse open issues');
+    await press('State: Closed'); await press('Open');
     expect(text()).toContain('OPEN_ALL_PAGE_1');
     expect(host.readIssues).toHaveBeenCalledTimes(reads);
     // A retained page without issues still offers the pager for PR-heavy pages.
@@ -942,6 +957,40 @@ describe('Issues user journey', () => {
   });
 });
 
+it('keeps lifecycle status and bounded chips inside each row and debounces title lookup', async () => {
+  vi.useFakeTimers();
+  const now = new Date().toISOString();
+  const row = (number: number, role: string, name: string, ...extra: string[]) => ({
+    number, title: 'Landing hero', url: `https://github.com/${repo}/issues/${number}`, githubState: 'open', updatedAt: now,
+    labels: [name, ...extra], ...classifyIssue('open', [name]),
+    labelDetails: [{ name, role, color: '#abcdef' }, ...extra.map(name => ({ name, role: name === 'p1' ? 'priority' : undefined, color: '#ffffff' }))],
+  });
+  const records = [row(599, 'in_progress', 'ai-in-progress'), row(600, 'queue', 'ai-ready', 'design', 'p1'),
+    row(601, 'queue', 'ai-ready', 'design', 'p1', 'copy')];
+  const page = { state: 'available', observedAt: now, lastSuccessfulAt: now, problems: [],
+    data: { repo, page: 1, hasNextPage: false, dependencyStatus: 'unknown', records } };
+  host.readCatalog.mockResolvedValue({ state: 'configured', entries: [{ id: 'demo', label: 'Demo', repo, status: 'available', problems: [] }], problems: [] });
+  host.readIssues.mockResolvedValue(issuesList.output.parse(page));
+  host.searchIssues.mockReset().mockResolvedValue(issuesSearch.output.parse({ ...page, data: { ...page.data, records: records.slice(0, 1) } }));
+  const { renderer, settle } = await renderIssues();
+  const rows = () => renderer.root.findAllByType('Pressable' as any).filter(node => node.props.accessibilityLabel?.startsWith('#'));
+  expect(rows().map(node => node.findAllByType('Text' as any).map(text => text.children.join('')))).toEqual([
+    ['#599 Landing hero', 'In progress · just now'], ['#600 Landing hero', 'Queued · just now', 'design', 'p1'],
+    ['#601 Landing hero', 'Queued · just now', 'design', 'p1', '+1'],
+  ]);
+  expect(rows()[0].findByType(StatusDot).props.tone).toBe('running');
+  expect(rows()[1].findByType(StatusDot).props.tone).toBe('waiting');
+  const type = async (value: string) => act(async () => renderer.root.findByProps({ accessibilityLabel: 'Search issues or #number' }).props.onChangeText(value));
+  await type('her'); await settle(); await type('hero');
+  await act(async () => { await vi.advanceTimersByTimeAsync(499); });
+  expect(host.searchIssues).not.toHaveBeenCalled();
+  await settle(); await settle();
+  expect(host.searchIssues).toHaveBeenCalledExactlyOnceWith({ deploymentId: 'demo', text: 'hero' });
+  expect(rows()).toHaveLength(1);
+  await type(''); await settle();
+  expect(rows()).toHaveLength(3);
+});
+
 it('shows compact issues, bounds paging and routes rows and exact numbers to standalone detail', async () => {
   vi.useFakeTimers(); vi.setSystemTime('2026-11-14T23:00:00Z');
   const catalog = { state: 'configured', entries: [{ id: 'demo', label: 'Demo', repo, status: 'available', problems: [] }], problems: [] };
@@ -959,14 +1008,13 @@ it('shows compact issues, bounds paging and routes rows and exact numbers to sta
   host.readIssue.mockImplementation(async input => input.issue === 999 ? Promise.reject(new Error('NETWORK_SECRET')) : detailFor(input.issue, `DETAIL_${input.issue}_TITLE`));
   const { renderer, settle, rerender } = await renderIssues();
   const press = async (label: string) => { await act(async () => renderer.root.findByProps({ accessibilityLabel: label }).props.onPress()); await settle(); await settle(); };
-  const input = () => renderer.root.findByProps({ accessibilityLabel: 'Issue number' });
-  const inspect = () => renderer.root.findByProps({ accessibilityLabel: 'Open' });
+  const input = () => renderer.root.findByProps({ accessibilityLabel: 'Search issues or #number' });
   const setInput = async (value: string) => { await act(async () => input().props.onChangeText(value)); await settle(); };
   const text = () => renderer.root.findAllByType('Text' as any).map(n => n.children.join('')).join('\n');
   const list = () => renderer.root.findByProps({ testID: 'orbi-issues' });
   const lines = list().findAllByType('Text' as any).map(node => node.children.join(''));
   expect(lines.slice(0, lines.indexOf('#1 PAGE_1_TITLE') + 1)).toEqual([
-    `Issues · Demo (${repo})`, 'Refresh', 'New issue', 'Suggest', 'Issue number', 'Open', 'Open ▾', 'All labels ▾', '#1 PAGE_1_TITLE',
+    'New issue', 'Suggest', 'Search issues or #number', 'Open ▾', 'All labels ▾', 'Refresh', '#1 PAGE_1_TITLE',
   ]);
   expect(text()).toContain('Blocked · 30d ago');
   expect(text()).not.toMatch(/does not promise pickup|complete active scope|dependencies unknown/);
@@ -987,16 +1035,12 @@ it('shows compact issues, bounds paging and routes rows and exact numbers to sta
   expect(text()).toContain('Limit');
   expect(renderer.root.findByProps({ accessibilityLabel: 'Next page' }).props.disabled).toBe(true);
   const calls = vi.mocked(screenProps.openScreen).mock.calls.length;
-  // Invalid numbers disable the control and never issue a read, even if activated.
   for (const value of ['', '0', '007', '-1', '4.5', 'abc', String(Number.MAX_SAFE_INTEGER + 1)]) {
     await setInput(value);
-    expect(inspect().props.disabled).toBe(true);
-    const before = host.readIssue.mock.calls.length;
-    await act(async () => inspect().props.onPress()); await settle();
-    expect(host.readIssue).toHaveBeenCalledTimes(before);
+    expect(text()).not.toMatch(/Open #/);
   }
   expect(screenProps.openScreen).toHaveBeenCalledTimes(calls);
-  await setInput('42'); await press('Open');
+  await setInput('#42'); await press('Open #42');
   expect(screenProps.openScreen).toHaveBeenLastCalledWith({ screenId: 'issues', params: { deploymentId: 'demo', issue: '42' } });
   expect(host.readIssue).not.toHaveBeenCalled();
   await rerender(issueRoute(42));

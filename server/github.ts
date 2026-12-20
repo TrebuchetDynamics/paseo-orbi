@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { Observation, Problem } from '../shared/common';
-import { Explanation, issuesCreate, type CreateIssueResult, issuesAnswer, type AnswerRequest, type AnswerResult, classifyIssue, labelColor, issueBrowseStates, validIssueLabel, type CompleteCollection, type RelabelAction, type RelabelResult, type IssueSummary, type IssuePage, type IssueDetail, type IssueBrowseState, type ReportSelection } from '../shared/issues';
+import { Explanation, issuesCreate, type CreateIssueResult, issuesAnswer, type AnswerRequest, type AnswerResult, classifyIssue, lifecycleBadge, labelColor, issueBrowseStates, validIssueLabel, type CompleteCollection, type RelabelAction, type RelabelResult, type IssueSummary, type IssuePage, type IssueDetail, type IssueBrowseState, type ReportSelection } from '../shared/issues';
 import type { ConfigRepository } from './config';
 import { effectiveConfig } from './fleet';
 import { GithubAccountError, LabelError, ReadError, type ReadPorts, type ProcessOperation } from './read-ports';
@@ -93,7 +93,7 @@ export class GitHubReader {
     catch (error) { throw new GitHubError(error instanceof ReadError ? error.code : 'network_failed'); }
     return this.parseResponse(text, false);
   }
-  async search(q: string, perPage: 10 | 100) {
+  async search(q: string, perPage: 10 | 20 | 100) {
     if (this.now() < this.searchBlockedUntil) return { problem: problem('rate_limited') };
     try {
       const text = await this.ports.search!(q, perPage);
@@ -129,12 +129,12 @@ export class GitHubReader {
     try { return JSON.parse(match[3]); } catch { throw new GitHubError('invalid_response'); }
   }
   private code(error: unknown): Problem['code'] { return error instanceof GitHubError ? error.code : 'invalid_response'; }
-  private summary(repo: string, raw: z.infer<typeof RawIssue>): IssueSummary {
+  private summary(repo: string, raw: z.infer<typeof RawIssue>, roles?: Map<string, string>): IssueSummary {
     const labels = raw.labels.map(label => label.name);
-    // Colors are validated presentation metadata only: classification still reads
-    // the literal names, so lifecycle state and provenance cannot change here.
-    const labelDetails = raw.labels.map(label => ({ name: label.name, color: labelColor(label.color) }));
-    return { number: raw.number, title: raw.title, url: `https://github.com/${repo}/issues/${raw.number}`, githubState: raw.state, updatedAt: raw.updated_at, labels, labelDetails, ...classifyIssue(raw.state, labels) };
+    const labelDetails = raw.labels.map(label => ({ name: label.name, color: labelColor(label.color), role: roles?.get(label.name) }));
+    // Keep literal names for display, but classify configured aliases with the same precedence.
+    const stages = labelDetails.map(({ role, name }) => lifecycleBadge(role) ?? name);
+    return { number: raw.number, title: raw.title, url: `https://github.com/${repo}/issues/${raw.number}`, githubState: raw.state, updatedAt: raw.updated_at, labels, labelDetails, ...classifyIssue(raw.state, stages) };
   }
   private async collect<T>(id: string, key: string, operation: (page: number) => ProcessOperation, parse: (value: unknown) => { records: T[]; count: number }, identity?: (record: T) => number): Promise<CompleteCollection<T>> {
     const start = this.now(), records: T[] = [], seen = new Set<number>();
@@ -171,8 +171,24 @@ export class GitHubReader {
       return { count: raw.length, records: raw.filter(r => !r.pull_request).map(r => this.summary(repo, r)) };
     }, record => record.number));
   }
+  private listRecords(repo: string, labels: Readonly<Record<string, string>>, items: z.infer<typeof RawIssue>[]) {
+    const roles = new Map(Object.entries(labels ?? {}).map(([role, name]) => [name, role]));
+    return items.filter(item => !item.pull_request).map(item => this.summary(repo, item, roles));
+  }
+  async searchIssues(id: string, text: string): Promise<Observation<IssuePage>> {
+    const { repo, labels } = this.repository.resolve(id);
+    const title = text.replace(/[":]/g, '').trim().slice(0, 100);
+    const { data, problem: failure } = await this.search(`repo:${repo} is:issue in:title "${title}"`, 20);
+    const observedAt = this.stamp();
+    if (!data) return { state: 'unavailable', data: null, observedAt, lastSuccessfulAt: null, problems: [failure] };
+    const repositoryUrl = `https://api.github.com/repos/${repo.toLowerCase()}`;
+    const records = this.listRecords(repo, labels, data.items.filter(item => item.repository_url.toLowerCase() === repositoryUrl).slice(0, 20));
+    return { state: data.incomplete_results ? 'partial' : 'available', observedAt, lastSuccessfulAt: observedAt,
+      problems: data.incomplete_results ? [problem('incomplete')] : [],
+      data: { repo, page: 1, state: 'all', label: null, records, hasNextPage: false, dependencyStatus: 'unknown' } };
+  }
   async listIssues(id: string, page: number, state: IssueBrowseState = 'open', label: string | null = null): Promise<Observation<IssuePage>> {
-    const { repo } = this.repository.resolve(id);
+    const { repo, labels } = this.repository.resolve(id);
     if (!Number.isInteger(page) || page < 1 || page > 10) throw new ReadError('unsafe_path');
     // Browser input is bounded here as well as in the typed RPC: an unsupported
     // state or an inexact label never reaches the process port.
@@ -185,7 +201,7 @@ export class GitHubReader {
       try {
         const operation = { kind: 'gh-api-get' as const, resource: 'issues' as const, state, ...(label === null ? {} : { label }), order: 'updated_desc' as const, page };
         const raw = z.array(RawIssue).max(100).parse(await this.request(id, operation));
-        const data: IssuePage = { repo, page, hasNextPage: raw.length === 100, records: raw.filter(r => !r.pull_request).map(r => this.summary(repo, r)), dependencyStatus: 'unknown', state, label };
+        const data: IssuePage = { repo, page, hasNextPage: raw.length === 100, records: this.listRecords(repo, labels, raw), dependencyStatus: 'unknown', state, label };
         const now = this.stamp();
         const observation: Observation<IssuePage> = { state: 'available', data, observedAt: now, lastSuccessfulAt: now, problems: [] };
         this.remember(this.complete, key, observation); return observation;

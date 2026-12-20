@@ -344,9 +344,9 @@ describe('package_and_registration', () => {
     for (const screen of screens) {
       const detail: Record<string, string> = screen.id === 'runs' || screen.id === 'blockers' ? { issue: '42' } : {};
       const renderer = await render(client, React.createElement(screen.Component, { ...props, params: { deploymentId: 'demo', ...detail } }));
-      // A selected available repository is named by the heading, not a prompt;
+      // A selected available repository is named by the selector, not a prompt;
       // the other catalogs (rejected/empty/invalid) keep the selection prompt.
-      expect(JSON.stringify(renderer.toJSON())).toContain(screen.id === 'fleet' ? 'Needs you' : screen.id === 'services' ? 'Service check off · activity unknown' : detail.issue ? 'Issue #42' : 'Issues · project (Example/project)');
+      expect(JSON.stringify(renderer.toJSON())).toContain(screen.id === 'fleet' ? 'Needs you' : screen.id === 'services' ? 'Service check off · activity unknown' : detail.issue ? 'Issue #42' : 'Search issues or #number');
       expect(JSON.stringify(renderer.toJSON())).toContain("The configuration does not match this deployment.");
       const screenText = () => renderer.root.findAllByType('Text' as any).map(node => node.children.join('')).join('\n');
       if (detail.issue) expect(screenText()).toContain('project (Example/project)');

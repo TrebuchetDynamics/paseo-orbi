@@ -107,9 +107,9 @@ test(titles[1], async ({ page, lease }) => {
   // The authorized association is the only drill-down route.
   await pressEnter(page, 'button', 'View repository project');
   await expect(page.getByTestId('plugin-surface-title').filter({ visible: true })).toHaveText('Orbi');
-  // The chip and heading agree on the repository selected by the drill-down.
-  await expect(page.getByText('Issues · project (Example/project)', { exact: true })).toBeVisible();
-  await expect(page.getByTestId('orbi-label-chip').first()).toBeVisible();
+  // The repository chip identifies the Issues list selected by the drill-down.
+  await expect(page.getByLabel('Search issues or #number', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^#42 / })).toContainText('In progress ·');
   await expect(page.getByText(/select a repository to browse/)).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Select project', exact: true })).toHaveText('project ▾');
   await expect(page.getByText(/host-a synthetic issue 42/).first()).toBeVisible();
@@ -154,7 +154,7 @@ test(titles[4], async ({ page, lease }) => {
   await pressEnter(page, 'button', 'Details for Example/project');
   await pressEnter(page, 'button', 'Show diagnostics');
   await pressEnter(page, 'button', 'View repository project');
-  await expect(page.getByText('Issues · project (Example/project)', { exact: true })).toBeVisible();
+  await expect(page.getByLabel('Search issues or #number', { exact: true })).toBeVisible();
 });
 
 test(titles[5], async ({ page, lease }) => {
@@ -250,8 +250,8 @@ test(titles[8], async ({ page, lease }) => {
   await assertServicesState(page, 'complete');
   await assertReadOnly(page);
   await openNav(page, 'Issues');
-  await expect(page.getByText('Issues · project (Example/project)', { exact: true })).toBeVisible();
-  await expect(page.getByTestId('orbi-label-chip').first()).toBeVisible();
+  await expect(page.getByLabel('Search issues or #number', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^#42 / })).toContainText('In progress ·');
   await openIssue(page, 'issues');
   await expect(page.getByText('Reported run: 84360d31; reports complete', { exact: true })).toBeVisible();
   await assertReadOnly(page);
