@@ -1,4 +1,4 @@
-# Orbi observations in Paseo
+# Operating Orbi in Paseo
 
 Open **Orbi** in the sidebar on the host you want to inspect. To open a tab directly, press **Ctrl+K** (**Cmd+K** on macOS) to open the Command Center, search for **Orbi**, and choose **Open Orbi Home**, **Open Orbi Issues**, or **Open Orbi Services**. Switch repositories when more than one is authorized.
 
@@ -6,7 +6,9 @@ Open **Orbi** in the sidebar on the host you want to inspect. To open a tab dire
 - **Issues** browses GitHub by state and one exact label. Choose an issue row or enter an issue number and select **Open**.
 - **Services** lists observed service groups on this host, failures first. **Details** shows slot problems, a repository association and expandable slot and diagnostic data. **Back to Services** restores the list. **View repository** opens Issues only for a unique authorized match.
 
-An issue row on Home or Issues opens the **Issue #N** detail, not a fourth tab. Read the status, decision or failure guidance, progress, pull request and attempts. Expand **Show Run activity** for attributed events and **Show Diagnostics** for dependency and source evidence. **Answer on GitHub** takes you to GitHub when a decision is requested. Recovery stays with Orbi and the operator.
+An issue row on Home or Issues opens the **Issue #N** detail, not a fourth tab. Read the status, decision or failure guidance, progress, pull request and attempts. Expand **Show Run activity** for attributed events and **Show Diagnostics** for dependency and source evidence. Answer or decline a stop question here. Depending on the current issue, you can queue, unqueue, retry, stop delivery, drop a resume, hold or release a merge, toggle approval or priority, close or reopen, and run Amend, Split or Fix base. Issues also offers new issues and model-generated suggestions; review a draft before creating it.
+
+In **Services**, check the host's GitHub account, create a deployment, update all deployments or preview cleanup before removing anything. Open **Details** to start, stop, update, resize, change model or milestone, check health, send a test notification or archive a deployment. Follow the job result before retrying. See the [control reference](ORBI-API.md#0-control-reference) for each action and when it appears.
 
 ## Setup and compatibility
 
@@ -16,13 +18,13 @@ The baseline is Linux, Node 22.19.0 and Paseo daemon/app 0.15.4. The manifest de
 
 ## Data access and limitations
 
-Plugins are trusted, unsandboxed code with the daemon user's permissions. This plugin reads the discovered TOML, public `src/orbi/labels.toml` relative to the configuration directory, bounded health/run/session records, fixed systemd properties and a bounded journal window. It sends read-only GitHub.com API requests using existing `gh` authentication. Validated projections cross the Paseo RPC connection to the selected host's clients; caches are memory-only. Git preparation downloads the locked `smol-toml` runtime dependency from npm with lifecycle scripts disabled. Runtime observation installs no software and sends no prompts or tool results to agent providers.
+Plugins are trusted, unsandboxed code with the daemon user's permissions. This plugin reads the discovered TOML, public `src/orbi/labels.toml` relative to the configuration directory, bounded health/run/session records, fixed systemd properties and a bounded journal window. GitHub reads and explicit writes use the daemon user’s `gh` authentication. Writes require the corresponding repository permissions. Validated projections cross the Paseo RPC connection to the selected host's clients; caches are memory-only. Git preparation downloads the locked `smol-toml` runtime dependency from npm with lifecycle scripts disabled. Suggest can incur provider charges.
 
 Discovered deployments have no workspace shortcut. Safe activity is metadata, not raw logs: prompts, reasoning, arguments, targets, tool output, raw journals/test logs, environment values and private roots are not transported. Artifact contents are not opened. Partial/unavailable sources remain explicit; previous evidence may be retained stale with timestamps. Missing evidence never establishes idle, successful checks, an empty queue or permission to recover.
 
 New readers use [public documents](ORBI-API.md) only: `orbi status --json [--issue N]`, `orbi explain N --json` and `orbi config --json`. The server coalesces identical calls per authorized deployment and pauses that deployment for 60 seconds on rate limit unless manually refreshed. Readers must check document versions, retain timestamped stale evidence on failure and project only documented fields (no paths or PIDs; path settings show set/unset). Host service inventory stays independent.
 
-Monitoring writes nothing: no Orbi state, file, label or GitHub writes, no other Orbi commands (including bare ticks or `doctor`), no Git execution, no arbitrary command/path RPCs, no retries, merges, session attachment or live steering. Service Details separately offers [deployment jobs](docs/operator-guide.md#deployment-jobs) through Kit. Reported retry safety is never approval. Release cleanup may remove failed worktrees; retention settings do not guarantee presence or automatic cleanup.
+Treat plugin access as control of the discovered deployments. [Deployment jobs](docs/operator-guide.md#deployment-jobs) can clone repositories, change scheduling and archive local state. The daemon chooses the executable and paths; clients cannot submit arbitrary shell commands. Reported retry safety is never approval. Release cleanup may remove failed worktrees; retention settings do not guarantee presence or automatic cleanup.
 
 ## Qualification status
 

@@ -4,7 +4,7 @@
 requests. This [Paseo](https://github.com/getpaseo/paseo) plugin shows that work
 in Paseo: which issues are in progress, what happened during a run, and why work
 stopped. It discovers local Orbi deployments from systemd user services and
-`orbi.toml`. It never retries, merges or edits Orbi work. Orbi can stop
+`orbi.toml`. You can manage deployments and act on issues from the selected host. Orbi can stop
 deliberately, so not every issue ends in a merge.
 
 **An issue stopped moving?** Open **Orbi** on the intended Paseo host. Check
@@ -24,9 +24,11 @@ Use **Show Run activity** for session evidence and **Show Diagnostics** for sour
 and dependencies. [What the data means](https://github.com/TrebuchetDynamics/paseo-orbi/blob/main/docs/operator-guide.md#what-the-data-means)
 explains the limits of these observations.
 
-Monitoring is read-only: no timer or unit mutation invented by this plugin, no
-merge, unapproved Orbi command, Git or shell execution, and no raw logs, prompts or reasoning.
-Service Details runs Start, Stop, Update and Slots through the installed Kit helper. Offline checks cover
+**Services** shows the host's GitHub account. Create, start, stop, update or remove deployments, change slots, model or milestone, check health, send a test message or preview cleanup before applying it. **Issues** lets you suggest, create, queue and retry work, stop delivery, hold merges or approve checklists, change priority, close or reopen issues, answer questions and run Amend, Split or Fix base.
+
+Actions use the daemon user's GitHub and host permissions. Check the host and repository before confirming. See the [control reference](https://github.com/TrebuchetDynamics/paseo-orbi/blob/main/ORBI-API.md#0-control-reference) for prerequisites and commands.
+
+Offline checks exercise the registered controls with isolated host binaries and cover
 the tabs and issue detail; the Linux Electron qualification lane is implemented but has
 not been executed, iOS/Android are deferred, and live installation, installed
 qualification and the [phone Services and action review (#91)](https://github.com/TrebuchetDynamics/paseo-orbi/blob/main/docs/testing/qualification.md#phone-services-and-work-review-issue-91) remain unperformed.

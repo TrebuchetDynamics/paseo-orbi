@@ -1,3 +1,4 @@
+import { exerciseControls } from './e2e/controls';
 import { discover } from './helpers/discovery';
 import { afterEach, expect, it, vi } from 'vitest';
 import { mkdtemp, writeFile, rm, readFile, symlink } from 'node:fs/promises';
@@ -824,3 +825,4 @@ it('host-first validator passes only complete inspected evidence and never turns
   const missing = await runHostFirstVerify(root);
   expect(missing.code).toBe(1); expect(JSON.parse(missing.stdout).status).toBe('not_run');
 }, 30000);
+it('drives every control through the registered RPCs and isolated host binaries', exerciseControls, 45000);
