@@ -54,8 +54,9 @@ const completed = {
   215: 'Queue, unqueue and retry', 216: 'Answer questions', 221: 'Create a GitHub issue',
   222: 'Suggest issues', 223: 'Manage deliveries', 224: 'Amend, split and fix-base',
   225: 'Deployment settings and bulk updates', 226: 'Health and cleanup',
+  227: 'Remove a deployment',
 };
-const open = { 227: 'Remove a deployment' };
+const open: Record<number, string> = {};
 
 it('matches each feature status to its tracked issue', () => {
   const table = page.split('### Features')[1]?.split('\n## ')[0] ?? '';

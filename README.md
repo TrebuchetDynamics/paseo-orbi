@@ -32,7 +32,7 @@ check the workers on the selected host and change how many can run at once.
 | Amend, split and fix-base | Apply proposed criteria, split work into issues or request a fix for failing base checks. | Available |
 | Deployment settings and bulk updates | Change the model or active milestone, or update all deployments. | Available |
 | Health and cleanup | Check deployment health and preview finished worktrees before removing them. | Available |
-| Remove a deployment | Stop a deployment and keep a restorable archive on the host. | Coming — #227 |
+| Remove a deployment | Stop a deployment and keep a restorable archive on the host. | Available |
 
 ## How it works
 
