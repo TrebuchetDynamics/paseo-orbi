@@ -1,0 +1,93 @@
+import React from 'react';
+import { act, create, type ReactTestRenderer } from 'react-test-renderer';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { afterEach, expect, it, vi } from 'vitest';
+import { host } from './helpers/host';
+import { Shell } from '../client/shell';
+import { selectReports } from '../server/reports';
+import { classifyIssue } from '../shared/issues';
+import explain from './fixtures/github/explain.json';
+
+Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+const repo = 'Example/project', url = `https://github.com/${repo}/issues/42`, runId = '84360d31';
+const now = new Date().toISOString();
+const available = (data: unknown) => ({ state: 'available', observedAt: now, lastSuccessfulAt: now, data, problems: [] });
+const report = (data: unknown) => ({ status: 'available', attribution: { repo, issue: 42, commentId: 7, updatedAt: now }, data });
+const openScreen = vi.fn();
+let renderer: ReactTestRenderer;
+const client = new QueryClient();
+afterEach(async () => { await act(async () => renderer.unmount()); client.clear(); vi.useRealTimers(); vi.clearAllMocks(); });
+const settle = async () => { await act(async () => { await vi.advanceTimersByTimeAsync(10); }); };
+const text = () => renderer.root.findAllByType('Text' as any).map(n => n.children.join('')).join('\n');
+async function press(accessibilityLabel: string) {
+  await act(async () => renderer.root.findByProps({ accessibilityLabel }).props.onPress()); await settle();
+}
+async function open(route: string, reports: object = {}, focus?: string, labels = ['ai-blocked']) {
+  vi.useFakeTimers();
+  host.readCatalog.mockResolvedValue({ state: 'configured', entries: [{ id: 'demo', label: 'Demo', repo, status: 'available', problems: [] }], problems: [] });
+  host.readIssue.mockResolvedValue(available({ issue: { number: 42, title: 'Restore builds', url, labels, ...classifyIssue('open', labels) },
+    reports: { ...selectReports(repo, 42, [], [], true), selectedRunId: runId, ...reports }, dependencies: { complete: true, records: [] }, mergeEvidence: 'unknown' }));
+  host.readRun.mockImplementation(async ({ runId }) => available({ summary: { runId, observations: [], sessions: [{ sessionId: `session-${runId}`, kind: 'edit', at: now }], problems: [] },
+    events: [{ at: now, event: 'run_start', runId, issue: 42 }], pr: { number: 15, checksState: runId === '11111111' ? 'failed' : 'pending', checks: [] } }));
+  host.explain.mockResolvedValue(available(explain));
+  const props = { route, openScreen, host: { id: 'host-a' }, layout: { compact: true }, theme: { colors: {} }, params: { deploymentId: 'demo', issue: '42', runId: focus } } as unknown as React.ComponentProps<typeof Shell>;
+  await act(async () => { renderer = create(<QueryClientProvider client={client}><Shell {...props} /></QueryClientProvider>); });
+  await settle(); await settle(); await settle();
+}
+
+it('links the decision comment and the blocking issue, keeping attribution under Diagnostics', async () => {
+  const questionUrl = `${url}#issuecomment-7`;
+  await open('blockers', { questionUrl, question: report({ summary: 'Choose a policy', question: 'Which policy?', decision_class: 'authority', options: [
+    { label: 'Strict', description: 'Require approval', consequence: 'Slower rollout', recommended: true },
+    { label: 'Relaxed', description: 'Allow exceptions', consequence: 'Less oversight', recommended: false },
+  ] }) });
+  expect(text()).toMatch(/Issue #42.*Status.*#12.*Needs you.*Needs your decision.*Choose a policy.*Strict.*Recommended.*Require approval.*Slower rollout.*Relaxed.*Allow exceptions.*Less oversight.*Answer on GitHub.*Progress.*Pull request.*Attempts.*Show Run activity/s);
+  expect(renderer.root.findByProps({ accessibilityLabel: 'Answer on GitHub' }).props.href).toBe(questionUrl);
+  expect(text()).not.toContain('comment 7'); await press('Show Diagnostics'); expect(text()).toContain('comment 7');
+  await press('#12'); expect(openScreen).toHaveBeenCalledWith({ screenId: 'issues', params: { deploymentId: 'demo', issue: '12' } });
+});
+
+it('reads checks and plain resume status only on open and Refresh, retaining attempts on a rate limit', async () => {
+  host.explain.mockResolvedValueOnce(available({ ...explain, claim: null, resume: { state: 'waiting', reasons: [{ code: 'checks_pending' }] } }));
+  await open('issues', { progress: report({ step: 'review', activity: { kind: 'edit', at: now } }),
+    prIdentity: { status: 'available', number: 15, url: explain.attempts[0].pr_url, source: 'scene', runId }, scene: report({ review_round: 3 }) });
+  expect(text()).toMatch(/Pull request checks have not finished\..*Reviewing changes.*edit.*Pull request.*3.*Head checks: pending.*Attempts.*22222222.*11111111/s);
+  expect(text()).not.toMatch(/checks_pending|session-84360d31/);
+  await act(async () => { await vi.advanceTimersByTimeAsync(31000); });
+  expect(host.explain).toHaveBeenCalledTimes(1); expect(host.readRun).toHaveBeenCalledTimes(1);
+  host.explain.mockResolvedValueOnce({ ...available(null), state: 'unavailable', lastSuccessfulAt: null, problems: [{ source: 'orbi', code: 'rate_limited' }] });
+  await press('Refresh selected issue');
+  expect(text()).toMatch(/Status.*Stale.*rate_limited.*Progress.*Attempts.*11111111/s);
+  expect(host.readRun).toHaveBeenCalledTimes(2);
+});
+
+it.each(['issues', 'runs'])('opens %s in place with the requested activity and actionable failure', async route => {
+  await open(route, { failure: report({ outcome: 'fix_needed', reason_code: 'tests_failed', action_code: 'fix_ticket', retry_safe: false }) }, runId);
+  expect(text()).toMatch(/Issue #42.*Needs you.*Tests failed.*fix the underlying problem.*did not mark a retry as safe.*Hide Run activity.*session-84360d31/s);
+  expect(host.readRun).toHaveBeenCalledExactlyOnceWith({ deploymentId: 'demo', issue: 42, runId });
+  expect(openScreen).not.toHaveBeenCalled(); expect(host.readRuns).not.toHaveBeenCalled();
+});
+
+it('keeps PR checks on the reported run when a deep link focuses an earlier attempt', async () => {
+  await open('runs', { prIdentity: { status: 'available', number: 15, url: explain.attempts[0].pr_url, source: 'receipt', runId },
+    mergedReceipt: report({ review_rounds: 4 }) }, '11111111');
+  expect(host.readRun).toHaveBeenCalledTimes(2);
+  expect(text()).toMatch(/Review rounds: 4.*Head checks: pending.*Hide Run activity.*session-11111111/s);
+  expect(text()).not.toContain('session-84360d31');
+  await press('Hide Run activity'); expect(text()).not.toContain('session-11111111');
+});
+
+it('keeps the issue usable when explain is unavailable on open and repairs it on Refresh', async () => {
+  host.explain.mockResolvedValueOnce({ ...available(null), state: 'unavailable', lastSuccessfulAt: null, problems: [{ source: 'orbi', code: 'rate_limited' }] });
+  await open('issues');
+  expect(text()).toMatch(/Status.*Restore builds.*Unavailable.*rate_limited.*Wait for GitHub.*Refresh.*Progress.*Pull request.*Attempts unavailable/s);
+  await press('Refresh selected issue');
+  expect(text()).toContain('Waiting for'); expect(text()).not.toContain('rate_limited');
+});
+
+it.each(['ai-fix-needed', 'ai-merged', 'ai-ready'])('keeps retained failures out of Needs you for %s', async label => {
+  await open('issues', { failure: report({ outcome: 'fix_needed', reason_code: 'tests_failed', action_code: 'fix_ticket', retry_safe: false }) }, undefined, [label]);
+  expect(text()).not.toContain('Needs you');
+  await press('Show Diagnostics');
+  expect(text()).toContain('tests_failed');
+});

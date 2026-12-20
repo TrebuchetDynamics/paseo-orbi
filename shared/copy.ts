@@ -83,6 +83,12 @@ export function explainReasonText(reason: string | { code: string }): string {
   return lookup(reasons, code);
 }
 
+export function attemptReasonText(code: string) {
+  if (code === 'checks_failed') return 'Pull request checks failed.';
+  if (Object.hasOwn(failures, code)) return failureText(code);
+  return Object.hasOwn(reasons, code) || code.startsWith('scene_') ? explainReasonText(code) : 'The reason is unknown.';
+}
+
 const questions = {
   pick_best: 'Choose the option best supported by the evidence.',
   missing_info: 'Orbi needs information only you can provide.',

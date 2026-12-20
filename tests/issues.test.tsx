@@ -612,6 +612,7 @@ describe('Issues user journey', () => {
     await act(async () => prLink.props.onPress());
     expect(host.openExternalUrl).toHaveBeenLastCalledWith(`https://github.com/${repo}/pull/42`);
     expect(rpcCounts()).toEqual(beforePr);
+    await act(async () => renderer.root.findByProps({ accessibilityLabel: 'Show Diagnostics' }).props.onPress());
     expect(JSON.stringify(renderer.toJSON())).toContain('(scene)');
     expect(JSON.stringify(renderer.toJSON())).toContain('Merge evidence: ');
     await rerender(screenProps);
@@ -624,6 +625,7 @@ describe('Issues user journey', () => {
     const detailKey = (hostId = 'host-a', selectedRepo = repo) => ['paseo-orbi', hostId, 'demo', `issues.get:${selectedRepo}:1`];
     await rerender(issueRoute(1));
     const detail = issuesGet.output.parse(client.getQueryData(detailKey()));
+    await act(async () => renderer.root.findByProps({ accessibilityLabel: 'Show Diagnostics' }).props.onPress());
     const setIssue = async (url: string, hostId = 'host-a', selectedRepo = repo) => {
       await act(async () => { client.setQueryData(detailKey(hostId, selectedRepo), issuesGet.output.parse({ ...detail, data: { ...detail.data!, issue: { ...detail.data!.issue, url }, reports: { ...detail.data!.reports, prIdentity: { status: 'missing' } } } })); });
       await settle();
@@ -735,6 +737,7 @@ describe('Issues user journey', () => {
     expect(visible).toContain('config_mismatch');
     expect(renderer.root.findAll(node => node.props.accessibilityLabel === 'Select Rejected')).toHaveLength(0);
     await rerender(issueRoute(4));
+    await act(async () => renderer.root.findByProps({ accessibilityLabel: 'Show Diagnostics' }).props.onPress());
     visible = JSON.stringify(renderer.toJSON());
     expect(visible).toContain('unknown / incomplete or unavailable'); expect(visible).toContain('Reported run: '); expect(visible).toContain(run);
     expect(visible).not.toMatch(/TARGET_CANARY|PROSE_CANARY|BODY_CANARY/);
@@ -878,6 +881,7 @@ describe('Issues user journey', () => {
     expect(text()).toContain('CLEAN_ROW_TITLE');
     expect(text()).not.toMatch(/auth_denied|rate_limited|gh authentication|reset gate/);
     await rerender(issueRoute(4));
+    await act(async () => renderer.root.findByProps({ accessibilityLabel: 'Show Diagnostics' }).props.onPress());
     expect(text()).toContain('Example/project#4');
     expect(text()).not.toMatch(/auth_denied|rate_limited|gh authentication|reset gate/);
   });
@@ -975,7 +979,7 @@ it('shows compact issues, bounds paging and routes rows and exact numbers to sta
   expect(host.readIssue).not.toHaveBeenCalled();
   await rerender(issueRoute(42));
   expect(text()).toContain('Issue #42');
-  expect(text()).toContain('Merge evidence');
+  expect(text()).toContain('DETAIL_42_TITLE');
   expect(text()).not.toMatch(/PAGE_|Issue number|Next page/);
   expect(host.readIssues).toHaveBeenCalledTimes(10);
   await rerender(issueRoute(999));
@@ -1002,6 +1006,7 @@ it('ignores a late detail response for a previous issue number', async () => {
   const text = () => renderer.root.findAllByType('Text' as any).map(n => n.children.join('')).join('\n');
   await rerender(issueRoute(4));
   await rerender(issueRoute(5));
+  await act(async () => renderer.root.findByProps({ accessibilityLabel: 'Show Diagnostics' }).props.onPress());
   expect(text()).toContain('Example/project#5');
   await act(async () => finishFour(detailFor(4, 'LATE_FOUR_TITLE'))); await settle(); await settle();
   expect(text()).toContain('Example/project#5');
@@ -1069,7 +1074,8 @@ it('repository_change_separates_pending_lists_details_and_late_reads', async () 
   expect(renderer.root.findByProps({ accessibilityLabel: 'Open Reassigned/project issue 4 on GitHub' })).toBeDefined();
 });
 
-it('opens_a_complete_reported_run_in_runs_and_keeps_incomplete_reports_as_text', async () => {
+it('reads_a_complete_reported_run_in_place_and_keeps_incomplete_reports_as_text', async () => {
+  host.readRun.mockReset().mockRejectedValue(new Error('unavailable'));
   vi.useFakeTimers();
   const f = fakeReader();
   f.process.mockImplementation(async (_id, op) => {
@@ -1089,18 +1095,12 @@ it('opens_a_complete_reported_run_in_runs_and_keeps_incomplete_reports_as_text',
   cleanups.push(async () => { await act(async () => renderer.unmount()); client.clear(); });
   const settle = async () => { await act(async () => { await vi.advanceTimersByTimeAsync(2); }); };
   await settle(); await settle();
-  const controls = () => renderer.root.findAll(node => node.props.accessibilityLabel === `Inspect run ${run} in Runs`);
   const text = () => renderer.root.findAllByType('Text' as any).map(n => n.children.join('')).join('\n');
-  expect(controls()).toHaveLength(1);
-  expect(controls()[0].props.accessibilityRole).toBe('button');
   expect(text()).toContain(`Reported run: ${run}; reports complete`);
-  const reads = () => [host.readCatalog.mock.calls.length, host.readIssues.mock.calls.length, host.readIssue.mock.calls.length, f.process.mock.calls.length];
-  const beforeOpen = reads();
-  await act(async () => controls()[0].props.onPress()); await settle();
-  expect(openScreen).toHaveBeenCalledWith({ screenId: 'runs', params: { deploymentId: 'demo', issue: '4', runId: run } });
-  expect(host.readRun).not.toHaveBeenCalled(); // navigation adds no read of its own
-  expect(reads()).toEqual(beforeOpen);
-  // Incomplete or unestablished reports keep the existing plain wording and no control.
+  expect(host.readRun).toHaveBeenCalledExactlyOnceWith({ deploymentId: 'demo', issue: 4, runId: run });
+  await act(async () => renderer.root.findByProps({ accessibilityLabel: 'Show Run activity' }).props.onPress());
+  expect(host.readRun).toHaveBeenCalledTimes(1);
+  // Incomplete reports cannot establish a run, even with a retained id.
   const key = ['paseo-orbi', 'host-a', 'demo', `issues.get:${repo}:4`];
   const detail = issuesGet.output.parse(client.getQueryData(key));
   const setReports = async (reports: object) => {
@@ -1108,15 +1108,16 @@ it('opens_a_complete_reported_run_in_runs_and_keeps_incomplete_reports_as_text',
     await settle();
   };
   await setReports({ ...detail.data!.reports, complete: false, selectedRunId: null });
-  expect(controls()).toHaveLength(0);
+  expect(text()).toContain('No run selected.');
   expect(text()).toContain('Reported run: unknown; reports incomplete — current run not established; retained evidence may be stale');
   await setReports({ ...detail.data!.reports, complete: false, selectedRunId: run });
-  expect(controls()).toHaveLength(0);
+  expect(text()).toContain('No run selected.');
   expect(text()).toContain(`Reported run: ${run}; reports incomplete — current run not established; retained evidence may be stale`);
   await setReports({ ...detail.data!.reports, complete: true, selectedRunId: null });
-  expect(controls()).toHaveLength(0);
+  expect(text()).toContain('No run selected.');
   expect(text()).toContain('Reported run: unknown; reports complete');
-  expect(openScreen).toHaveBeenCalledTimes(1);
+  expect(host.readRun).toHaveBeenCalledTimes(1);
+  expect(openScreen).not.toHaveBeenCalled();
 });
 
 it('renders recorded base-CI, scene round and receipt values only while their status is available', async () => {
@@ -1144,6 +1145,7 @@ it('renders recorded base-CI, scene round and receipt values only while their st
   await rerender(issueRoute(4));
   const reads = () => [host.readCatalog.mock.calls.length, host.readIssues.mock.calls.length, host.readIssue.mock.calls.length, f.process.mock.calls.length];
   const before = reads();
+  await act(async () => renderer.root.findByProps({ accessibilityLabel: 'Show Diagnostics' }).props.onPress());
   // The validated base-CI, scene and receipt values arrive in issues.get and are rendered from there.
   expect(text()).toContain('Base CI: waiting; PR #42');
   expect(text()).toContain(waitGuidance('waiting'));
@@ -1201,18 +1203,15 @@ it('explains only on selection and refresh, retaining attempts on scoped failure
   host.readIssues.mockResolvedValue(available({ repo, page: 1, records: [issue] }));
   host.readIssue.mockResolvedValue(available({ issue, reports: select([]), dependencies: { complete: true, records: [] }, mergeEvidence: 'unknown' }));
   host.explain.mockClear().mockResolvedValueOnce(available(explain));
-  const { renderer, settle, rerender } = await renderIssues(issueRoute(4));
+  const { renderer, settle } = await renderIssues(issueRoute(4));
   const press = async (accessibilityLabel: string) => { await act(async () => renderer.root.findByProps({ accessibilityLabel }).props.onPress()); await settle(); await settle(); };
   const text = () => renderer.root.findAllByType('Text' as any).map(n => n.children.join('')).join('\n');
+  await press('Show Diagnostics');
   expect(text()).toContain('Merge evidence: unknown');
-  expect(host.explain).not.toHaveBeenCalled();
-  await rerender(screenProps);
-  await rerender(issueRoute(4));
   expect(host.explain).toHaveBeenCalledWith({ deploymentId: 'demo', issue: 4 });
-  expect(text()).toMatch(/not claimable.*blocked by #12/is);
-  expect(text()).toMatch(/alice.*11111111.*failed.*checks_failed.*bob.*22222222.*merged.*review rounds: 2/is);
+  expect(text()).toMatch(/Waiting for.*#12/s);
+  expect(text()).toMatch(/bob.*22222222.*merged.*review rounds: 2.*alice.*11111111.*failed.*Pull request checks failed/s);
   for (const attempt of explain.attempts) expect(renderer.root.findAll(n => n.props.href === attempt.pr_url).length).toBeGreaterThan(0);
-  await rerender(issueRoute(4));
   await act(async () => { await vi.advanceTimersByTimeAsync(31000); });
   expect(host.explain).toHaveBeenCalledTimes(1);
   for (const code of ['rate_limited', 'unsupported_version']) {

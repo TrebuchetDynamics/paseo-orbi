@@ -219,7 +219,7 @@ import { Shell } from '../client/shell';
 import { BlockerEvidence } from '../client/blockers';
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const theme = { colors: { foreground: '#eee', foregroundMuted: '#aaa', surface0: '#111' } } as any;
-const props = { theme, host: { id: 'host-a', label: 'Host A' }, layout: { compact: true, platform: 'web' }, params: { deploymentId: 'demo', issue: '4' }, route: 'blockers', openScreen: vi.fn() } as unknown as React.ComponentProps<typeof Shell>;
+const props = { theme, host: { id: 'host-a', label: 'Host A' }, layout: { compact: true, platform: 'web' }, params: { deploymentId: 'demo', issue: '' }, route: 'blockers', openScreen: vi.fn() } as unknown as React.ComponentProps<typeof Shell>;
 function safeBlocker(number = 4): Blocker {
   const r = reports();
   return { issue: issue(number), attention: 'manual_attention', reports: { selectedRunId: run, attribution: r.attribution, complete: true, failure: r.failure, question: r.question, answer: r.answer, scene: r.scene, baseCi: r.baseCi.status === 'available' ? { ...r.baseCi, data: { state: r.baseCi.data.state, pr: r.baseCi.data.pr } } : r.baseCi } };
@@ -352,7 +352,7 @@ it('partial_stale_and_layout', async () => {
   expect(JSON.stringify(renderer.toJSON())).toContain('current run not established');
   // A complete empty scope is distinguishable from an initial failure on another selection.
   host.readBlockers.mockResolvedValue({ state: 'unavailable', data: null, observedAt: stamp, lastSuccessfulAt: null, problems: [{ source: 'github', code: 'auth_denied' }] });
-  await screen.update({ ...props, params: { deploymentId: 'other', issue: '4' } });
+  await screen.update({ ...props, params: { deploymentId: 'other', issue: '' } });
   visible = JSON.stringify(renderer.toJSON()); expect(visible).toContain('Unavailable'); expect(visible).not.toContain('No blockers in');
   host.readBlockers.mockResolvedValue(available({ repo: 'Example/other', page: 1, hasNextPage: false, complete: true, records: [] }));
   await act(async () => renderer.root.findByProps({ testID: 'orbi-blockers' }).findAllByProps({ accessibilityLabel: 'Refresh' })[0].props.onPress()); await settle(); await settle();
@@ -372,12 +372,12 @@ it('ignores_late_issue_deployment_and_host_callbacks', async () => {
   let late!: (value: unknown) => void;
   host.readBlockers.mockImplementationOnce(() => new Promise(resolve => { late = resolve; })).mockResolvedValue(available({ repo, page: 1, hasNextPage: false, complete: true, records: [] }));
   await act(async () => screen.renderer.root.findByProps({ accessibilityLabel: 'Next blockers page' }).props.onPress()); await screen.settle();
-  await screen.update({ ...props, params: { deploymentId: 'other', issue: '4' } });
+  await screen.update({ ...props, params: { deploymentId: 'other', issue: '' } });
   await act(async () => late(available({ repo: 'LATE_CALLBACK_CANARY', page: 2, hasNextPage: false, complete: true, records: [] }))); await screen.settle();
   expect(JSON.stringify(screen.renderer.toJSON())).not.toContain('LATE_CALLBACK_CANARY');
   let lateHost!: (value: unknown) => void;
   host.readBlockers.mockImplementationOnce(() => new Promise(resolve => { lateHost = resolve; }));
-  await screen.update({ ...props, params: { deploymentId: 'demo', issue: '4' } });
+  await screen.update({ ...props, params: { deploymentId: 'demo', issue: '' } });
   await act(async () => { screen.renderer.root.findByProps({ testID: 'orbi-blockers' }).findAllByProps({ accessibilityLabel: 'Refresh' })[0].props.onPress(); }); await screen.settle();
   host.hosts.push({ serverId: 'host-b', label: 'Host B', status: 'online' });
   cleanups.push(() => host.hosts.pop());

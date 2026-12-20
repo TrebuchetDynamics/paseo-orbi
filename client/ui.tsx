@@ -61,8 +61,8 @@ export function LabeledInput({ theme, label, style, ...input }: Themed & TextInp
   </View>;
 }
 
-export function Disclosure({ theme, label, children }: Themed & { label: string; children: ReactNode }) {
-  const [expanded, setExpanded] = useState(false);
+export function Disclosure({ theme, label, initiallyExpanded = false, children }: Themed & { label: string; initiallyExpanded?: boolean; children: ReactNode }) {
+  const [expanded, setExpanded] = useState(initiallyExpanded);
   const action = `${expanded ? 'Hide' : 'Show'} ${label}`;
   return <View style={{ gap: 8 }}>
     <ActionButton theme={theme} label={action} accessibilityName={action} expanded={expanded} onPress={() => setExpanded(value => !value)} />
