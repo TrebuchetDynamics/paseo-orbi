@@ -9,7 +9,7 @@ import { Pressable, Text, type ViewStyle } from 'react-native';
 // busy) is announced and drawn; a disabled or busy button ignores the press so
 // one service action can never be submitted twice.
 
-export type ActionVariant = 'primary' | 'secondary' | 'danger';
+export type ActionVariant = 'primary' | 'secondary' | 'danger' | 'quiet';
 
 const MIN_TARGET = 44;
 
@@ -43,6 +43,7 @@ export function ActionButton({
   const tone = {
     primary: { backgroundColor: colors.accent, borderColor: colors.accent, ink: colors.accentForeground },
     secondary: { backgroundColor: selected ? colors.surface2 : colors.surface1, borderColor: selected ? colors.accent : colors.border, ink: colors.foreground },
+    quiet: { backgroundColor: undefined, borderColor: undefined, ink: colors.accent },
     danger: { backgroundColor: colors.surface1, borderColor: colors.statusDanger, ink: colors.statusDanger },
   }[variant];
   return <Pressable
@@ -58,7 +59,8 @@ export function ActionButton({
     style={({ pressed }) => ({
       minHeight: MIN_TARGET, minWidth: MIN_TARGET, maxWidth: '100%',
       flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
-      paddingHorizontal: 12, borderRadius: 8, borderWidth: 2,
+      paddingHorizontal: 12, borderRadius: 8, borderWidth: variant === 'quiet' ? 0 : 2,
+      ...(focused && variant === 'quiet' && { outlineWidth: 2, outlineColor: colors.accent }),
       alignSelf: 'flex-start',
       backgroundColor: tone.backgroundColor,
       // A keyboard/app focus ring is always a visible change: the accent ring on

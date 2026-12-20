@@ -128,11 +128,12 @@ export async function assertState(page: Page, view: string, scenario: string) {
   if (view === 'services') {
     await expect(page.getByTestId('orbi-host-services')).toContainText('Services: Current'); return;
   }
-  const status = scenario === 'stale' ? 'Stale' : scenario === 'unavailable' ? 'Unavailable' : scenario === 'partial' ? 'Partial' : 'Current';
+  const status = scenario === 'stale' ? 'Stale' : scenario === 'unavailable' ? 'Unavailable' : scenario === 'partial' ? 'Partial' : null;
   if (view === 'home') {
     const home = page.getByTestId('orbi-home');
     const running = home.getByRole('heading', { name: 'Running now' }).locator('..');
-    await expect(running).toContainText(status, { timeout: 65000 });
+    if (status) await expect(running).toContainText(status, { timeout: 65000 });
+    else await expect(running).toHaveText('Running nowRefresh');
     if (scenario === 'empty') await expect(home).toContainText('2 slots idle');
     if (scenario === 'available') await expect(home).toContainText('Slot 1 · #42 Issue 42');
     return;
@@ -140,8 +141,11 @@ export async function assertState(page: Page, view: string, scenario: string) {
   const feature = page.getByTestId('orbi-issues');
   if (view === 'issue-detail' || scenario === 'partial') {
     await expect(page.getByTestId('plugin-surface-title')).toHaveText('Issue #42');
-    await expect(feature.getByRole('heading', { name: 'Issue #42' }).locator('..')).toContainText(status, { timeout: 65000 });
-  } else await expect(feature.getByText(status, { exact: true })).toBeVisible({ timeout: 65000 });
+    const heading = feature.getByRole('heading', { name: 'Issue #42' }).locator('..');
+    if (status) await expect(heading).toContainText(status, { timeout: 65000 });
+    else await expect(heading).toHaveText('Issue #42Refresh');
+  } else if (status) await expect(feature.getByText(status, { exact: true })).toBeVisible({ timeout: 65000 });
+  else await expect(feature.getByText('Current', { exact: true })).toHaveCount(0);
   if (scenario === 'empty') await expect(feature).toContainText('No issues on this observed page.');
   if (scenario === 'available') await expect(feature).toContainText('host-a synthetic issue 42');
 }

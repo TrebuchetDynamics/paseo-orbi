@@ -289,7 +289,7 @@ import { claimOf, ObservationView, useObservationQuery } from '../client/observa
 import type { Observation } from '../shared/common';
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const props = {
-  theme: { colors: { foreground: '#eee', foregroundMuted: '#aaa', surface0: '#111' } },
+  theme: { colors: { accent: '#abc', foreground: '#eee', foregroundMuted: '#aaa', surface0: '#111' } },
   host: { id: 'host-a', label: 'Host A' }, layout: { compact: true, platform: 'ios' }, params: {},
 } as PluginScreenProps;
 const settle = async () => { await act(async () => { await vi.advanceTimersByTimeAsync(1); }); };
@@ -402,10 +402,10 @@ describe('package_and_registration', () => {
       expect(renderer.root.findAll(node => typeof node.props.accessibilityLabel === 'string' && node.props.accessibilityLabel.startsWith('Open '))).toHaveLength(3);
       expect(JSON.stringify(renderer.toJSON())).not.toContain('Read-only. Open Fleet');
       expect(renderer.root.findByType('ScrollView' as any).props.contentContainerStyle.padding).toBe(16);
-      const light = { ...props, params: { deploymentId: 'rejected', ...detail }, theme: { colors: { ...props.theme.colors, foreground: '#222', foregroundMuted: '#555', surface0: '#fff' } }, layout: { compact: false, platform: 'web' } } as PluginScreenProps;
+      const light = { ...props, params: { deploymentId: 'rejected', ...detail }, theme: { colors: { ...props.theme.colors, accent: '#036', foreground: '#222', foregroundMuted: '#555', surface0: '#fff' } }, layout: { compact: false, platform: 'web' } } as PluginScreenProps;
       await act(async () => renderer.update(tree(client, React.createElement(screen.Component, light))));
       expect(renderer.root.findByType('ScrollView' as any).props.contentContainerStyle.padding).toBe(24);
-      for (const text of renderer.root.findAllByType('Text' as any)) expect(text.props.style.color).toBe(screen.id === 'fleet' && text.props.style.flex === 1 ? '#555' : '#222');
+      for (const text of renderer.root.findAllByType('Text' as any)) expect(text.props.style.color).toBe(text.children[0] === 'Refresh' ? '#036' : screen.id === 'fleet' && text.props.style.flex === 1 ? '#555' : '#222');
       if (screen.id === 'issues' || screen.id === 'blockers') {
         // Dropping the repeated host line keeps the offline sentence on the two
         // routes that used to carry it.
@@ -575,7 +575,7 @@ describe('bounded_reads_and_lifecycle client', () => {
       expect(button().findByType('Text' as any).children).toEqual(['Refresh']);
       const opacity = button().props.style({ pressed: false }).opacity;
       if (disabled || busy) expect(opacity).toBeLessThan(1); else expect(opacity).toBe(1);
-      expect(button().findByType('Text' as any).props.style.color).toBe(props.theme.colors.foreground);
+      expect(button().findByType('Text' as any).props.style.color).toBe(props.theme.colors.accent);
     };
     const activate = async () => { await act(async () => { if (!button().props.disabled) await button().props.onPress(); }); await settle(); };
     const update = async (connected: boolean, foreground: boolean) => {
@@ -588,7 +588,7 @@ describe('bounded_reads_and_lifecycle client', () => {
     await activate(); expect(read).toHaveBeenCalledTimes(1);
     await act(async () => { complete(success('retained data')); }); await settle();
     gate(false, false);
-    expect(JSON.stringify(renderer.toJSON())).toContain('Current · Updated just now');
+    expect(JSON.stringify(renderer.toJSON())).not.toMatch(/Current|Updated just now/);
     expect(renderer.root.findAllByProps({ accessibilityLabel: 'Observation status: Current' })).toHaveLength(0);
     expect(renderer.root.findAllByType('View' as any).every(node => !node.props.accessible)).toBe(true);
 
@@ -643,7 +643,7 @@ describe('bounded_reads_and_lifecycle client', () => {
     read.mockImplementation(async () => success('repaired data'));
     await activate(); gate(false, false);
     expect(read).toHaveBeenCalledTimes(4);
-    expect(JSON.stringify(renderer.toJSON())).toContain('Current · Updated just now');
+    expect(JSON.stringify(renderer.toJSON())).not.toMatch(/Current|Updated just now/);
     expect(renderer.root.findAllByProps({ accessibilityLabel: 'Observation status: Current' })).toHaveLength(0);
     expect(renderer.root.findAllByProps({ accessibilityRole: 'alert' })).toHaveLength(0);
     expect(JSON.stringify(renderer.toJSON())).toContain('repaired data');

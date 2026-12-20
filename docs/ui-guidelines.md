@@ -11,14 +11,30 @@ what the operator can do, such as “Actions are hidden until services are read 
 
 ## 5. One status in one place
 
-Use `Section` from `client/ui.tsx`. Show **Current, Partial, Stale, Unavailable,
-Off, Offline** or **Loading** once beside the title, with the relative update
-time when known and optional Refresh in the same header row. Use the observation
-claim, not a second interpretation of the payload. Always pair color with text.
+Use `Section` from `client/ui.tsx` for a heading and body, or `SectionHeader`
+for a standalone title with optional `count` and `action={{ label, onPress }}`.
+The trailing action (including Refresh) is quiet. Pass the observation claim
+and `observedAt`: fresh results need no “Current” or update time. Keep the
+relative age for stale or failing reads. Pass `problems` to show `problemText`
+instead of a generic status. Do not repeat problems in the body.
 
-## 6. One control style
+## 6. Controls and lists
 
-Use `ActionButton` or a `Row` built on it for every pressable, with a minimum
-44 × 44 target. Use `Disclosure` for Show/Hide controls. Use `LabeledInput` so
-every input has a visible label and the same accessible name, even after typing.
-Use only `theme.colors` for colors.
+Use only `theme.colors` for colors. Give every action at least 44 × 44 px.
+
+- `ActionButton`: reserve filled `primary` for the main action. Use `secondary`
+  for alternatives, `quiet` for low-emphasis actions and `danger` for destructive ones.
+- Prefer `ListRow` over `Row` in dense lists. The whole borderless row is a
+  single target at least 56 px high. Pass `divider={index > 0}` for a 1 px
+  separator, a two-line `title`, one-line `meta` and optional `trailing` time.
+  `labels` renders two inline `Chip`s at most, then `+N`. Chips are not buttons.
+- Pair the leading 8 px `StatusDot` with text. Set `tone` to `attention`,
+  `running`, `waiting`, `ok` or `muted`; never rely on color alone.
+- `SegmentedControl` takes short, unique `options`, a selected `value` and
+  `onChange`. Keep its equal-width tabs on one line.
+- `Sheet` takes `title`, `open`, `onOpenChange` and `items` (row props plus
+  stable `id`). Set `searchable` to filter titles. Selecting a row invokes
+  its `onPress` and requests dismissal with `onOpenChange(false)`. Let the
+  SDK modal own dismissal and its `FlatList` own scrolling.
+- Use `Disclosure` for Show/Hide controls and `LabeledInput` to keep input
+  labels visible and accessible after typing.

@@ -1,6 +1,8 @@
 import { useState, type ComponentProps, type ReactNode } from 'react';
-import { Text, TextInput, View, type TextInputProps } from 'react-native';
-import { freshnessText } from '../shared/copy';
+import { FlatList, Modal, TextInput } from '@getpaseo/plugin/client/ui';
+import { Pressable, Text, View, type TextInputProps } from 'react-native';
+import type { Problem } from '../shared/common';
+import { freshnessText, problemText } from '../shared/copy';
 import { ActionButton } from './action-button';
 import type { Claim } from './observation';
 
@@ -18,26 +20,110 @@ export function relativeTime(iso: string | null) {
   return `${days} day${days === 1 ? '' : 's'} ago`;
 }
 
-export function Section({ theme, title, headingID, status, claim, observedAt, onRefresh, refreshName, refreshDisabled, refreshing, children }: Themed & {
-  title: string; claim: Pick<Claim, 'state' | 'reach'>; observedAt: string | null;
-  headingID?: string; status?: string; refreshName?: string; refreshDisabled?: boolean;
-  onRefresh?: () => void; refreshing?: boolean; children: ReactNode;
+type HeaderProps = Themed & {
+  title: string; headingID?: string; count?: number; status?: string;
+  claim?: Pick<Claim, 'state' | 'reach'>; observedAt?: string | null; problems?: Problem[];
+  action?: Pick<ButtonProps, 'onPress' | 'disabled' | 'busy'> & { label: string; accessibilityName?: string };
+};
+
+export function SectionHeader({ theme, title, headingID, count, status, claim, observedAt, problems, action }: HeaderProps) {
+  const { foreground, foregroundMuted } = theme.colors;
+  const showAge = claim && (!claim.reach || ['stale', 'partial', 'unavailable'].includes(claim.state));
+  const detail = status ?? (claim && freshnessText(claim, showAge ? relativeTime(observedAt ?? null) : null));
+  return <View style={{ gap: 4 }}>
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44 }}>
+      <Text testID={headingID} accessibilityRole="header" style={{ color: foreground, fontWeight: '600', flexShrink: 1 }}>{title}</Text>
+      {count !== undefined && <Text style={{ color: foregroundMuted }}>{count}</Text>}
+      {detail && detail !== 'Current' && !problems?.length
+        ? <Text style={{ color: status ? foreground : foregroundMuted, flex: 1 }}>{detail}</Text>
+        : action && <View style={{ flex: 1 }} />}
+      {action && <ActionButton theme={theme} variant="quiet" {...action} accessibilityName={action.accessibilityName ?? action.label} />}
+    </View>
+    {problems?.map((problem, index) => <Text key={index} accessibilityRole="alert" style={{ color: foreground }}>{problemText(problem)}</Text>)}
+  </View>;
+}
+
+export function Section({ onRefresh, refreshName, refreshDisabled, refreshing, children, ...header }: Omit<HeaderProps, 'action'> & Required<Pick<HeaderProps, 'claim' | 'observedAt'>> & {
+  refreshName?: string; refreshDisabled?: boolean; onRefresh?: () => void; refreshing?: boolean; children: ReactNode;
 }) {
   return <View style={{ gap: 8 }}>
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-      <Text testID={headingID} accessibilityRole="header" style={{ color: theme.colors.foreground, fontWeight: '600', flexShrink: 1 }}>{title}</Text>
-      <Text style={{ color: status ? theme.colors.foreground : theme.colors.foregroundMuted, flex: 1, minWidth: 84 }}>{status ?? freshnessText(claim, relativeTime(observedAt))}</Text>
-      {onRefresh && <ActionButton theme={theme} label="Refresh" accessibilityName={refreshName ?? `Refresh ${title}`} disabled={refreshDisabled} busy={refreshing} onPress={onRefresh} />}
-    </View>
+    <SectionHeader {...header} action={onRefresh && { label: 'Refresh', accessibilityName: refreshName ?? `Refresh ${header.title}`,
+      disabled: refreshDisabled, busy: refreshing, onPress: onRefresh }} />
     {children}
   </View>;
 }
 
 type Badge = { text: string; tone: 'attention' | 'running' | 'waiting' | 'ok' | 'muted' };
-export function StatusBadge({ theme: { colors }, text, tone }: Themed & Badge) {
-  const ink = { attention: colors.statusDanger, running: colors.accent, waiting: colors.statusWarning,
-    ok: colors.statusSuccess, muted: colors.foregroundMuted };
-  return <Text style={{ color: ink[tone], fontWeight: '600', flexShrink: 1 }}>{text}</Text>;
+function toneColor({ colors }: Themed['theme'], tone: Badge['tone']) {
+  return { attention: colors.statusDanger, running: colors.accent, waiting: colors.statusWarning,
+    ok: colors.statusSuccess, muted: colors.foregroundMuted }[tone];
+}
+export function StatusBadge({ theme, text, tone }: Themed & Badge) {
+  return <Text style={{ color: toneColor(theme, tone), fontWeight: '600', flexShrink: 1 }}>{text}</Text>;
+}
+
+export function StatusDot({ theme, tone }: Themed & Pick<Badge, 'tone'>) {
+  return <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: toneColor(theme, tone) }} />;
+}
+
+export function Chip({ theme, label }: Themed & { label: string }) {
+  return <Text numberOfLines={1} style={{ backgroundColor: theme.colors.surface2, color: theme.colors.foreground,
+    fontSize: 12, paddingHorizontal: 6, paddingVertical: 2, borderRadius: 8, flexShrink: 1 }}>{label}</Text>;
+}
+
+type ListItem = Pick<ButtonProps, 'onPress' | 'testID'> & {
+  title: string; meta?: string; trailing?: string; tone?: Badge['tone']; labels?: string[];
+};
+export function ListRow({ theme, title, meta, trailing, tone = 'muted', labels = [], onPress, testID, divider }: Themed & ListItem & { divider?: boolean }) {
+  const { colors } = theme;
+  return <Pressable testID={testID} accessibilityRole="button" onPress={onPress}
+    accessibilityLabel={[title, meta, ...labels, trailing].filter(Boolean).join(', ')}
+    style={({ pressed }) => ({ alignSelf: 'stretch', flexDirection: 'row', alignItems: 'center', minHeight: 56,
+      gap: 10, paddingVertical: 8, backgroundColor: pressed ? colors.surface1 : undefined })}>
+    {divider && <View style={{ position: 'absolute', left: 0, right: 0, top: 0, height: 1, backgroundColor: colors.border }} />}
+    <StatusDot theme={theme} tone={tone} />
+    <View style={{ flex: 1, gap: 3 }}>
+      <Text numberOfLines={2} style={{ color: colors.foreground, fontWeight: '600' }}>{title}</Text>
+      {meta && <Text numberOfLines={1} style={{ color: colors.foregroundMuted }}>{meta}</Text>}
+      {labels.length > 0 && <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+        {labels.slice(0, 2).map(label => <Chip key={label} theme={theme} label={label} />)}
+        {labels.length > 2 && <Text style={{ color: colors.foregroundMuted }}>{`+${labels.length - 2}`}</Text>}
+      </View>}
+    </View>
+    {trailing && <Text numberOfLines={1} style={{ color: colors.foregroundMuted }}>{trailing}</Text>}
+  </Pressable>;
+}
+
+export function SegmentedControl({ theme, options, value, onChange }: Themed & {
+  options: string[]; value: string; onChange: (option: string) => void;
+}) {
+  return <View accessibilityRole="tablist" style={{ flexDirection: 'row' }}>
+    {options.map(option => <Pressable key={option} accessibilityRole="tab" accessibilityState={{ selected: value === option }}
+      onPress={() => onChange(option)} style={{ flex: 1, height: 44, minWidth: 44, alignItems: 'center', justifyContent: 'center',
+        borderRadius: 8, backgroundColor: value === option ? theme.colors.surface2 : undefined }}>
+      <Text numberOfLines={1} style={{ color: theme.colors.foreground }}>{option}</Text>
+    </Pressable>)}
+  </View>;
+}
+
+export function Sheet({ theme, title, open, onOpenChange, searchable, items }: Themed & {
+  title: string; open: boolean; onOpenChange: (open: boolean) => void; searchable?: boolean; items: (ListItem & { id: string })[];
+}) {
+  const [query, setQuery] = useState('');
+  function changeOpen(next: boolean) {
+    if (!next) setQuery('');
+    onOpenChange(next);
+  }
+  const term = searchable && query.trim().toLowerCase();
+  const rows = term ? items.filter(item => item.title.toLowerCase().includes(term)) : items;
+  return <Modal title={title} open={open} onOpenChange={changeOpen}>
+    <Modal.Content scrollable={false} contentContainerStyle={{ padding: 12, gap: 8 }}>
+      {searchable && <LabeledInput theme={theme} label="Search" value={query} onChangeText={setQuery} />}
+      <FlatList style={{ flex: 1, minHeight: 0 }} data={rows} keyExtractor={item => item.id} keyboardShouldPersistTaps="handled"
+        renderItem={({ item, index }) => <ListRow theme={theme} {...item} divider={index > 0}
+          onPress={() => { item.onPress(); changeOpen(false); }} />} />
+    </Modal.Content>
+  </Modal>;
 }
 
 export function Row({ theme, title, meta, badge, ...press }: Pick<ButtonProps, 'theme' | 'onPress' | 'selected' | 'expanded' | 'disabled' | 'busy'> & {

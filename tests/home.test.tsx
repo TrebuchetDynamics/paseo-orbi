@@ -62,7 +62,7 @@ it('prioritizes operator action and occupied slots, then waiting, ready, five me
   expect(page).toContain('Slot 1 · #162 Issue 162\nReview · Read 2 min ago');
   expect(page).toContain('1 slot idle');
   expect(page.match(/#162/g)).toHaveLength(1);
-  expect(page).toMatch(/Waiting\n.*\n#7 Issue 7\n.*checks/i);
+  expect(page).toMatch(/Waiting\n#7 Issue 7\n.*checks/i);
   expect(page).toContain('#163 Next');
   expect(page).toContain('#94 Done'); expect(page).not.toContain('#95 Done');
   expect(page).toContain('Capacity: 3'); expect(page).toContain('Dispatch label: ai-ready');
@@ -127,7 +127,8 @@ it('keeps attention independent when status is rate limited', async () => {
   expect(text(renderer)).toContain('#5 Deploy');
   expect(text(renderer)).toContain('rate_limited');
   host.readFleet.mockResolvedValue(fleet); await press('Refresh Running now');
-  expect(text(renderer)).toContain('Running now\nCurrent');
+  expect(text(renderer)).toContain('Running now\nRefresh');
+  expect(text(renderer)).not.toMatch(/Running now\n(Current|Stale|Updated)/);
 });
 it('names the empty host without a setup guide or repository reads', async () => {
   host.readCatalog.mockResolvedValue({ state: 'unconfigured', entries: [], problems: [] });

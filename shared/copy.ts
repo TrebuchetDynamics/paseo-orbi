@@ -1,3 +1,4 @@
+import type { Problem } from './common';
 import { jobMinutes, type Job } from './jobs';
 import type { GithubAccount } from './github-account';
 import type { CreateIssueResult, RelabelAction, RelabelResult, ReportSelection } from './issues';
@@ -97,6 +98,16 @@ const questions = {
   authority: 'A person must approve this decision.',
 };
 export const questionClassText = (decision: string) => lookup(questions, decision);
+
+export function problemText({ source, code }: Problem) {
+  if (code === 'auth_denied') return 'Access was denied. Check permissions, then refresh.';
+  if (code === 'rate_limited') return 'GitHub’s request limit was reached. Wait for it to reset, then refresh.';
+  if (code === 'network_failed') return 'Check the network connection, then refresh.';
+  const check = { systemd: 'service', github: 'GitHub', journal: 'journal', filesystem: 'file',
+    orbi: 'Orbi', labels: 'label', config: 'configuration' }[source];
+  if (code === 'process_limit') return `The ${check} check is busy. Wait a moment, then refresh.`;
+  return `The ${check} check failed. Check the host, then refresh.`;
+}
 
 const statusWords = {
   available: 'Current', complete: 'Current', partial: 'Partial', stale: 'Stale',
