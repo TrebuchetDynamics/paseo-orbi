@@ -455,26 +455,29 @@ it('allows only the enumerated host programs and subcommands, including unexerci
     git: ['-C dir remote get-url origin'],
     journalctl: ['--user -u'],
     systemctl: ['--user show', '--user show', '--user list-units', '--user list-unit-files',
-      'args', '--user list-units', '--user list-unit-files', '--user is-enabled', '--user disable --now', '--user daemon-reload', '--user reset-failed'],
+      '--user list-units', '--user list-unit-files', '--user is-enabled', '--user disable --now', '--user daemon-reload', '--user reset-failed'],
     orbi: ['--version', 'status', 'status', 'config', 'explain', 'notify test', 'milestone set', 'suggest', 'amend', 'split', 'fix-base'],
-    python3: ['-B script ...args', '-B script ...args', '-B script start', '-B script stop', '-B script update all', '-B script set slots', '-B script set model',
+    python3: ['-B script start', '-B script stop', '-B script update all', '-B script set slots', '-B script set model',
       '-B script set slots', '-B script start', '-B script stop', '-B script update', '-B script health', '-B script prune', '-B script prune --apply'],
   };
   const { ticketCommand, deploymentsAct } = await import('../shared/jobs');
   const actual: string[] = [];
+  const forwarded: string[] = [];
   // The two spawn sites and their read forwarding calls are pinned above. Count
   // forwarded args as well as both branches of each builder, even on error paths.
   function record(node: ts.Expression, program?: string) {
     if (ts.isConditionalExpression(node)) {
       record(node.whenTrue, program); record(node.whenFalse, program); return;
     }
-    if (node.getText() === 'args') { actual.push(`${program} args`); return; }
+    // Only these adapters forward previously checked argv without adding a verb.
+    if (program === 'systemctl' && ts.isIdentifier(node) && node.text === 'args') { forwarded.push(program); return; }
+    if (program === 'python3' && node.getText() === "['-B', script, ...args]") { forwarded.push(program); return; }
     if (!ts.isArrayLiteralExpression(node)) throw new Error(`Unexpected argv: ${node.getText()}`);
     const words = node.elements.map(e => ts.isStringLiteral(e) ? e.text : e.getText());
     const [first, second, third, , fifth] = words;
-    if (first === 'verb') {
+    if (node.elements[0].getText() === 'verb') {
       for (const verb of ticketCommand.options) actual.push(`${program} ${verb.replace('_', '-')}`);
-    } else if (first === 'input.action') {
+    } else if (node.elements[0].getText() === 'input.action') {
       // Remove and Notify return before the generic Kit invocation.
       for (const { shape: { action } } of deploymentsAct.input.options) {
         if ('options' in action) for (const verb of action.options) {
@@ -499,17 +502,43 @@ it('allows only the enumerated host programs and subcommands, including unexerci
   }
   for (const file of ['server/jobs.ts', 'server/remove-deployment.ts', 'server/read-ports.ts', 'server/orbi-cli.ts']) {
     const source = ts.createSourceFile(file, read(file), ts.ScriptTarget.Latest, true);
+    let command: string | undefined;
     function visit(node: ts.Node) {
+      if (ts.isIdentifier(node) && node.text === 'spawn') {
+        // A second import alias or a saved function reference bypasses call-site counting.
+        expect(ts.isImportSpecifier(node.parent) ? !node.parent.propertyName :
+          ts.isCallExpression(node.parent) && node.parent.expression === node, file).toBe(true);
+      }
+      if (ts.isVariableDeclaration(node) && node.name.getText() === 'verb') {
+        expect(node.initializer?.getText()).toBe("command === 'fix_base' ? 'fix-base' : command");
+      }
       if (ts.isVariableDeclaration(node) && node.name.getText() === 'args' && node.initializer && node.initializer.getText() !== 'argv(command)') record(node.initializer);
-      if (ts.isBinaryExpression(node) && node.left.getText() === 'args' && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) record(node.right);
+      if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+        const left = node.left.getText();
+        if (left === 'command') {
+          if (!ts.isStringLiteral(node.right)) throw new Error(`Unexpected program: ${node.getText()}`);
+          command = node.right.text;
+        }
+        if (left === 'args') {
+          expect(command).toBeDefined();
+          record(node.right, command);
+          command = undefined;
+        }
+        expect(left).not.toMatch(/^args[.\[]/);
+      }
       if (ts.isReturnStatement(node) && node.expression && file === 'server/orbi-cli.ts' && ts.isArrayLiteralExpression(node.expression)) record(node.expression, 'orbi');
       if (ts.isCallExpression(node)) {
         const [step, args] = node.arguments;
+        if (/^args[.\[]/.test(node.expression.getText())) {
+          expect(["args.join(' ')", "args.push('-f', `labels[]=${dispatch}`)"]).toContain(node.getText());
+        }
         switch (node.expression.getText()) {
           case 'ctl': record(step, 'systemctl'); break;
           case 'run': {
             const program = step.getText() === "'clone'" ? 'gh' : step.getText() === "'remove'" ? 'systemctl' : 'python3';
-            record(args, node.arguments[3] ? 'orbi' : program);
+            const options = node.arguments[3];
+            if (options) expect(['{ orbiCli }', '{ orbiCli, env }']).toContain(options.getText());
+            record(args, options ? 'orbi' : program);
             break;
           }
           case 'this.operations.run':
@@ -520,5 +549,6 @@ it('allows only the enumerated host programs and subcommands, including unexerci
     }
     visit(source);
   }
+  expect(forwarded.sort()).toEqual(['python3', 'python3', 'systemctl']);
   expect(actual.sort()).toEqual(Object.entries(allowed).flatMap(([program, verbs]) => verbs.map(verb => `${program} ${verb}`)).sort());
 });
