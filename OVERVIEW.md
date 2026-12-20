@@ -1,6 +1,6 @@
 # Orbi observations in Paseo
 
-Open **Orbi** in the sidebar on the host you want to inspect. The three tabs are **Home · Issues · Services**. Switch repositories when more than one is authorized.
+Open **Orbi** in the sidebar on the host you want to inspect. To open a tab directly, press **Ctrl+K** (**Cmd+K** on macOS) to open the Command Center, search for **Orbi**, and choose **Open Orbi Home**, **Open Orbi Issues**, or **Open Orbi Services**. Switch repositories when more than one is authorized.
 
 - **Home** opens with **Needs you** and **Running now**. Below them, **Waiting**, **Next up** and **Recently merged** show where work stands. **Deployment** gives scheduler and capacity information and a **View services** link.
 - **Issues** browses GitHub by state and one exact label. Choose an issue row or enter an issue number and select **Open**.

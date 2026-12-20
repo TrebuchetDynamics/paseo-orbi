@@ -65,7 +65,7 @@ Source: [project files and runtime modules](https://paseo.sh/docs/plugins/refere
 | Sidebar entry | `addSidebarHeaderItem`, `addSidebarFooterItem` | Open the dashboard through `SidebarRow` |
 | Workspace tab | `addWorkspacePanel` | Candidate for repository-specific diagnostics |
 | Agent tab | `addAgentPanel` | Only when a corresponding Paseo agent exists |
-| Command Center action | `addCommandCenterItem` | Open a screen or panel |
+| Command Center action | `addCommandCenterItem` | Open Orbi Home, Issues or Services from global search |
 | Settings UI | `addSettingsScreen` | Possible deployment configuration surface |
 | Typed backend request | `defineRpc`, `server.handle`, `useRpc` | Read Orbi diagnostics and GitHub data |
 | Live backend events | `defineSubscription`, `server.handle`, `useSubscription` | Possible log tail or watcher, subject to version support |
@@ -359,7 +359,7 @@ These are reference candidates, not audited dependencies. Names and paths were c
 
 ## Application to paseo-orbi
 
-`index.client.tsx` contributes one **Orbi** sidebar entry. `client/shell.tsx` owns the selected host catalog, scrolling and **Home · Issues · Services** navigation. Preserve deployment IDs across tab changes and key observations by host, deployment, repository and selector. Rejected entries remain visible but cannot authorize a read.
+`index.client.tsx` contributes one **Orbi** sidebar entry and three global Command Center items: **Open Orbi Home** (`fleet`), **Open Orbi Issues** (`issues`) and **Open Orbi Services** (`services`). `client/shell.tsx` owns the selected host catalog, scrolling and **Home · Issues · Services** navigation. Preserve deployment IDs across tab changes and key observations by host, deployment, repository and selector. Rejected entries remain visible but cannot authorize a read.
 
 | Surface | Route and reads |
 | --- | --- |

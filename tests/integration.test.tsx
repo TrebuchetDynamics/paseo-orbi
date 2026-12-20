@@ -110,7 +110,7 @@ it('four_views_read_only_journey', async () => {
   }
   const screens = new Map<string, React.ComponentType<PluginScreenProps>>();
   const removed = vi.fn(), openScreen = vi.fn();
-  const stopClient = clientEntry({ addScreen: (screen: any) => { screens.set(screen.id, screen.Component); return removed; }, addSidebarHeaderItem: () => removed, openScreen } as unknown as PluginClientContext);
+  const stopClient = clientEntry({ addScreen: (screen: any) => { screens.set(screen.id, screen.Component); return removed; }, addSidebarHeaderItem: () => removed, addCommandCenterItem: () => vi.fn(), openScreen } as unknown as PluginClientContext);
   cleanups.push(stopClient);
   // Stable route ids plus the host-scoped Services screen.
   expect([...screens.keys()]).toEqual(['fleet', 'services', 'issues', 'runs', 'blockers']);
@@ -282,7 +282,7 @@ it('services_screen_shows_off_without_a_feature_read_or_enabling_action', async 
     mock.mockReset().mockImplementation(input => handlers.get(name)!(input));
   }
   const screens = new Map<string, React.ComponentType<PluginScreenProps>>();
-  const stopClient = clientEntry({ addScreen: (screen: any) => { screens.set(screen.id, screen.Component); return vi.fn(); }, addSidebarHeaderItem: () => vi.fn(), openScreen: vi.fn() } as unknown as PluginClientContext);
+  const stopClient = clientEntry({ addScreen: (screen: any) => { screens.set(screen.id, screen.Component); return vi.fn(); }, addSidebarHeaderItem: () => vi.fn(), addCommandCenterItem: () => vi.fn(), openScreen: vi.fn() } as unknown as PluginClientContext);
   cleanups.push(stopClient);
   const query = new QueryClient({ defaultOptions: { queries: { retry: false } } }); cleanups.push(() => query.clear());
   const theme = { colors: { foreground: '#eee', foregroundMuted: '#aaa', surface0: '#111', surface1: '#222', surface2: '#333', border: '#555', accent: '#abc', accentForeground: '#000', statusSuccess: '#0f0', statusWarning: '#ff0', statusDanger: '#f00' } };
@@ -335,7 +335,7 @@ it('runs_without_linked_repositories_shows_one_runs_notice_and_reads_no_runs', a
     mock.mockReset().mockImplementation(input => handlers.get(name)!(input));
   }
   const screens = new Map<string, React.ComponentType<PluginScreenProps>>();
-  const stopClient = clientEntry({ addScreen: (screen: any) => { screens.set(screen.id, screen.Component); return vi.fn(); }, addSidebarHeaderItem: () => vi.fn(), openScreen: vi.fn() } as unknown as PluginClientContext);
+  const stopClient = clientEntry({ addScreen: (screen: any) => { screens.set(screen.id, screen.Component); return vi.fn(); }, addSidebarHeaderItem: () => vi.fn(), addCommandCenterItem: () => vi.fn(), openScreen: vi.fn() } as unknown as PluginClientContext);
   cleanups.push(stopClient);
   const query = new QueryClient({ defaultOptions: { queries: { retry: false } } }); cleanups.push(() => query.clear());
   const theme = { colors: { foreground: '#eee', foregroundMuted: '#aaa', surface0: '#111', surface1: '#222', surface2: '#333', border: '#555', accent: '#abc', accentForeground: '#000', statusSuccess: '#0f0', statusWarning: '#ff0', statusDanger: '#f00' } };
@@ -391,7 +391,7 @@ it('service_details_lead_with_the_service_and_slot_status_before_setup', async (
   }
   host.readControl.mockReset();
   const screens = new Map<string, React.ComponentType<PluginScreenProps>>();
-  const stopClient = clientEntry({ addScreen: (screen: any) => { screens.set(screen.id, screen.Component); return vi.fn(); }, addSidebarHeaderItem: () => vi.fn(), openScreen: vi.fn() } as unknown as PluginClientContext);
+  const stopClient = clientEntry({ addScreen: (screen: any) => { screens.set(screen.id, screen.Component); return vi.fn(); }, addSidebarHeaderItem: () => vi.fn(), addCommandCenterItem: () => vi.fn(), openScreen: vi.fn() } as unknown as PluginClientContext);
   cleanups.push(stopClient);
   const query = new QueryClient({ defaultOptions: { queries: { retry: false } } }); cleanups.push(() => query.clear());
   const theme = { colors: { foreground: '#eee', foregroundMuted: '#aaa', surface0: '#111', surface1: '#222', surface2: '#333', border: '#555', accent: '#abc', accentForeground: '#000', statusSuccess: '#0f0', statusWarning: '#ff0', statusDanger: '#f00' } };
@@ -464,7 +464,7 @@ it('keeps another repository’s rejection and repair notice off an available se
   }
   host.readControl.mockReset();
   const screens = new Map<string, React.ComponentType<PluginScreenProps>>();
-  const stopClient = clientEntry({ addScreen: (screen: any) => { screens.set(screen.id, screen.Component); return vi.fn(); }, addSidebarHeaderItem: () => vi.fn(), openScreen: vi.fn() } as unknown as PluginClientContext);
+  const stopClient = clientEntry({ addScreen: (screen: any) => { screens.set(screen.id, screen.Component); return vi.fn(); }, addSidebarHeaderItem: () => vi.fn(), addCommandCenterItem: () => vi.fn(), openScreen: vi.fn() } as unknown as PluginClientContext);
   cleanups.push(stopClient);
   const query = new QueryClient({ defaultOptions: { queries: { retry: false } } }); cleanups.push(() => query.clear());
   const theme = { colors: { foreground: '#eee', foregroundMuted: '#aaa', surface0: '#111', surface1: '#222', surface2: '#333', border: '#555', accent: '#abc', accentForeground: '#000', statusSuccess: '#0f0', statusWarning: '#ff0', statusDanger: '#f00' } };
@@ -521,7 +521,7 @@ it('keeps a deferred catalog read pending instead of a failed or unauthorized re
   host.readInventory.mockReset().mockImplementation(input => handlers.get('services.inventory')!(input));
   host.readControl.mockReset();
   const screens = new Map<string, React.ComponentType<PluginScreenProps>>();
-  const stopClient = clientEntry({ addScreen: (screen: any) => { screens.set(screen.id, screen.Component); return vi.fn(); }, addSidebarHeaderItem: () => vi.fn(), openScreen: vi.fn() } as unknown as PluginClientContext);
+  const stopClient = clientEntry({ addScreen: (screen: any) => { screens.set(screen.id, screen.Component); return vi.fn(); }, addSidebarHeaderItem: () => vi.fn(), addCommandCenterItem: () => vi.fn(), openScreen: vi.fn() } as unknown as PluginClientContext);
   cleanups.push(stopClient);
   const query = new QueryClient({ defaultOptions: { queries: { retry: false } } }); cleanups.push(() => query.clear());
   const theme = { colors: { foreground: '#eee', foregroundMuted: '#aaa', surface0: '#111', surface1: '#222', surface2: '#333', border: '#555', accent: '#abc', accentForeground: '#000', statusSuccess: '#0f0', statusWarning: '#ff0', statusDanger: '#f00' } };
