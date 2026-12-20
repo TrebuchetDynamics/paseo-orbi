@@ -81,18 +81,26 @@ The daemon account must be a repository writer or the runner. `logged_out` means
 <deploy_home>/.orbi/bin/orbi suggest --config <config> --repo <R> --json --count <count>
 ```
 
-Only Suggest and Notify may read the fixed `<deploy_home>/.orbi/env` as a systemd EnvironmentFile. Suggest adds those assignments to PATH and HOME and pins ORBI_CONFIG to the selected config. No shell expansion, environment values, stderr or session directory are exposed. Success requires exit zero and one Suggestions v1 object for the selected repository. Other versions fail with `unsupported_version`; invalid output and nonzero exits fail with `suggest_failed`. Check the deployment’s provider configuration before retrying.
+Only Suggest and Notify may read the fixed `<deploy_home>/.orbi/env` as a systemd EnvironmentFile. Both add those assignments to PATH and HOME and pin ORBI_CONFIG to the selected config. No shell expansion, environment values, stderr or session directory are exposed. Success requires exit zero and one Suggestions v1 object for the selected repository. Other versions fail with `unsupported_version`; invalid output and nonzero exits fail with `suggest_failed`. Check the deployment’s provider configuration before retrying.
 
 `issues.suggestions({deploymentId})` returns `null` or the last successful `{observedAt, items:[{kind, issue, title, why, code, body}]}` in memory for 24 hours. A failed attempt does not replace it. **Create issue** opens a draft with **Start with Orbi** on; only **Create** submits it. Existing issues open by number. **Queue for Orbi** requires `queue` in `issues.get` actions and uses the same checked label operation as issue detail.
 
 ### Deployment jobs
 
-`deployments.list` includes configured `capacity` and `helperInstalled` for Service Details. `deployments.act({deploymentId, action})` accepts `start`, `stop`, `update`, or `slots` (only this last action requires `slots: 1..5`, integer). It returns `{jobId}` or `{refused}` (`busy`, `deployment_unavailable`, `helper_missing`, `disposed`). One job per deployment and two per host can run concurrently.
+`deployments.list` includes configured `capacity` and `helperInstalled` for Service Details. `deployments.act({deploymentId, action})` accepts `start`, `stop`, `update`, `health`, `notify`, or `slots` (only this last action requires `slots: 1..5`, integer). It returns `{jobId}` or `{refused}` (`busy`, `deployment_unavailable`, `helper_missing`, `disposed`). One job per deployment and two per host can run concurrently.
 
 The daemon resolves the ID through discovery and reads `plugins["kit@kit"][0].installPath` from `~/.claude/plugins/installed_plugins.json` before each Kit job. It launches `python3 -B <installPath>/skills/orbi/scripts/orbi_control.py` without a shell in `repo_dir`, followed by exactly one of:
 
-- `start|stop|update --repo-dir <repo_dir> --config <config> --json`
+- `start|stop|update|health --repo-dir <repo_dir> --config <config> --json`
 - `set <config> slots <N> --json`
+
+**Check health** (3 minutes) is read-only. `jobs.list` reports `health: {state, doctor: {state, failed?, unknown?}, prerequisites: {failed?}, version?, host_load: {state, load_1m?, cpus?}}`. Only known check names cross RPC, not reasons, paths or raw diagnostics.
+
+**Send test message** (1 minute) uses the deployment CLI, not Kit: `<deploy_home>/.orbi/bin/orbi notify test --config <config>`. It uses the guarded EnvironmentFile described above, ignores output and reports success on exit 0 or `exit_<code>` on failure.
+
+**Services → Clean up** is host-wide. `deployments.act({action: 'prune'})` previews with `prune --json` (15 minutes, `deploymentId: null`). Both modes fetch the base and exclude all other jobs (`busy`). Neither accepts deployment selectors. `jobs.list({})` reports `candidates`: unit templates named by prefix with `config_missing` or `repo_missing`, and worktrees named `OWNER/REPO#issue`. No paths are returned.
+
+Only **Remove N items** on the same screen submits `deployments.act({action: 'prune', previewId: jobId})` for the latest successful nonempty preview. This runs `prune --apply --json` (15 minutes). The helper rechecks candidates; `removed: {units, worktrees}` counts actual unit files and worktrees, not preview entries. If cleanup stops after deleting unit files, the failure includes their count. After `prune_target_changed`, preview again.
 
 `deployments.candidates({})` returns `{repositories: [{nameWithOwner, pushedAt, deployed}], models: [{key, provider, model, count}]}`. The daemon reads `gh api 'user/repos?affiliation=owner,organization_member&sort=pushed&per_page=100'` and keeps only pushable repositories. Models come from existing deployments’ `orbi.toml`, most used first. The key is the first 16 hex characters of SHA-256 over `provider/model/absolutePath`, resolving `pi_providers` relative to its TOML. The file and its location stay on the host.
 
@@ -108,7 +116,7 @@ Service Details reads the current `pi_provider`/`pi_model` and `active_milestone
 - `start` (20 minutes): the same Kit helper with `start --repo-dir <dir> --pi-providers <path> --pi-provider <provider> --pi-model <model> [--allow-metered] --json`.
 - `slots` (only for 2–5, 35 minutes): `set <config> slots <N> --json`, using `preparation.target` or a freshly discovered repository match. Failure here leaves the successful start visible as a partial result.
 
-`jobs.list({deploymentId?})` returns newest first: `{id, deploymentId, action, phase?, model?, title?, deployments?, state, status, reason, mutated, startedAt, endedAt}`. Times are ISO UTC; `endedAt` is null while `running`. For single-deployment Kit jobs, only exit 0 and matching JSON action/status yield `succeeded`: `started`/`already-running`, `stopped`, `updated`/`up_to_date`/`unchanged`, or `applied` for `set`. Otherwise `failed` carries a bounded error code and mutation flag from exit 1/2, `unknown_status`, `exit_<code>` or `timeout`. No helper text or paths cross RPC. Completion invalidates discovery and inventory. History is in memory only (50 jobs, 24 hours); see [operating limits](docs/operator-guide.md#deployment-jobs).
+`jobs.list({deploymentId?})` returns newest first: `{id, deploymentId, action, phase?, model?, title?, deployments?, health?, candidates?, removed?, state, status, reason, mutated, startedAt, endedAt}`. Times are ISO UTC; `endedAt` is null while `running`. For start, stop, update, slots and model, only exit 0 and matching JSON action/status yield `succeeded`: `started`/`already-running`, `stopped`, `updated`/`up_to_date`/`unchanged`, or `applied` for `set`. Otherwise `failed` carries a bounded error code and mutation flag from exit 1/2, `unknown_status`, `exit_<code>` or `timeout`. No helper text or paths cross RPC. Completion invalidates discovery and inventory. History is in memory only (50 jobs, 24 hours); see [operating limits](docs/operator-guide.md#deployment-jobs).
 
 ---
 

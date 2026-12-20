@@ -525,9 +525,9 @@ export class ReadPorts {
     await boundedFile(deployHome, target, true, this.lifetime.signal);
     return target;
   }
-  async suggestEnvironment({ orbiCli, deployHome, configPath }: ValidatedDeployment) {
+  async jobEnvironment(action: 'suggest' | 'notify', { orbiCli, deployHome, configPath }: ValidatedDeployment) {
     await this.checkCli(orbiCli, deployHome);
-    const bytes = await boundedOperation(lifetime => checkedFile(deployHome, resolve(deployHome, '.orbi/env'), false, lifetime, undefined, 'suggest'), this.lifetime.signal);
+    const bytes = await boundedOperation(lifetime => checkedFile(deployHome, resolve(deployHome, '.orbi/env'), false, lifetime, undefined, action), this.lifetime.signal);
     const assignments = environmentFile(bytes as Buffer);
     const env = { PATH: process.env.PATH, HOME: process.env.HOME, ...assignments, ORBI_CONFIG: configPath };
     // The deployment sets this Python switch to 1. A line number containing

@@ -212,6 +212,7 @@ export const confirmation = {
 };
 export const missingHelper = (host: string) => `Kit's Orbi helper isn't installed on ${host}.`;
 export const refusedCopy = {
+  prune_target_changed: 'Things changed since the preview. Preview again.',
   already_deployed: 'Already deployed', checkout_conflict: 'Checkout conflict. Check the repository folder.',
   push_required: 'Check the repository name and your GitHub push access.',
   model_unavailable: 'Model unavailable. Reopen New deployment to refresh the choices.',
@@ -243,6 +244,30 @@ export const ticketText = {
   unverified: 'Orbi finished, but the changes could not be verified. Refresh the issue.',
 };
 
+const doctorFailures = {
+  engine_source: 'the engine source check failed', deploy_home: 'the deployment folder check failed',
+  transport: 'the connection check failed', unit_drift: 'service definitions differ from the expected settings',
+  unmanaged_units: 'some services are not managed by Orbi', source_pool: 'the shared source check failed',
+  model_provider: 'the model provider check failed', cli_source: 'the command-line tool source check failed',
+  merge_gate: 'the merge requirements check failed', timer: "a worker timer isn't enabled",
+};
+const prerequisiteFailures = {
+  python: 'Python check failed.', platform: 'Platform check failed.', commands: 'Required commands check failed.',
+  gh: 'GitHub CLI check failed.', gh_auth: "GitHub CLI isn't logged in.", pi: 'Pi check failed.',
+  config: 'Configuration check failed.', systemd_session: 'User systemd session check failed.',
+  launchd_session: 'User launchd session check failed.', repo_access: 'Repository access check failed.',
+  transport: 'Connection check failed.', model_provider: 'Model provider check failed.',
+};
+function healthText({ state, version, doctor, prerequisites, host_load: load }: NonNullable<Job['health']>) {
+  const heading = { ok: 'Healthy', attention: 'Needs attention', unknown: 'Health unknown' }[state];
+  const failures = doctor.failed?.map(name => doctorFailures[name]).join('; ');
+  return [failures ? `${heading}: ${failures}.` : heading,
+    `Doctor: ${doctor.state}`, doctor.unknown?.length ? 'Merge requirements unknown.' : '',
+    ...(prerequisites.failed ?? []).map(name => prerequisiteFailures[name]), version && `Engine ${version}`,
+    `Host load${load.load_1m === undefined ? '' : ` ${load.load_1m}`}${load.cpus === undefined ? '' : ` on ${load.cpus} CPUs`} (${load.state})`,
+  ].filter(Boolean).join('\n');
+}
+
 const mutationWarning = ' Some changes may have been applied.';
 export function updateRowText(row: NonNullable<Job['deployments']>[number]) {
   const status = row.status === 'failed' ? "Couldn't update" : row.status === 'pending' ? 'Pending'
@@ -261,8 +286,24 @@ export function jobText(job: Job, slots?: number, now = Date.now()) {
   const settings = { model: 'Changing model', milestone: 'Setting milestone', update_all: 'Updating all deployments' };
   if (state === 'running') {
     if (action === 'create') return job.phase === 'clone' ? creation.clone : job.phase === 'slots' ? creation.setup : creation.starting;
-    const progress = { ...settings, suggest: 'Reading the repository', start: 'Starting', stop: 'Stopping', update: 'Updating', slots: 'Setting slots' };
+    const progress = { ...settings, health: 'Checking health', notify: 'Sending test message', prune: 'Checking cleanup', suggest: 'Reading the repository', start: 'Starting', stop: 'Stopping', update: 'Updating', slots: 'Setting slots' };
     return `${progress[action]}… ${Math.max(0, Math.floor((now - Date.parse(job.startedAt)) / 60000))} min`;
+  }
+  if (action === 'health') return job.health ? healthText(job.health) : `Couldn't check health (${reason}).`;
+  if (action === 'notify') return state === 'succeeded' ? 'Test message sent' : `Couldn't send (${reason}). Check the chat settings in orbi.toml.`;
+  if (action === 'prune') {
+    const error = reason === 'prune_target_changed' ? refusedCopy.prune_target_changed : `Couldn't clean up (${reason}). Preview again.`;
+    if (state === 'failed' && job.removed) {
+      const { units } = job.removed;
+      return `Removed ${units} unit ${units === 1 ? 'file' : 'files'} before cleanup stopped. ${error}`;
+    }
+    if (job.removed) {
+      const { worktrees, units } = job.removed;
+      return `Removed: ${worktrees} ${worktrees === 1 ? 'worktree' : 'worktrees'}, ${units} ${units === 1 ? 'unit file' : 'unit files'}.`;
+    }
+    if (!job.candidates) return error;
+    return job.candidates.map(item => item.kind === 'worktree' ? `Worktree: ${item.name}`
+      : `Unit template: ${item.name} · ${item.reason === 'config_missing' ? 'Configuration missing' : 'Repository missing'}`).join('\n') || 'Nothing to clean up';
   }
   if (action === 'suggest') return state === 'succeeded' ? 'Suggestions ready' : `Couldn't get suggestions (${reason}).`;
   if (state === 'succeeded' && action === 'model') return `Model changed to ${job.model}`;

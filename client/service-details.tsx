@@ -134,7 +134,7 @@ function FamilyActions({ model, milestone, hostId, hostLabel, entry, capacity, s
   }, [job?.id, job?.endedAt, stale, hostId, deploymentId, client]);
 
   async function submit(input: Request) {
-    if (busy || (unavailable && input.action !== 'milestone')) return;
+    if (busy || (unavailable && input.action !== 'milestone' && input.action !== 'notify')) return;
     setChoice(null);
     setSending(true);
     setConfirm(null);
@@ -165,6 +165,10 @@ function FamilyActions({ model, milestone, hostId, hostLabel, entry, capacity, s
         : <ActionButton label="Start" accessibilityName="Start" variant="primary" theme={theme} disabled={disabled}
           onPress={() => void submit({ deploymentId, action: 'start' })} />}
       <ActionButton label="More" accessibilityName="More" theme={theme} disabled={disabled} onPress={() => setMore(true)} />
+      <ActionButton label="Check health" accessibilityName="Check health" theme={theme} disabled={disabled}
+        onPress={() => void submit({ deploymentId, action: 'health' })} />
+      <ActionButton label="Send test message" accessibilityName="Send test message" theme={theme} disabled={busy}
+        onPress={() => void submit({ deploymentId, action: 'notify' })} />
       <ActionButton theme={theme} label={model} accessibilityName={model} disabled={disabled} onPress={() => setChoice('model')} />
       <ActionButton theme={theme} label={milestone} accessibilityName={milestone} disabled={busy} onPress={() => setChoice('milestone')} />
       <Sheet theme={theme} title="More" open={more && !disabled} onOpenChange={setMore} items={[
