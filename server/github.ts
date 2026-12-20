@@ -1,9 +1,10 @@
 import { z } from 'zod';
 import type { Observation, Problem } from '../shared/common';
-import { classifyIssue, labelColor, issueBrowseStates, validIssueLabel, type CompleteCollection, type RelabelAction, type RelabelResult, type IssueSummary, type IssuePage, type IssueDetail, type IssueBrowseState, type ReportSelection } from '../shared/issues';
+import { issuesAnswer, type AnswerRequest, type AnswerResult, classifyIssue, labelColor, issueBrowseStates, validIssueLabel, type CompleteCollection, type RelabelAction, type RelabelResult, type IssueSummary, type IssuePage, type IssueDetail, type IssueBrowseState, type ReportSelection } from '../shared/issues';
 import type { ConfigRepository } from './config';
 import { effectiveConfig } from './fleet';
 import { LabelError, ReadError, type ReadPorts, type ProcessOperation } from './read-ports';
+import { githubLogin } from './github-account';
 import { Comment, selectReports } from './reports';
 
 const positive = z.number().int().positive();
@@ -14,7 +15,7 @@ const Check = z.object({ head_sha: sha.optional(), html_url: z.string().nullable
 export type PullRequestEvidence = { number: number; url: string; head: string; state: 'open' | 'closed'; mergedAt: string | null; checks: CompleteCollection<z.infer<typeof Check>> };
 class GitHubError extends Error { constructor(readonly code: Problem['code']) { super(code); } }
 const problem = (code: Problem['code']): Problem => ({ source: 'github', code });
-type Port = Pick<ReadPorts, 'process' | 'clock'> & Partial<Pick<ReadPorts, 'orbi' | 'changeLabel'>>;
+type Port = Pick<ReadPorts, 'process' | 'clock'> & Partial<Pick<ReadPorts, 'orbi' | 'changeLabel' | 'postAnswer'>>;
 type CacheValue = { at: number; value: unknown };
 
 const excludesQueue = ['in_progress', 'pr_opened', 'fix_needed', 'awaiting_merge', 'merged', 'needs_detail', 'human_review', 'blocked', 'epic'];
@@ -28,6 +29,9 @@ function availableActions(raw: z.infer<typeof RawIssue>, labels: Readonly<Record
 }
 
 export class GitHubReader {
+  // Orbi has no receipt marker. Remember only the stage at which we posted.
+  private answering = new Set<string>();
+  private answerStages = new Map<string, string>();
   private blockedUntil = 0;
   private cache = new Map<string, CacheValue>();
   private pending = new Map<string, Promise<unknown>>();
@@ -35,7 +39,7 @@ export class GitHubReader {
   constructor(private readonly repository: Pick<ConfigRepository, 'resolve'>, private readonly ports: Port) {}
   private now() { return this.ports.clock().getTime(); }
   private stamp() { return this.ports.clock().toISOString(); }
-  private remember(map: Map<string, unknown>, key: string, value: unknown) {
+  private remember<T>(map: Map<string, T>, key: string, value: T) {
     map.delete(key); map.set(key, value);
     if (map.size > 128) map.delete(map.keys().next().value!);
   }
@@ -216,6 +220,52 @@ export class GitHubReader {
       }
     }
   }
+  async answer(input: AnswerRequest): Promise<AnswerResult> {
+    const parsed = issuesAnswer.input.safeParse(input);
+    if (!parsed.success) return { ok: false, reason: 'failed' };
+    const { deploymentId: id, issue, questionId, action, reason } = parsed.data;
+    let repo: string | undefined;
+    try {
+      const deployment = this.repository.resolve(id);
+      // Two clients can both finish the fresh read before either POST is visible.
+      const key = `${deployment.repo}:${issue}`;
+      if (this.answering.has(key)) return { ok: false, reason: 'failed' };
+      this.answering.add(key);
+      repo = deployment.repo;
+      const by = await githubLogin();
+      if (!by) return { ok: false, reason: 'logged_out' };
+      const raw = await this.readIssue(id, issue);
+      this.invalidate(id, repo, issue);
+      const { complete, question, answer } = await this.readIssueReports(id, issue);
+      if (!complete || !this.ports.postAnswer) return { ok: false, reason: 'failed' };
+      const has = (role: string) => raw.labels.some(l => l.name === deployment.labels[role]);
+      if (raw.state !== 'open' || question.status !== 'available' || question.data.id !== questionId
+        || answer.status !== 'missing' || (action === 'cancel' && !has('blocked'))) return { ok: false, reason: 'stale' };
+      const q = question.data;
+      const value = action === 'decline' ? reason : action === 'cancel' ? true : parsed.data.value;
+      if (!value) return { ok: false, reason: 'failed' };
+      if (action === 'accept') {
+        const valid = q.kind === 'confirm' ? value === true : q.kind === 'text' ? typeof value === 'string'
+          : q.options.some(option => option.label === value);
+        if (!valid) return { ok: false, reason: 'failed' };
+      }
+      const record = { q: q.id, action, value, by, ...(action === 'decline' && { reason }) };
+      const json = JSON.stringify(record).replaceAll('>', '\\u003e');
+      const label = action === 'cancel' ? 'Cancel delivery' : value === true ? 'Yes' : value;
+      await this.ports.postAnswer(id, repo, issue, `<!-- orbi:answer:v1 ${json} -->\n\nAnswered from Paseo: ${label}`);
+      const stage = ['blocked', 'needs_detail', 'human_review', 'pr_opened', 'fix_needed', 'awaiting_merge', 'in_progress', 'planning', 'paused', 'queue'].find(has);
+      if (stage) this.remember(this.answerStages, `${id}:${repo}:${issue}:${question.attribution.commentId}`, deployment.labels[stage]);
+      return { ok: true };
+    } catch (error) {
+      if (error instanceof LabelError && error.reason === 'rate_limited') this.blockedUntil = Math.max(this.blockedUntil, this.now() + 60000);
+      return { ok: false, reason: 'failed' };
+    } finally {
+      if (repo) {
+        this.answering.delete(`${repo}:${issue}`);
+        this.invalidate(id, repo, issue);
+      }
+    }
+  }
   async relabel(id: string, issue: number, action: RelabelAction): Promise<RelabelResult> {
     let repo: string | undefined;
     let removed = false;
@@ -258,7 +308,7 @@ export class GitHubReader {
     } finally { if (repo) this.invalidate(id, repo, issue); }
   }
   async getIssue(id: string, issue: number): Promise<Observation<IssueDetail>> {
-    const { repo, trustedPublisherLogins } = this.repository.resolve(id), key = `${id}:${repo}:${trustedPublisherLogins.join(',')}:issue:${issue}`;
+    const { repo, trustedPublisherLogins, labels } = this.repository.resolve(id), key = `${id}:${repo}:${trustedPublisherLogins.join(',')}:issue:${issue}`;
     return this.coalesce(key, async () => {
       try {
         const raw = await this.readIssue(id, issue);
@@ -281,7 +331,13 @@ export class GitHubReader {
         }
         const summary = this.summary(repo, raw);
         const workflow = await this.workflow(id).catch(() => null);
-        const data: IssueDetail = { actions: workflow ? availableActions(raw, workflow, reports) : [], issue: { ...summary, ...classifyIssue(raw.state, summary.labels, verified) }, reports, dependencies,
+        const stageKey = `${id}:${repo}:${issue}:${reports.question.attribution?.commentId}`;
+        const stage = this.answerStages.get(stageKey);
+        if (stage && !summary.labels.includes(stage)) this.answerStages.delete(stageKey);
+        const data: IssueDetail = {
+          canCancel: summary.labels.includes(labels?.blocked),
+          answerPending: !!stage && summary.labels.includes(stage) && reports.answer.status === 'available',
+          actions: workflow ? availableActions(raw, workflow, reports) : [], issue: { ...summary, ...classifyIssue(raw.state, summary.labels, verified) }, reports, dependencies,
           mergeEvidence: verified ? 'verified' : summary.labels.includes('ai-merged') || reports.mergedReceipt.status === 'available' ? 'reported' : 'unknown' };
         const now = this.stamp();
         if (problems.length) {

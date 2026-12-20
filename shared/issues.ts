@@ -87,6 +87,7 @@ export const StopQuestion = z.object({
   options: z.array(z.strictObject({ label: z.string(), description: z.string(), consequence: z.string().optional(),
     recommended: z.boolean(), reason: z.string().optional(), action: StopAction })), action: StopAction.optional(),
 }).strict();
+export type StopQuestion = z.infer<typeof StopQuestion>;
 export const Answer = z.object({ q: z.string().trim().min(1), action: z.enum(['accept', 'decline', 'cancel']), value: z.union([z.string().trim().min(1), z.boolean()]), by: z.string().trim().min(1) }).strict();
 export const Scene = z.object({ run_id: z.string().regex(/^[0-9a-f]{8}$/), pr_url: z.string(), review_round: z.number().int().nonnegative() }).strict();
 export const BaseCi = z.object({ state: z.enum(['waiting', 'resuming', 'merged', 'stale']), pr: z.number().int(), failing_checks: z.array(z.string()) }).strict();
@@ -104,7 +105,7 @@ const RelabelResult = z.discriminatedUnion('ok', [
   z.strictObject({ ok: z.literal(false), reason: z.enum(['stale', 'forbidden', 'rate_limited', 'failed']), partial: z.literal('blocked_removed').optional() }),
 ]);
 export type RelabelResult = z.infer<typeof RelabelResult>;
-export const IssueDetail = z.object({ actions: z.array(RelabelAction).default([]), issue: IssueSummary, reports: ReportSelection, dependencies: z.object({ complete: z.boolean(), observedAt: z.iso.datetime(), records: z.array(IssueSummary), problems: z.array(Problem) }).strict(), mergeEvidence: z.enum(['verified', 'reported', 'unknown']) }).strict();
+export const IssueDetail = z.object({ answerPending: z.boolean().default(false), canCancel: z.boolean().default(false), actions: z.array(RelabelAction).default([]), issue: IssueSummary, reports: ReportSelection, dependencies: z.object({ complete: z.boolean(), observedAt: z.iso.datetime(), records: z.array(IssueSummary), problems: z.array(Problem) }).strict(), mergeEvidence: z.enum(['verified', 'reported', 'unknown']) }).strict();
 export type IssueDetail = z.infer<typeof IssueDetail>;
 export const issuesList = defineRpc({ name: 'issues.list', input: z.object({
   deploymentId: DeploymentId, page: z.number().int().min(1).max(10),
@@ -112,6 +113,16 @@ export const issuesList = defineRpc({ name: 'issues.list', input: z.object({
   label: z.string().max(100).refine(validIssueLabel).optional(),
 }).strict(), output: observationSchema(IssuePage) });
 export const issuesGet = defineRpc({ name: 'issues.get', input: z.object({ deploymentId: DeploymentId, issue: z.number().int().positive() }).strict(), output: observationSchema(IssueDetail) });
+
+const AnswerText = z.string().trim().min(1).max(2000).refine(text => !text.includes('\0'));
+export const issuesAnswer = defineRpc({ name: 'issues.answer', input: issuesGet.input.extend({
+  questionId: Answer.shape.q, action: Answer.shape.action, value: z.union([AnswerText, z.literal(true)]).optional(), reason: AnswerText.optional(),
+}), output: z.discriminatedUnion('ok', [
+  z.strictObject({ ok: z.literal(true) }),
+  z.strictObject({ ok: z.literal(false), reason: z.enum(['stale', 'logged_out', 'failed']) }),
+]) });
+export type AnswerRequest = z.infer<typeof issuesAnswer.input>;
+export type AnswerResult = z.infer<typeof issuesAnswer.output>;
 
 export const issuesRelabel = defineRpc({ name: 'issues.relabel', input: issuesGet.input.extend({ action: RelabelAction }), output: RelabelResult });
 
