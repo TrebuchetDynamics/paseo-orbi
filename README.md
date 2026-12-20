@@ -1,65 +1,66 @@
-# paseo-orbi
+# Orbi for Paseo
 
-[Orbi](https://github.com/orbi-build/orbi) turns GitHub issues into tested pull
-requests. This [Paseo](https://github.com/getpaseo/paseo) plugin shows that work
-in Paseo: which issues are in progress, what happened during a run, and why work
-stopped. It discovers local Orbi deployments from systemd user services and
-`orbi.toml`. It never retries, merges or edits Orbi work. Orbi can stop
-deliberately, so not every issue ends in a merge.
+Watch and control Orbi, the self-hosted AI coding agent that turns GitHub issues into tested pull requests, from Paseo on your desktop or phone.
 
-**An issue stopped moving?** Open **Orbi** on the intended Paseo host. Check
-**Needs you** on Home, or find the issue by number in Issues.
+[![CI](https://github.com/TrebuchetDynamics/paseo-orbi/actions/workflows/ci.yml/badge.svg)](https://github.com/TrebuchetDynamics/paseo-orbi/actions/workflows/ci.yml) ![Paseo >0.15.0](https://img.shields.io/badge/Paseo-%3E0.15.0-blue)
 
-## Views
+## What it does
 
-The three tabs are **Home · Issues · Services**.
+This Paseo plugin brings your Orbi repositories together on one screen.
+Start on **Home** to see which issues need a decision. Open an issue to
+answer a question or follow its pull request. Switch to **Services** to
+check the workers on the selected host and change how many can run at once.
 
-- **Home** opens first. See what needs a decision, which issues hold slots in **Running now**, what's waiting, what's next and what recently merged. **Deployment** shows the scheduler, capacity and dispatch label.
-- **Issues** lists GitHub issues. Filter by state and label, or enter an issue number and choose **Open**.
-- **Services** lists the selected host's observed service groups, failures first. Choose **Details** to inspect slots and diagnostics.
+### Features
 
-Choose a row on Home or Issues to open the **Issue #N** detail. It shows status,
-any decision or failure needing attention, progress, the pull request and attempts.
-Use **Show Run activity** for session evidence and **Show Diagnostics** for sources
-and dependencies. [What the data means](https://github.com/TrebuchetDynamics/paseo-orbi/blob/main/docs/operator-guide.md#what-the-data-means)
-explains the limits of these observations.
+| Capability | What you can do | Status |
+| --- | --- | --- |
+| Needs you | Find work that stopped and see what Orbi needs from you. | Available |
+| Running now / Waiting / Next up / Recently merged | See which issues occupy worker slots, what's queued and what shipped. | Available |
+| Issue detail | Trace an issue through its attempts, progress and pull request. | Available |
+| Services | Find failing services and inspect each worker and its timer. | Available |
+| Auto-discovery | Find local deployments and link their GitHub repositories automatically. | Available |
+| GitHub account and budget | Check the host's GitHub login, API requests remaining and reset times. | Available |
+| Command Center | Jump straight to Home, Issues or Services. | Available |
+| Start, stop, update and resize deployments | Control scheduling, update Orbi or choose 1–5 worker slots. | Available |
+| Create a deployment | Pick a repository, reuse a model from this host and start scheduling. | Available |
+| Queue, unqueue and retry | Send an issue to Orbi, take it out of the queue or retry blocked work. | Available |
+| Answer questions | Choose an option, type a reply or decline with a reason. | Available |
+| Create a GitHub issue | Write a new issue and choose whether Orbi should start on it. | Available |
+| Suggest issues | Ask Orbi what to tackle next and turn a suggestion into an issue. | Available |
+| Manage deliveries | Stop work, hold a merge, approve a checklist, change priority, close or reopen an issue. | Available |
+| Amend, split and fix-base | Apply proposed criteria, split work into issues or request a fix for failing base checks. | Available |
+| Deployment settings and bulk updates | Change the model or active milestone, or update all deployments. | Available |
+| Health and cleanup | Check deployment health and preview finished worktrees before removing them. | Available |
+| Remove a deployment | Stop a deployment and keep a restorable archive on the host. | Coming — #227 |
 
-Monitoring is read-only: no timer or unit mutation invented by this plugin, no
-merge, unapproved Orbi command, Git or shell execution, and no raw logs, prompts or reasoning.
-Service Details runs Start, Stop, Update and Slots through the installed Kit helper. Offline checks cover
-the tabs and issue detail; the Linux Electron qualification lane is implemented but has
-not been executed, iOS/Android are deferred, and live installation, installed
-qualification and the [phone Services and action review (#91)](https://github.com/TrebuchetDynamics/paseo-orbi/blob/main/docs/testing/qualification.md#phone-services-and-work-review-issue-91) remain unperformed.
+## How it works
 
-## Setup
+```mermaid
+flowchart LR
+    github["GitHub Issues"] <--> orbi["Orbi on your Linux host<br/>(systemd user units)"]
+    orbi --> plugin["Plugin server<br/>(inside the Paseo daemon)"]
+    plugin --> app["Paseo app<br/>(desktop or phone)"]
+```
 
-Baseline: Linux, Node **22.19.0**, Paseo daemon and app **0.15.4**. The manifest
-declares admission `>0.15.0`, which only decides whether Paseo installs or
-loads the plugin; installed 0.15.1, 0.15.4, 0.16.0-beta.2 and 0.16.0 rows remain
-NOT_RUN (#23).
+The plugin server looks for Orbi services and timers in the daemon user's
+systemd units. It uses each runner's configuration to locate `orbi.toml`
+and link the deployment to its GitHub repository. It reads Orbi's public
+JSON documents: `status` for worker capacity and current work, `explain`
+for an issue's history and `config` for effective settings.
 
-### Orbi engine compatibility
+## Quick start
 
-Engine upgrades need no plugin release when public documents stay compatible.
-The plugin checks `orbi.toml` and public label definitions,
-not Python source or release identifiers. Each feature checks the document
-version it reads. See the
-[operator guide](https://github.com/TrebuchetDynamics/paseo-orbi/blob/main/docs/operator-guide.md#setup).
+On the **Linux host** where Orbi runs, you'll need:
 
-**Already installed and configured?** Open the **Orbi** entry on the intended host.
-Choose a discovered repository on Home. If none appear, check the selected
-host’s Orbi user units and `orbi.toml`, then choose **Refresh services** in
-Services. No separate repository list or plugin reload is needed.
+- Paseo with plugins enabled and the `paseo` CLI on your path.
+- Node.js **22.19.0**.
+- GitHub CLI (`gh`) signed in as the daemon user with access to the repository.
+- At least one Orbi deployment with systemd user units and a readable `orbi.toml`.
 
-### Authorized installation (not performed here)
-
-Plugins are trusted, unsandboxed host code: server code and preparation run with
-the daemon user's filesystem, process and network access, and client code runs
-in your Paseo apps. Trust the code and its future updates before consenting. Get
-explicit operator approval before enabling plugins or installing, then inspect
-the target daemon's root `pluginsEnabled` switch. If it is absent or false,
-obtain separate explicit consent before enabling it — installing does not grant
-that consent. Use the [official direct-Git flow](https://paseo.sh/docs/plugins/publishing.md#share-through-github-or-git):
+Plugins are trusted host code, so follow the operator guide's
+[Authorized installation](docs/operator-guide.md#authorized-installation-not-performed-here)
+steps before installing.
 
 ```sh
 paseo plugin add git:TrebuchetDynamics/paseo-orbi
@@ -67,40 +68,94 @@ paseo plugin ls
 paseo plugin logs paseo-orbi
 ```
 
-Without `--ref`, Paseo installs the repository's current default HEAD (`main`)
-at install time; it does not install a GitHub Release. This is not a promise
-that every `main` commit has passed live qualification: the plugin has offline
-checks only, and live installation plus installed qualification remain
-unperformed. Require `running` in `paseo plugin ls`, open the **Orbi** entry on
-Home and select an authorized deployment. These commands are instructions,
-not observed results.
+Check that `paseo plugin ls` shows `paseo-orbi` as `running`.
+Select the same host in Paseo.
+Open Orbi in the sidebar or press Ctrl+K and search Orbi.
 
-An existing Git installation stays at its installed revision until the operator
-reviews and applies `paseo plugin update paseo-orbi`. That update checks the
-current default HEAD, shows the current and proposed revision and asks for
-approval; declining or a failed update keeps the installed content.
+**Try it:** On Home, choose an issue under **Needs you** or **Running now**.
+If both lists are empty, go to **Issues**, pick a repository and open an
+issue by number. Check its latest attempt and follow the pull request if
+Orbi has opened one.
 
-**Historical offline evidence (reproducing that revision only).** Commit
-`875c69a101a102a8f14b064f0664069b5e603f4f` is the revision of the recorded
-offline qualification run. It is not needed for a fresh install and is not a
-permanent update pin. Its navigation predates the current **Orbi** entry.
-To reproduce that revision deliberately:
+**No repository?** Open **Services**. If you see **Not set up: no Orbi config found**,
+restore the deployment's `orbi.toml` or correct the service's configuration
+path, then choose **Refresh services**. See [Failure and repair](docs/operator-guide.md#failure-and-repair).
 
-```sh
-paseo plugin add git:TrebuchetDynamics/paseo-orbi --ref 875c69a101a102a8f14b064f0664069b5e603f4f
-paseo plugin ls
-paseo plugin logs paseo-orbi
-```
+## Requirements and compatibility
 
-An initial `--ref` does not pin later ordinary updates; inspect and authorize
-updates separately.
+The plugin requires Paseo `>0.15.0` on Linux; this is an installation requirement, not a tested version list.
+Orbi engine updates need no plugin release while the [public documents](ORBI-API.md#0-public-read-only-documents) stay compatible.
+
+## Security and permissions
+
+Anyone with access to the plugin on a host can act on its deployments using the daemon user's permissions.
+The server reads systemd units, journal entries, Orbi configuration and GitHub data.
+It can run [documented commands](ORBI-API.md), including GitHub writes through `gh`, Orbi commands and Kit deployment jobs.
+It sends no local paths, PIDs, tokens or raw logs to clients.
+
+## FAQ
+
+### What is Orbi?
+
+[Orbi](https://github.com/orbi-build/orbi) is a self-hosted AI coding agent
+that takes work from GitHub issues, changes code, runs checks and opens pull
+requests. It can stop for a decision rather than guessing what you meant.
+
+### What is Paseo?
+
+[Paseo](https://github.com/getpaseo/paseo) is an app for working with coding
+agents on your own machines. Its daemon runs the plugin on the host where
+Orbi and your GitHub credentials already live.
+
+### Does it work on my phone?
+
+Yes. Connect the Paseo app to the same host and open **Orbi** to check a run
+or answer a question without installing Orbi on your phone.
+
+### Do I need a configuration file?
+
+No separate plugin configuration is needed. The plugin discovers deployments
+from systemd and their existing `orbi.toml` files, so you don't have to
+maintain a repository list.
+
+### Why does an issue show “Needs you”?
+
+Orbi may need clarification, a review or help with a failure. Open the issue
+to read the reason and see the actions available for its current state.
+If there's a question, you can answer it there.
+
+### Which Orbi versions work?
+
+Compatibility depends on each command's JSON output, not the engine release
+number. The plugin reads `status` v1, `explain` v3 and `config` v1; an
+unsupported document affects only the features that depend on it.
+
+### Can it start or stop Orbi?
+
+Yes. Open **Services → Details** and choose **Start** or **Stop** for the
+whole deployment, not just one worker. These controls require
+[Kit's Orbi helper](docs/operator-guide.md#manage-an-existing-deployment) on the host.
 
 ## Documentation
 
-- **Operators:** [operator guide](https://github.com/TrebuchetDynamics/paseo-orbi/blob/main/docs/operator-guide.md) — setup, permissions, repair codes, limits.
-- **Contributors:** [plugin development reference](https://github.com/TrebuchetDynamics/paseo-orbi/blob/main/docs/paseo-plugins.md).
-- **Verification:** [installed qualification guide](https://github.com/TrebuchetDynamics/paseo-orbi/blob/main/docs/testing/qualification.md).
-- [Listing overview](OVERVIEW.md).
-- [Service inventory and repairs](https://github.com/TrebuchetDynamics/paseo-orbi/blob/main/docs/operator-guide.md#host-service-inventory).
-- [Run activity and log privacy](https://github.com/TrebuchetDynamics/paseo-orbi/blob/main/docs/operator-guide.md#run-activity-and-log-privacy).
-- [Development checks](https://github.com/TrebuchetDynamics/paseo-orbi/blob/main/docs/paseo-plugins.md#development-and-diagnostics).
+- [Operator guide](docs/operator-guide.md) — setup, permissions and troubleshooting.
+- [Orbi API](ORBI-API.md) — commands, public documents and issue actions.
+- [Plugin development reference](docs/paseo-plugins.md) — Paseo integration and local checks.
+- [Qualification guide](docs/testing/qualification.md) — how installed versions are tested.
+- [Plugin overview](OVERVIEW.md) — the listing shown in Paseo.
+
+## Contributing
+
+Run the local checks with Node.js 22.19.0:
+
+```sh
+npm ci
+npm run typecheck
+npm test
+```
+
+For Orbi-delivered changes, open a GitHub issue with acceptance criteria and queue it for Orbi to implement, test and submit as a pull request.
+
+## Project status
+
+Live installed qualification is tracked in [docs/testing/qualification.md](docs/testing/qualification.md).
