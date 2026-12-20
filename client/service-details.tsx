@@ -95,7 +95,8 @@ function FamilyActions({ hostId, hostLabel, entry, capacity, stop, status, theme
   const job = data?.[0];
   const running = job?.state === 'running';
   const unavailable = missing || !entry.helperInstalled;
-  const disabled = unavailable || sending || running || !data || isError;
+  const busy = sending || running || !data || isError;
+  const disabled = unavailable || busy;
   useEffect(() => {
     if (stale || disabled) { setConfirm(null); setMore(false); }
   }, [stale, disabled]);
@@ -108,7 +109,7 @@ function FamilyActions({ hostId, hostLabel, entry, capacity, stop, status, theme
   }, [job?.endedAt, stale, hostId, deploymentId, client]);
 
   async function submit(input: Request) {
-    if (disabled) return;
+    if (busy || (unavailable && input.action !== 'notify')) return;
     setSending(true);
     setConfirm(null);
     setNotice(null);
@@ -135,6 +136,10 @@ function FamilyActions({ hostId, hostLabel, entry, capacity, stop, status, theme
         : <ActionButton label="Start" accessibilityName="Start" variant="primary" theme={theme} disabled={disabled}
           onPress={() => void submit({ deploymentId, action: 'start' })} />}
       <ActionButton label="More" accessibilityName="More" theme={theme} disabled={disabled} onPress={() => setMore(true)} />
+      <ActionButton label="Check health" accessibilityName="Check health" theme={theme} disabled={disabled}
+        onPress={() => void submit({ deploymentId, action: 'health' })} />
+      <ActionButton label="Send test message" accessibilityName="Send test message" theme={theme} disabled={busy}
+        onPress={() => void submit({ deploymentId, action: 'notify' })} />
       <Sheet theme={theme} title="More" open={more && !disabled} onOpenChange={setMore} items={[
         { id: 'update', title: 'Update', onPress: () => setConfirm('update') },
         { id: 'slots', title: `Slots: ${capacity}`, onPress: () => { setSlots(capacity); setConfirm('slots'); } },

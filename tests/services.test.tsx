@@ -1035,6 +1035,39 @@ describe('deployment jobs in Service Details', () => {
       expect(renderer.root.findByProps({ testID: 'orbi-service-status' }).props.children).toBe(expected);
       expect(control(renderer, 'Stop').props.disabled).toBe(false);
     });
+  it('checks health and sends a test only on demand', async () => {
+    const { renderer, press } = await render({ service: 'orbi-demo' });
+    expect(host.readControl).not.toHaveBeenCalled();
+    host.jobs.mockResolvedValue([{ ...running, action: 'health', state: 'succeeded', health: {
+      state: 'attention', doctor: { state: 'failed', failed: ['timer'] }, prerequisites: { failed: ['gh_auth'] },
+      host_load: { state: 'ok', load_1m: 3.5, cpus: 24 },
+    } }]);
+    await press('Check health');
+    expect(host.readControl).toHaveBeenCalledWith({ deploymentId: 'demo', action: 'health' });
+    expect(text(renderer)).toContain("Needs attention: a worker timer isn't enabled.");
+    host.jobs.mockResolvedValue([{ ...running, action: 'notify', state: 'failed', reason: 'exit_1' }]);
+    await press('Send test message');
+    expect(host.readControl).toHaveBeenCalledWith({ deploymentId: 'demo', action: 'notify' });
+    expect(text(renderer)).toContain("Couldn't send (exit_1)");
+  });
+  it('only offers removal for this screen’s nonempty preview', async () => {
+    const preview = { ...running, deploymentId: null, action: 'prune', state: 'succeeded', candidates: [1,2,3].map(i => ({ kind: 'worktree', name: `A/b#${i}` })) };
+    host.jobs.mockResolvedValue([preview]);
+    const { renderer, press, back } = await render();
+    expect(text(renderer)).not.toContain('Remove 3 items');
+    await press('Clean up');
+    expect(host.readControl.mock.calls).toEqual([[{ action: 'prune' }]]);
+    expect(text(renderer)).toContain('A/b#3');
+    await press('Remove 3 items');
+    expect(host.readControl).toHaveBeenLastCalledWith({ action: 'prune', previewId: 'job-1' });
+    await press('Details for Example/project'); await back();
+    expect(text(renderer)).not.toContain('Remove 3 items');
+    host.readControl.mockResolvedValue({ jobId: 'job-2' });
+    host.jobs.mockResolvedValue([{ ...preview, id: 'job-2', candidates: [] }]);
+    await press('Clean up');
+    expect(text(renderer)).toContain('Nothing to clean up');
+    expect(text(renderer)).not.toContain('Remove');
+  });
   it('confirms Stop, disables actions while running and polls to a real result', async () => {
     const { renderer, press } = await render();
     await press('Details for Example/project');

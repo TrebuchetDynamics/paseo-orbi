@@ -1,8 +1,9 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { githubAccount, type GithubAccount } from '../shared/github-account';
 import { NewDeployment } from './new-deployment';
-import { creation, githubAccountText, githubBudgetText, refreshGithubText } from '../shared/copy';
-import { useRef, type ReactNode } from 'react';
+import { deploymentsAct, jobsList } from '../shared/jobs';
+import { jobText, missingHelper, refusedCopy, creation, githubAccountText, githubBudgetText, refreshGithubText } from '../shared/copy';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { PluginClientContext, PluginHostProps } from '@getpaseo/plugin/client';
 import { useRpc } from '@getpaseo/plugin/client';
 import { Text, View } from 'react-native';
@@ -99,6 +100,47 @@ function GithubRow({ account, host, theme }: { account: GithubAccount; host: str
   return <Text style={text}>{githubAccountText(account, host)}{account.state === 'connected' && <>
     {' · '}{budget('REST', account.rest)}{' · '}{budget('GraphQL', account.graphql)}
   </>}</Text>;
+}
+
+function Cleanup({ hostId, hostLabel, theme }: { hostId: string; hostLabel: string; theme: PluginHostProps['theme'] }) {
+  const call = useRpc(deploymentsAct);
+  const list = useRpc(jobsList);
+  // Never restore a confirmation from the host's job history on a new screen.
+  const [id, setId] = useState<string>();
+  const [sending, setSending] = useState(false);
+  const [notice, setNotice] = useState('');
+  const query = useQuery({
+    queryKey: ['paseo-orbi', hostId, 'prune', id], enabled: !!id, retry: false, gcTime: 0,
+    queryFn: async () => (await list({})).find(job => job.id === id && job.action === 'prune') ?? null,
+    refetchInterval: ({ state }) => state.error || state.data?.state === 'running' ? 5000 : false,
+  });
+  const job = id && !query.isError ? query.data : null;
+  const client = useQueryClient();
+  useEffect(() => {
+    if (job?.removed) void client.invalidateQueries({ queryKey: ['paseo-orbi', hostId, 'host', 'services.inventory'] });
+  }, [client, hostId, job?.removed]);
+  const count = job?.candidates?.length ?? 0;
+  const label = `Remove ${count} ${count === 1 ? 'item' : 'items'}`;
+  async function submit(previewId?: string) {
+    setId(undefined);
+    setSending(true);
+    setNotice('');
+    try {
+      const result = await call(previewId ? { action: 'prune', previewId } : { action: 'prune' });
+      if ('jobId' in result) setId(result.jobId);
+      else setNotice(result.refused === 'helper_missing' ? missingHelper(hostLabel) : refusedCopy[result.refused]);
+    } catch { setNotice('Cleanup outcome unknown. Preview again.'); }
+    finally { setSending(false); }
+  }
+  return <View style={{ gap: 8 }}>
+    <ActionButton theme={theme} label="Clean up" accessibilityName="Clean up" disabled={sending || query.isLoading || job?.state === 'running'}
+      onPress={() => void submit()} />
+    {(notice || id) && <Text style={{ color: theme.colors.foreground }}>{notice || (job ? jobText(job) : query.isLoading ? 'Checking cleanup…' : 'Cleanup outcome unknown. Preview again.')}</Text>}
+    {job?.state === 'succeeded' && count > 0 && <>
+      <Text style={{ color: theme.colors.foreground }}>Cleanup affects all deployments on this host.</Text>
+      <ActionButton theme={theme} variant="danger" label={label} accessibilityName={label} onPress={() => void submit(job.id)} />
+    </>}
+  </View>;
 }
 
 // The Services screen owns the observed host inventory list. It is scoped to the
@@ -203,6 +245,7 @@ export function HostServices({ hostId, hostLabel, theme, compact, connected, for
       onRefresh={off ? undefined : () => { void refreshHost(); refreshAccount(); }}>
       {!catalogUnconfigured && <ActionButton theme={theme} label={creation.title} accessibilityName={creation.title}
         disabled={!active} onPress={() => openScreen({ screenId: 'services', params: { create: 'true' } })} />}
+      {active && <Cleanup key={hostId} hostId={hostId} hostLabel={hostLabel} theme={theme} />}
       {active && account.isSuccess && !account.isFetching && <GithubRow account={account.data} host={hostLabel} theme={theme} />}
       {off && active && <ActionButton label={refreshGithubText} accessibilityName={refreshGithubText} theme={theme} busy={account.isFetching} onPress={refreshAccount} />}
       {current && families.length > 0 && <Text testID="orbi-attention-count" style={text}>{`${attention} of ${families.length} ${claim.payload === 'partial' ? 'observed ' : ''}groups ${attention === 1 ? 'needs' : 'need'} attention`}</Text>}

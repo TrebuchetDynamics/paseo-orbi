@@ -289,9 +289,14 @@ describe('package_and_registration boundaries', () => {
     for (const extra of [{ repo: 'Acme/..' }, { repo: 'Acme/other/app' }, { slots: 6 }, { path: '/x' }, { modelKey: '/x' }]) {
       expect(deploymentsAct.input.safeParse({ ...create, ...extra }).success).toBe(false);
     }
-    for (const action of ['start', 'stop', 'update', 'slots', 'restart', 'create', 'prune', 'set']) {
+    expect(adapter).toContain("['notify', 'test', '--config', configPath]");
+    expect(adapter).toContain("['prune', '--apply', '--json'] : ['prune', '--json']");
+    expect(deploymentsAct.input.safeParse({ action: 'prune', previewId: 'job-1' }).success).toBe(true);
+    for (const extra of [{ apply: true }, { config: '/x' }, { repoDir: '/x' }])
+      expect(deploymentsAct.input.safeParse({ action: 'prune', ...extra }).success).toBe(false);
+    for (const action of ['start', 'stop', 'update', 'slots', 'health', 'notify', 'restart', 'create', 'prune', 'set']) {
       const input = { deploymentId: 'demo', action, ...(action === 'slots' ? { slots: 3 } : {}) };
-      expect(deploymentsAct.input.safeParse(input).success).toBe(['start', 'stop', 'update', 'slots'].includes(action));
+      expect(deploymentsAct.input.safeParse(input).success).toBe(['start', 'stop', 'update', 'slots', 'health', 'notify'].includes(action));
       expect(deploymentsAct.input.safeParse({ ...input, argv: ['other'] }).success).toBe(false);
     }
     expect(read('index.server.ts')).not.toContain('process.env');
