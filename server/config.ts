@@ -8,8 +8,14 @@ import type { InventoryGroup } from '../shared/services';
 import { DeploymentId, type DeploymentCatalog, type Problem } from '../shared/common';
 import { absolutePath, boundedDirectory, ReadPorts, readBytes, ReadError } from './read-ports';
 import { contractFacts } from './contract-facts';
+import { modelId, repositoryName } from '../shared/jobs';
 
-const repoPattern = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9_.-]{1,100}$/;
+function piSelection(toml: Record<string, unknown>, base: string) {
+  const provider = modelId.safeParse(toml.pi_provider), model = modelId.safeParse(toml.pi_model);
+  if (!provider.success || !model.success) return;
+  try { return { provider: provider.data, model: model.data, path: tomlPath(toml.pi_providers, base) }; }
+  catch { return; } // Missing provider metadata must not hide an existing deployment.
+}
 // Display-only association candidate for the host service inventory. A claim is
 // recorded only for available deployments. Read authority still requires resolve().
 export type UnitFamilyClaim = Readonly<{
@@ -17,6 +23,7 @@ export type UnitFamilyClaim = Readonly<{
 }>;
 export type ValidatedDeployment = Readonly<{
   id: string; repo: string; orbiCli: string; configPath: string; repoDir: string; deployHome: string;
+  pi?: ReturnType<typeof piSelection>;
   adapter: string; unitName: string | null; capacity: number; trustedPublisherLogins: readonly string[];
   worktreeRetainHours: number; keepFailedWorktrees: boolean; labels: Readonly<Record<string, string>>;
   workspaceShortcut: ShortcutDescriptor | null; shortcutProblem: Problem | null;
@@ -163,7 +170,7 @@ export class ConfigRepository {
           safe.problems.push(problem('multiple_repositories')); continue;
         }
         const repo = toml.source_repos[0];
-        if (typeof repo !== 'string' || !repoPattern.test(repo) || ['.', '..'].includes(repo.split('/')[1])) throw new Error();
+        if (typeof repo !== 'string' || !repositoryName.safeParse(repo).success) throw new Error();
         safe.repo = repo; safe.label = repo.split('/')[1];
         const capacity = toml.max_concurrency ?? 1;
         const worktreeRetainHours = toml.worktree_retain_hours ?? 72;
@@ -182,7 +189,7 @@ export class ConfigRepository {
         if (safe.adapter === 'orbi-unknown') safe.problems.push(problem('adapter_unknown'));
         safe.status = 'available';
         safe.capacity = capacity;
-        valid.set(safe.id, Object.freeze({ id: safe.id, repo, configPath, repoDir, deployHome,
+        valid.set(safe.id, Object.freeze({ id: safe.id, repo, pi: piSelection(toml, base), configPath, repoDir, deployHome,
           orbiCli: resolve(deployHome, '.orbi/bin/orbi'), adapter: safe.adapter, labels: labels.labels,
           unitName: group.label === 'orbi' ? null : group.label.slice(5), capacity, trustedPublisherLogins,
           worktreeRetainHours, keepFailedWorktrees, workspaceShortcut: null, shortcutProblem: null }));

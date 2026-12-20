@@ -146,6 +146,9 @@ export const confirmation = {
 };
 export const missingHelper = (host: string) => `Kit's Orbi helper isn't installed on ${host}.`;
 export const refusedCopy = {
+  already_deployed: 'Already deployed', checkout_conflict: 'Checkout conflict. Check the repository folder.',
+  push_required: 'Check the repository name and your GitHub push access.',
+  model_unavailable: 'Model unavailable. Reopen New deployment to refresh the choices.',
   busy: 'Another job is running. Try again when it finishes.',
   deployment_unavailable: 'This deployment is unavailable. Refresh services.',
   disposed: 'The plugin is stopping. Refresh services.',
@@ -168,6 +171,7 @@ const jobReasons: Record<string, string> = {
 export function jobText(job: Job, slots?: number, now = Date.now()) {
   const { action, state, status, reason } = job;
   if (state === 'running') {
+    if (action === 'create') return job.phase === 'clone' ? creation.clone : job.phase === 'slots' ? creation.setup : creation.starting;
     const progress = { start: 'Starting', stop: 'Stopping', update: 'Updating', slots: 'Setting slots' };
     return `${progress[action]}… ${Math.max(0, Math.floor((now - Date.parse(job.startedAt)) / 60000))} min`;
   }
@@ -175,10 +179,23 @@ export function jobText(job: Job, slots?: number, now = Date.now()) {
     started: 'Started', 'already-running': 'Already running', stopped: 'Stopped', updated: 'Updated',
     unchanged: 'Already up to date', up_to_date: 'Already up to date', applied: slots ? `Slots set to ${slots}` : 'Slots updated',
   }[status];
+  if (action === 'create' && job.phase === 'slots') return `Created with 1 slot; setting slots failed (${reason}).`;
   const verb = action === 'slots' ? 'set slots' : action;
   const description = reason && Object.hasOwn(jobReasons, reason) ? jobReasons[reason] : null;
   const message = reason === 'timeout'
-    ? `${action === 'slots' ? 'Setting slots' : action[0].toUpperCase() + action.slice(1)} didn't finish in ${jobMinutes[action]} minutes. The deployment may be paused.`
+    ? `${action === 'slots' ? 'Setting slots' : action[0].toUpperCase() + action.slice(1)} didn't finish in ${jobMinutes[action === 'create' ? job.phase ?? 'start' : action]} minutes. The deployment may be paused.`
     : `Couldn't ${verb}${description ? `: ${description}` : ` (${reason})`}.`;
   return message + (job.mutated ? ' Some changes may have been applied.' : '');
 }
+
+export const creation = {
+  title: 'New deployment', back: 'Back to Services', repo: 'Search or enter OWNER/REPO', deployed: 'Already deployed',
+  model: 'Model', paid: 'Allow a paid (metered) model', slots: 'Slots', decrease: 'Decrease slots', increase: 'Increase slots',
+  submit: 'Create', loading: 'Loading repositories…', unavailable: 'Check GitHub access on this host and try again.',
+  none: 'No models found. Configure a Pi provider and model on an existing Orbi deployment first.',
+  starting: 'Starting…', setup: 'Setting up…', clone: 'Cloning…',
+  unknown: 'Request outcome unknown. Check Services before trying again.',
+  success: 'Created. Waiting for the linked service…',
+  modelLabel: (provider: string, model: string, count: number) => `${provider}/${model} · used by ${count}`,
+  conflict: (repo: string) => `A different repository already uses /…/${repo.split('/')[1]}'s folder name.`,
+};
