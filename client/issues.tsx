@@ -1,10 +1,11 @@
 import { ActionButton } from './action-button';
 import { LabeledInput, Row, Section } from './ui';
-import { labelText } from '../shared/copy';
+import { useQueryClient } from '@tanstack/react-query';
+import { createIssueText as copy, labelText } from '../shared/copy';
 import { useState } from 'react';
 import { Text, View } from 'react-native';
 import { useRpc, type PluginClientContext, type PluginScreenProps } from '@getpaseo/plugin/client';
-import { issuesList, issueBrowseStates, issueBrowseStateTitle, issueLabelShortcuts, validIssueLabel, type IssueBrowseState, type IssuePage } from '../shared/issues';
+import { issuesCreate, issuesList, issueBrowseStates, issueBrowseStateTitle, issueLabelShortcuts, validIssueLabel, type IssueBrowseState, type IssuePage } from '../shared/issues';
 import { claimOf, repairGuidance, statusWord, useObservationQuery } from './observation';
 import { LabelChips } from './label-chip';
 
@@ -13,6 +14,41 @@ type Props = { deploymentLabel: string; deploymentId: string; hostId: string; re
 function stage(badge: string | null, state: string) {
   if (!badge?.startsWith('ai-') || badge === 'ai-planning' || badge === 'ai-paused') return state;
   return labelText(badge === 'ai-ready' ? 'queue' : badge.slice(3).replaceAll('-', '_'));
+}
+
+function NewIssue({ theme, deploymentId, hostId, repo, connected, onCreated }: Props & { onCreated: (issue: number) => void }) {
+  const [expanded, setExpanded] = useState(false);
+  const create = useRpc(issuesCreate);
+  const client = useQueryClient();
+  const [title, setTitle] = useState('');
+  const [body, setBody] = useState('');
+  const [queue, setQueue] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const draft = issuesCreate.input.safeParse({ deploymentId, title, body, queue });
+  const submit = async () => {
+    if (!draft.success || busy) return;
+    setBusy(true); setError('');
+    const result = await create(draft.data).catch(() => ({ ok: false, reason: 'failed' } as const));
+    if (!result.ok) {
+      setBusy(false); setError(copy.error(repo, result.reason));
+      return;
+    }
+    void client.invalidateQueries({ queryKey: ['paseo-orbi', hostId, deploymentId], refetchType: 'none',
+      predicate: query => String(query.queryKey[3]).startsWith(`issues.list:${repo}:`) });
+    setBusy(false); setExpanded(false); setTitle(''); setBody(''); setQueue(true);
+    onCreated(result.issue);
+  };
+  return <>
+    <ActionButton theme={theme} label={copy.newIssue} accessibilityName={copy.newIssue} expanded={expanded} disabled={busy} onPress={() => setExpanded(!expanded)} />
+    {expanded && <>
+      <LabeledInput theme={theme} label={copy.title} value={title} onChangeText={setTitle} maxLength={256} editable={!busy} />
+      <LabeledInput theme={theme} label={copy.body} value={body} onChangeText={setBody} multiline maxLength={60000} editable={!busy} style={{ minHeight: 100, textAlignVertical: 'top' }} />
+      <ActionButton theme={theme} label={copy.toggle(queue)} accessibilityName={copy.queue} selected={queue} disabled={busy} onPress={() => setQueue(!queue)} />
+      {!!error && <Text accessibilityRole="alert" style={{ color: theme.colors.foreground }}>{error}</Text>}
+      <ActionButton theme={theme} variant="primary" label={copy.create} accessibilityName={copy.create} disabled={!connected || !draft.success} busy={busy} onPress={submit} />
+    </>}
+  </>;
 }
 
 export function Issues(props: Props) {
@@ -43,6 +79,7 @@ export function Issues(props: Props) {
   return <Section title={`Issues · ${props.deploymentLabel} (${props.repo})`} theme={theme} claim={claim} observedAt={observation?.observedAt ?? null}
     status={limit && status === 'Current' ? 'Limit' : status} refreshName="Refresh issue page" refreshing={query.refreshing}
     refreshDisabled={!query.canRefresh} onRefresh={() => { void query.refresh(); }}>
+    <NewIssue {...props} onCreated={open} />
     <View style={line}>
       <View style={{ flex: 1 }}><LabeledInput theme={theme} label="Issue number" value={issueText} onChangeText={setIssueText} keyboardType="number-pad" /></View>
       <ActionButton theme={theme} label="Open" accessibilityName="Open" disabled={!lookup} style={{ alignSelf: 'flex-end' }} onPress={() => open(Number(issueText))} />
