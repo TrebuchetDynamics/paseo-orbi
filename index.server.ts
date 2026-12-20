@@ -27,7 +27,7 @@ export default function contribute(server: PluginServerContext) {
   const github = Promise.all([repository, ports]).then(([config, reads]) => new GitHubReader(config, reads));
   const runs = Promise.all([repository, ports, github]).then(([config, reads, reports]) => new RunsReader(config, reads, reports));
   const blockers = Promise.all([repository, github, ports]).then(([config, reader, reads]) => new BlockersReader(config, reader, reads));
-  const attention = Promise.all([github, ports]).then(([reader, reads]) => new AttentionReader(reader, () => reads.clock()));
+  const attention = Promise.all([github, ports]).then(([reader, reads]) => new AttentionReader(config, reader, () => reads.clock()));
   server.handle(attentionList, async input => (await attention).list(input));
   server.handle(blockersList, async input => (await blockers).list(input));
   server.handle(blockersRead, async input => (await blockers).read(input));

@@ -109,6 +109,12 @@ export class ConfigRepository {
   }
   private async discover() {
     const snapshot = await this.inventory({});
+    // Home polls other readers concurrently. A full child pool is not evidence
+    // of removal or a missing TOML. Keep the last complete association snapshot.
+    const busy = () => {
+      this.view = { ...this.view, problems: [problem('refresh_failed', 'systemd'), problem('process_limit', 'systemd')] };
+    };
+    if (snapshot.problems.some(p => p.code === 'process_limit')) return busy();
     const families = snapshot.groups.filter(group => group.kind === 'runner-family');
     const catalog: DeploymentCatalog = { state: 'unconfigured', entries: [], problems: [] };
     const valid = new Map<string, ValidatedDeployment>();
@@ -127,7 +133,10 @@ export class ConfigRepository {
         if (!path || !absolutePath(path)) { missing.add(group.label); continue; }
         configPath = path;
         text = (await readBytes(dirname(path), path, this.signal)).toString('utf8');
-      } catch { missing.add(group.label); continue; }
+      } catch (error) {
+        if (error instanceof ReadError && error.code === 'process_limit') return busy();
+        missing.add(group.label); continue;
+      }
       if (catalog.entries.length === 32) {
         catalog.state = 'invalid'; catalog.entries = []; valid.clear(); catalog.problems.push(problem('too_many_deployments')); break;
       }

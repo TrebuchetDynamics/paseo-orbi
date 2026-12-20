@@ -143,6 +143,17 @@ describe('lifecycle_and_pagination', () => {
     expect(() => IssuePage.parse({ ...page.data, records: [{ ...record, labelDetails: [{ name: 'x', color: 'red' }] }] })).toThrow();
     expect(IssuePage.parse({ ...page.data, records: [{ ...record, labelDetails: [{ name: 'x', color: '#00ff00' }] }] }).records[0].labelDetails).toEqual([{ name: 'x', color: '#00ff00' }]);
   });
+  it('isolates cached issue details and reports when discovery reuses a family', async () => {
+    let currentRepo = repo;
+    const process = vi.fn<ReadPorts['process']>().mockImplementation(async (_, op) =>
+      response(op.kind === 'gh-api-get' && op.resource === 'issue' ? { ...rest.issue, number: 4 } : []));
+    const reader = new GitHubReader({ resolve: () => ({ repo: currentRepo, trustedPublisherLogins: ['runner'] } as unknown as ReturnType<ConfigRepository['resolve']>) },
+      { process, clock: () => new Date() });
+    for (currentRepo of [repo, 'Other/project']) {
+      expect((await reader.getIssue('demo', 4)).data?.issue.url).toBe(`https://github.com/${currentRepo}/issues/4`);
+    }
+    expect(process).toHaveBeenCalledTimes(6);
+  });
   it('encodes one exact label server-side and isolates observations per repository, state, label and page', async () => {
     let now = Date.parse('2026-10-15T06:20:00Z'), issued = 0;
     let currentRepo = repo;
@@ -231,7 +242,7 @@ describe('lifecycle_and_pagination', () => {
       if (op.resource === 'comments') return response([]);
       return response(op.page === 1 ? many : many.slice(1).concat({ ...many[0], number: 100, labels: [{ name: 'ai-ready' }] }));
     });
-    const blockers = new BlockersReader({ resolve: () => ({ repo }) as unknown as ReturnType<ConfigRepository['resolve']> }, scoped.reader,
+    const blockers = new BlockersReader({ resolve: () => ({ repo, trustedPublisherLogins: ['runner'] }) as unknown as ReturnType<ConfigRepository['resolve']> }, scoped.reader,
       { clock: () => new Date(scoped.now()), statArtifact: vi.fn() } as unknown as Pick<ReadPorts, 'clock' | 'statArtifact'>);
     const observed = await blockers.list({ deploymentId: 'demo', page: 1 });
     expect(observed.data).toMatchObject({ complete: false, records: [{ issue: { number: 1 } }] });

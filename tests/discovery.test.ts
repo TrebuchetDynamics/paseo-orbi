@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { PluginServerContext } from '@getpaseo/plugin/server';
 import contribute from '../index.server';
-import { ReadPorts } from '../server/read-ports';
+import { ReadError, ReadPorts } from '../server/read-ports';
 import { discoveryHost } from './helpers/discovery';
 import { afterEach, expect, it, vi } from 'vitest';
 import { writeFile } from 'node:fs/promises';
@@ -113,4 +113,17 @@ it('publishes newly installed families to registered RPCs after Services refresh
     expect((await list()).entries).toHaveLength(0);
     await expect(handlers.get('workspace.shortcut')!({ deploymentId: 'demo' })).rejects.toThrow('deployment_unavailable');
   } finally { await dispose(); vi.restoreAllMocks(); }
+});
+
+it('does not turn process contention into missing deployments on refresh', async () => {
+  const { repo, add, show, list } = host();
+  await add('one'); await repo.refresh();
+  show.mockRejectedValueOnce(new ReadError('process_limit'));
+  await repo.refresh();
+  expect(repo.catalog().problems).toContainEqual({ source: 'systemd', code: 'process_limit' });
+  expect((await repo.services()).groups[0]).toMatchObject({ notSetUp: false, deploymentId: 'one' });
+  list.mockRejectedValueOnce(new ReadError('process_limit'));
+  await repo.refresh();
+  expect(repo.resolve('one').repo).toBe('TrebuchetDynamics/one');
+  await repo.refresh(); expect(repo.catalog().problems).toEqual([]);
 });
