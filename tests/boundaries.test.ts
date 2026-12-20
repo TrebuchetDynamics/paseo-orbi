@@ -227,12 +227,15 @@ describe('package_and_registration boundaries', () => {
     expect(rpcNames.sort()).toEqual(['attention.list', 'blockers.list', 'blockers.read', 'deployments.act', 'deployments.candidates', 'deployments.config', 'deployments.list', 'fleet.read', 'github.account', 'issues.answer', 'issues.explain', 'issues.get', 'issues.list', 'issues.relabel', 'jobs.list', 'runs.list', 'runs.read', 'services.inventory', 'workspace.shortcut']);
     const port = read('server/read-ports.ts');
     expect([...port.matchAll(/command = '([^']+)'/g)].map(m => m[1]).sort()).toEqual(['gh', 'journalctl', 'systemctl']);
-    expect(port.match(/'(?:POST|DELETE|PATCH|PUT)'/g)).toEqual(["'POST'", "'DELETE'", "'POST'"]);
+    expect(port.match(/'(?:POST|DELETE|PATCH|PUT)'/g)).toEqual(["'POST'", "'DELETE'", "'PATCH'", "'PATCH'", "'POST'"]);
     expect(port.match(/\['api', '--method', .*?\](?=;|\n)/g)).toEqual([
       "['api', '--method', 'POST', endpoint, '-f', `labels[]=${label}`]",
       "['api', '--method', 'DELETE', `${endpoint}/${encodeURIComponent(label)}`]",
+      "['api', '--method', 'PATCH', endpoint, '-f', 'state=open']",
+      "['api', '--method', 'PATCH', endpoint, '-f', 'state=closed', '-f', action === 'stop' ? 'state_reason=not_planned' : 'state_reason=completed']",
       "['api', '--method', 'POST', endpoint, '-f', `body=${body}`]",
     ]);
+    expect(port).toContain('const endpoint = `repos/${deployment.repo}/issues/${issue}`;');
     expect(port).toContain('const endpoint = `repos/${deployment.repo}/issues/${issue}/comments`;');
     expect(port).toContain('const endpoint = `repos/${deployment.repo}/issues/${issue}/labels`;');
     expect(port).toContain("'--method', 'GET'");
@@ -306,6 +309,7 @@ describe('package_and_registration boundaries', () => {
     expect(read(port).match(/this\.operations\.run\(.*\)/g)).toEqual([
       'this.operations.run(binary, args, 20000, { orbi })',
       "this.operations.run(command, args, timeoutMs, { includeHttpError: operation.kind === 'gh-api-get' })",
+      "this.operations.run('gh', args, 10000, { githubWrite: true })",
       "this.operations.run('gh', args, 10000, { githubWrite: true })",
       "this.operations.run('gh', args, 10000, { githubWrite: true })",
       "this.operations.run('gh', ['api', endpoint], 10000, { github: true })",

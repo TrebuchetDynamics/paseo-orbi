@@ -94,6 +94,11 @@ it.each(['ai-fix-needed', 'ai-merged', 'ai-ready'])('keeps retained failures out
 });
 
 it.each([
+  ['drop', "Don't resume", { ok: false, reason: 'failed', partial: 'in_progress_removed' }, 'Run dropped, but the issue is still queued. Tap Take out of queue to finish.'],
+  ['hold', 'Hold merge', { ok: true }, 'Merge on hold.'],
+  ['release', 'Release hold', { ok: true }, 'Merge hold released.'],
+  ['approve', 'Approve checklist', { ok: true }, 'Checklist approved.'],
+  ['unapprove', 'Remove approval', { ok: true }, 'Checklist approval removed.'],
   ['queue', 'Queue for Orbi', { ok: true }, 'Queued — Orbi will pick it up on its next check.'],
   ['unqueue', 'Take out of queue', { ok: true }, 'Taken out of the queue.'],
   ['retry', 'Retry', { ok: true }, 'Sent back to Orbi.'],
@@ -144,4 +149,18 @@ it.each([
   await press(label); await press('Confirm answer');
   expect(host.answer).toHaveBeenCalledExactlyOnceWith({ deploymentId: 'demo', issue: 42, questionId: 'q1', action, value });
   expect(text()).toContain('Sign in to GitHub');
+});
+
+it.each([
+  ['stop', 'Stop delivery', 'Stops within about a minute. Work already committed is pushed to the task branch; no pull request is opened.'],
+  ['close', 'Close', 'Close #42?'],
+])('confirms %s before writing and refreshes after a race', async (action, label, warning) => {
+  host.relabel.mockResolvedValue({ ok: false, reason: 'stale' });
+  await open('issues', {}, undefined, ['ai-in-progress'], [action]);
+  await press(label); expect(text()).toContain(warning);
+  await press('Back'); expect(host.relabel).not.toHaveBeenCalled();
+  await press(label); await press('Confirm');
+  expect(host.relabel).toHaveBeenCalledWith({ deploymentId: 'demo', issue: 42, action });
+  expect(text()).toContain('This issue changed. Refreshing.');
+  expect(host.readIssue).toHaveBeenCalledTimes(2); expect(host.explain).toHaveBeenCalledTimes(2);
 });

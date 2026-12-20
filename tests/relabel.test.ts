@@ -75,7 +75,7 @@ it('rejects arbitrary labels and other actions at the RPC', () => {
   const input = { deploymentId: 'demo', issue: 42, action: 'queue' };
   expect(issuesRelabel.input.parse(input)).toEqual(input);
   expect(() => issuesRelabel.input.parse({ ...input, label: 'p0' })).toThrow();
-  expect(() => issuesRelabel.input.parse({ ...input, action: 'close' })).toThrow();
+  expect(() => issuesRelabel.input.parse({ ...input, action: 'merge' })).toThrow();
 });
 it.each(['rate_limited', 'forbidden'] as const)('reports %s and pauses only for rate limits', async reason => {
   const f = setup();

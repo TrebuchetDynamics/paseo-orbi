@@ -370,6 +370,16 @@ export class ReadPorts {
       : ['api', '--method', 'DELETE', `${endpoint}/${encodeURIComponent(label)}`];
     await this.operations.run('gh', args, 10000, { githubWrite: true });
   }
+  async changeState(id: string, repo: string, issue: number, action: 'stop' | 'close' | 'reopen') {
+    this.assertActive();
+    const deployment = this.repository.resolve(id);
+    if (deployment.repo !== repo || !Number.isSafeInteger(issue) || issue < 1 || !['stop', 'close', 'reopen'].includes(action)) throw new ReadError('unsafe_path');
+    const endpoint = `repos/${deployment.repo}/issues/${issue}`;
+    const args = action === 'reopen'
+      ? ['api', '--method', 'PATCH', endpoint, '-f', 'state=open']
+      : ['api', '--method', 'PATCH', endpoint, '-f', 'state=closed', '-f', action === 'stop' ? 'state_reason=not_planned' : 'state_reason=completed'];
+    await this.operations.run('gh', args, 10000, { githubWrite: true });
+  }
   async postAnswer(id: string, repo: string, issue: number, body: string) {
     this.assertActive();
     const deployment = this.repository.resolve(id);
