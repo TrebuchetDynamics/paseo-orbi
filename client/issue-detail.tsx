@@ -65,7 +65,8 @@ function TicketAction({ deploymentId, issue, hostId, theme, enabled, refresh, ti
     setSending(true);
     setNotice('');
     try {
-      const result = await command({ deploymentId, issue, command: ticket.command });
+      const { commentId, updatedAt } = ticket;
+      const result = await command({ deploymentId, issue, command: ticket.command, expected: { commentId, updatedAt } });
       if ('jobId' in result) setJobId(result.jobId);
       else {
         setNotice(ticketText[result.refused]);
@@ -285,7 +286,7 @@ export function IssueDetail(props: Props) {
     <IssueActions key={`${props.hostId}:${deploymentId}:${repo}:${issue}`} {...props} actions={data?.actions ?? []} enabled={detail.canRefresh && !explanation.refreshing}
       refresh={() => Promise.all([detail.refresh(), explanation.refresh()])} />
     <TicketAction key={`ticket:${props.hostId}:${deploymentId}:${repo}:${issue}`} {...props} ticket={data?.ticket}
-      enabled={detail.canRefresh} refresh={detail.refresh} />
+      enabled={detail.canRefresh} refresh={() => Promise.all([detail.refresh(), explanation.refresh()])} />
     {data && <NeedsYou {...props} data={data} enabled={detail.canRefresh} refresh={detail.refresh} />}
     {heading('Progress')}
     <Text style={text}>{progress ? stageText(progress.step) : 'Progress unavailable'}</Text>

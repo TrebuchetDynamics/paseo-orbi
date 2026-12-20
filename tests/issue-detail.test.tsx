@@ -170,7 +170,7 @@ it.each([
   ['failed', 'exit_1', "Couldn't add the criteria (exit_1)."],
   ['rejected', null, "Orbi didn't apply it."],
 ])('shows the proposal, runs amend and refreshes after %s', async (state, reason, message) => {
-  const ticket = { command: 'amend', lines: ['- Find by tag', '- Reload'] };
+  const ticket = { command: 'amend', commentId: 7, updatedAt: now, lines: ['- Find by tag', '- Reload'] };
   await open('issues', {}, undefined, ['ai-needs-detail'], [], ticket);
   expect(text()).toContain('- Find by tag\n- Reload');
   host.command.mockResolvedValue({ jobId: 'job-3' });
@@ -181,7 +181,8 @@ it.each([
     host.readIssue.mockResolvedValue(available({ ...old.data, ticket: undefined, issue: { ...old.data.issue, labels: [] } }));
   }
   await press('Add these criteria and start'); await settle(); await settle();
-  expect(host.command).toHaveBeenCalledExactlyOnceWith({ deploymentId: 'demo', issue: 42, command: 'amend' });
+  expect(host.command).toHaveBeenCalledExactlyOnceWith({ deploymentId: 'demo', issue: 42, command: 'amend', expected: { commentId: 7, updatedAt: now } });
+  expect(host.explain).toHaveBeenCalledTimes(2);
   expect(host.readIssue).toHaveBeenCalledTimes(2);
   expect(text()).toContain(message);
   if (state === 'succeeded') {

@@ -60,6 +60,14 @@ it('refuses a different proposal even when the command still matches', async () 
   expect(await jobs.ticket(input, github)).toEqual({ refused: 'stale' });
   expect(jobs.list()).toEqual([]);
 });
+it('refuses a stale screen even if another reader has cached the new proposal', async () => {
+  const { commentId, updatedAt } = (await github.getIssue('demo', 70)).data!.ticket!;
+  comments.push(comment(2, criteria.replace('Reload', 'Export')));
+  await github.ticketSnapshot('demo', 70);
+  expect((await github.getIssue('demo', 70)).data?.ticket?.commentId).toBe(2);
+  expect(await jobs.ticket({ ...input, expected: { commentId, updatedAt } }, github)).toEqual({ refused: 'stale' });
+  expect(jobs.list()).toEqual([]);
+});
 it('never revives an older edited proposal, untrusted stop or already applied amend', async () => {
   await github.getIssue('demo', 70);
   comments[0].updated_at = '2026-12-19T00:00:00Z';

@@ -27,8 +27,12 @@ export const deploymentsAct = defineRpc({ name: 'deployments.act', input, output
 export const ticketCommand = z.enum(['amend', 'split', 'fix_base']);
 export type TicketCommand = z.infer<typeof ticketCommand>;
 const issue = z.number().int().positive();
+const commandInput = z.strictObject({ deploymentId: DeploymentId, issue, command: ticketCommand,
+  expected: z.strictObject({ commentId: z.number().int().positive(), updatedAt: z.iso.datetime() }).optional(),
+});
+export type CommandRequest = z.infer<typeof commandInput>;
 export const issuesCommand = defineRpc({ name: 'issues.command',
-  input: z.object({ deploymentId: DeploymentId, issue, command: ticketCommand }).strict(),
+  input: commandInput,
   output: z.union([z.object({ jobId: id }).strict(), z.object({ refused: z.enum(['stale', 'busy']) }).strict()]),
 });
 const deploymentJob = z.object({

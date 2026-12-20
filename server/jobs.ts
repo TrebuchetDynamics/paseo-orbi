@@ -5,7 +5,7 @@ import { boundedFile, readBytes } from './read-ports';
 import { prepare, checkout } from './create-deployment';
 import type { ConfigRepository } from './config';
 import type { GitHubReader } from './github';
-import { jobMinutes, type Job, type Request, type TicketCommand } from '../shared/jobs';
+import { jobMinutes, type Job, type Request, type CommandRequest, type TicketCommand } from '../shared/jobs';
 
 export async function installedHelper() {
   try {
@@ -130,13 +130,14 @@ export class Jobs {
     });
   }
 
-  async ticket({ deploymentId, issue, command }: { deploymentId: string; issue: number; command: TicketCommand }, github: GitHubReader) {
+  async ticket({ deploymentId, issue, command, expected }: CommandRequest, github: GitHubReader) {
     try {
       const { deployHome, orbiCli, configPath, repo } = this.config.resolve(deploymentId);
       const key = `ticket:${repo.toLowerCase()}:${issue}`;
       if (this.running.has(key)) return { refused: 'busy' } as const;
       const before = await github.ticketSnapshot(deploymentId, issue);
-      if (before.changed || before.ticket?.command !== command) return { refused: 'stale' } as const;
+      if (before.changed || before.ticket?.command !== command || (expected &&
+        (expected.commentId !== before.ticket.commentId || expected.updatedAt !== before.ticket.updatedAt))) return { refused: 'stale' } as const;
       const result = this.launch(key, { deploymentId, action: 'ticket', kind: 'ticket', issue, command }, async run => {
         const verb = command === 'fix_base' ? 'fix-base' : command;
         const { code } = await run('ticket', [verb, '--config', configPath, '--repo', repo, '--issue', String(issue)], deployHome, orbiCli);
