@@ -148,22 +148,22 @@ export function LabeledInput({ theme, label, style, ...input }: Themed & TextInp
   </View>;
 }
 
-export function Disclosure({ theme, label, initiallyExpanded = false, children }: Themed & { label: string; initiallyExpanded?: boolean; children: ReactNode }) {
+export function Disclosure({ theme, label, quiet, initiallyExpanded = false, children }: Themed & { label: string; quiet?: boolean; initiallyExpanded?: boolean; children: ReactNode }) {
   const [expanded, setExpanded] = useState(initiallyExpanded);
-  const action = `${expanded ? 'Hide' : 'Show'} ${label}`;
+  const action = quiet ? label : `${expanded ? 'Hide' : 'Show'} ${label}`;
   return <View style={{ gap: 8 }}>
-    <ActionButton theme={theme} label={action} accessibilityName={action} expanded={expanded} onPress={() => setExpanded(value => !value)} />
+    <ActionButton theme={theme} variant={quiet ? 'quiet' : 'secondary'} label={action} accessibilityName={action} expanded={expanded} onPress={() => setExpanded(value => !value)} />
     {expanded && children}
   </View>;
 }
 
-export function ProblemDiagnostics({ theme, problems }: Themed & { problems?: (Problem | InventoryProblem)[] }) {
+export function ProblemDiagnostics({ theme, problems, rawOnly }: Themed & { rawOnly?: boolean; problems?: (Problem | InventoryProblem)[] }) {
   if (!problems?.length) return null;
   const text = { color: theme.colors.foreground };
+  const raw = <Text style={text}>{problems.map(p => `${p.source}: ${p.code}`).join('; ')}</Text>;
+  if (rawOnly) return raw;
   return <>
     <Text accessibilityRole="alert" style={text}>{[...new Set(problems.map(problemText))].join(' ')}</Text>
-    <Disclosure theme={theme} label="diagnostics">
-      <Text style={text}>{problems.map(p => `${p.source}: ${p.code}`).join('; ')}</Text>
-    </Disclosure>
+    <Disclosure theme={theme} label="diagnostics">{raw}</Disclosure>
   </>;
 }
