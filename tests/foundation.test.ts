@@ -307,7 +307,7 @@ import { host } from './helpers/host';
 import React from 'react';
 import { create, act, type ReactTestRenderer } from 'react-test-renderer';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import type { PluginClientContext, PluginScreenContribution, PluginSidebarItemContribution, PluginScreenProps } from '@getpaseo/plugin/client';
+import type { PluginClientContext, PluginCommandCenterItemContribution, PluginGlobalCommandContext, PluginScreenContribution, PluginSidebarItemContribution, PluginScreenProps } from '@getpaseo/plugin/client';
 import contributeClient from '../index.client';
 import { Section } from '../client/ui';
 import { claimOf, ObservationView, useObservationQuery } from '../client/observation';
@@ -328,6 +328,27 @@ async function render(client: QueryClient, child: React.ReactNode) {
 }
 
 describe('package_and_registration', () => {
+  it('registers three global Command Center items that open Home, Issues and Services', async () => {
+    const addCommandCenterItem = vi.fn((_item: PluginCommandCenterItemContribution) => vi.fn());
+    const cleanup = contributeClient({
+      addScreen: () => vi.fn(), addSidebarHeaderItem: () => vi.fn(), addCommandCenterItem,
+    } as unknown as PluginClientContext);
+    const items = addCommandCenterItem.mock.calls.map(([item]) => item);
+    expect(items).toMatchObject([
+      { id: 'open-home', title: 'Open Orbi Home', context: 'global', icon: 'LayoutDashboard' },
+      { id: 'open-issues', title: 'Open Orbi Issues', context: 'global' },
+      { id: 'open-services', title: 'Open Orbi Services', context: 'global' },
+    ]);
+    const openScreen = vi.fn();
+    for (const item of items) {
+      expect(item.keywords).toContain('orbi');
+      if (item.context === 'global') await item.onSelect({ context: 'global', openScreen } as unknown as PluginGlobalCommandContext);
+    }
+    expect(openScreen.mock.calls).toStrictEqual([[{ screenId: 'fleet' }], [{ screenId: 'issues' }], [{ screenId: 'services' }]]);
+    cleanup();
+    for (const result of addCommandCenterItem.mock.results) expect(result.value).toHaveBeenCalledTimes(1);
+  });
+
   it('registers five routes; SidebarRow and injected screen navigation open screens; rejected entries are not selectable', async () => {
     vi.useFakeTimers();
     const f = await setup();
@@ -336,7 +357,7 @@ describe('package_and_registration', () => {
     host.readCatalog.mockResolvedValue(catalog);
     const screens: PluginScreenContribution[] = [], sidebar: PluginSidebarItemContribution[] = [];
     const remove = vi.fn(), openScreen = vi.fn();
-    const cleanup = contributeClient({ addScreen: (s: PluginScreenContribution) => { screens.push(s); return remove; }, addSidebarHeaderItem: (s: PluginSidebarItemContribution) => { sidebar.push(s); return remove; }, openScreen } as unknown as PluginClientContext);
+    const cleanup = contributeClient({ addScreen: (s: PluginScreenContribution) => { screens.push(s); return remove; }, addSidebarHeaderItem: (s: PluginSidebarItemContribution) => { sidebar.push(s); return remove; }, addCommandCenterItem: () => vi.fn(), openScreen } as unknown as PluginClientContext);
     // The stable ids plus the host-scoped Services screen.
     expect(screens.map(s => s.id)).toEqual(['fleet', 'services', 'issues', 'runs', 'blockers']);
     const title = (screen: PluginScreenContribution, params: Record<string, string> = {}) =>
@@ -435,7 +456,7 @@ describe('package_and_registration', () => {
   it('gates every deep link with the shared real-schema setup/catalog states and foreground/offline repair', async () => {
     vi.useFakeTimers();
     const screens: PluginScreenContribution[] = [];
-    const stop = contributeClient({ addScreen: (s: PluginScreenContribution) => { screens.push(s); return vi.fn(); }, addSidebarHeaderItem: () => vi.fn(), openScreen: vi.fn() } as unknown as PluginClientContext);
+    const stop = contributeClient({ addScreen: (s: PluginScreenContribution) => { screens.push(s); return vi.fn(); }, addSidebarHeaderItem: () => vi.fn(), addCommandCenterItem: () => vi.fn(), openScreen: vi.fn() } as unknown as PluginClientContext);
     cleanups.push(stop);
     const features = [host.readFleet, host.readIssues, host.readIssue, host.readRuns, host.readRun, host.readBlockers, host.readBlocker];
     for (const read of features) read.mockClear();
