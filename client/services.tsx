@@ -196,7 +196,7 @@ export function HostServices({ hostId, hostLabel, theme, compact, connected, for
   return <View testID="orbi-host-services" style={panel}>
     <Section theme={theme} title={`Services · ${hostLabel}`} headingID="orbi-services-heading" claim={claim} observedAt={null}
       status={off ? 'Service check off · activity unknown' : stale ? 'Stale · current activity unknown' : `Services: ${statusWord(state, connected)}`}
-      refreshName="Refresh services" refreshing={query.refreshing} refreshDisabled={!query.canRefresh}
+      refreshName="Refresh services" refreshing={query.refreshing || account.isFetching} refreshDisabled={!query.canRefresh}
       onRefresh={off ? undefined : () => { void query.refresh(); refreshAccount(); }}>
       {active && account.isSuccess && !account.isFetching && <GithubRow account={account.data} host={hostLabel} theme={theme} />}
       {off && active && <ActionButton label={refreshGithubText} accessibilityName={refreshGithubText} theme={theme} busy={account.isFetching} onPress={refreshAccount} />}

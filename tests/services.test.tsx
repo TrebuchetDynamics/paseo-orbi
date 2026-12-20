@@ -1454,3 +1454,22 @@ it('refreshes GitHub independently when inventory is off and treats exactly 10% 
   expect(text(renderer)).toContain("GitHub isn't connected on Host A.");
   expect(host.readInventory).toHaveBeenCalledTimes(1);
 });
+
+it('keeps the shared refresh busy until the initial GitHub read finishes and polls at cache expiry', async () => {
+  host.readInventory.mockResolvedValue(hostA);
+  let finish!: (value: unknown) => void;
+  host.readAccount.mockClear().mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+    .mockResolvedValueOnce({ state: 'unavailable', reason: 'not_installed', observedAt: new Date(Date.parse(stamp) + 10000).toISOString() })
+    .mockResolvedValueOnce({ state: 'logged_out', observedAt: new Date(Date.parse(stamp) + 10000).toISOString() });
+  const { renderer, press } = await render();
+  expect(renderer.root.findByProps({ accessibilityLabel: 'Refresh services' }).props.disabled).toBe(true);
+  await act(async () => finish({ state: 'logged_out', observedAt: new Date(Date.parse(stamp) - 50000).toISOString() }));
+  await settle();
+  expect(text(renderer)).toContain("GitHub isn't connected");
+  await act(async () => { await vi.advanceTimersByTimeAsync(10000); });
+  await settle();
+  expect(host.readAccount).toHaveBeenNthCalledWith(2, {});
+  expect(text(renderer)).toContain("GitHub CLI (gh) isn't installed");
+  await press('Refresh services');
+  expect(host.readAccount).toHaveBeenNthCalledWith(3, { manualRefresh: true });
+});
