@@ -24,7 +24,7 @@ describe('Issues', () => {
 import { afterEach, vi } from 'vitest';
 import { readFile, mkdir, writeFile, chmod } from 'node:fs/promises';
 import { join } from 'node:path';
-import { ReportSelection, IssueDetail, IssuePage, issuesList, issuesGet, issuesExplain, issueStates, neutralLabelColor, labelForeground, labelLuminance } from '../shared/issues';
+import { ReportSelection, IssueDetail, IssuePage, issuesList, issuesGet, issuesRelabel, issuesExplain, issueStates, neutralLabelColor, labelForeground, labelLuminance } from '../shared/issues';
 import { GitHubReader } from '../server/github';
 import { BlockersReader } from '../server/blockers';
 import { ReadPorts, type ProcessOperation } from '../server/read-ports';
@@ -526,6 +526,7 @@ describe('github_boundary_and_backoff', () => {
       [{ kind: 'gh-api-get', resource: 'comments', issue: 4, page: 3 }, 'issues/4/comments?per_page=100&page=3'],
       [{ kind: 'gh-api-get', resource: 'dependencies', issue: 4, page: 1 }, 'issues/4/dependencies/blocked_by?per_page=100&page=1'],
       [{ kind: 'gh-api-get', resource: 'issue', issue: 4, page: 1 }, 'issues/4'],
+      [{ kind: 'gh-api-get', resource: 'orbi-pulls', issue: 42, page: 1 }, 'pulls?state=open&head=Example:orbi/Example-project-issue-42'],
       [{ kind: 'gh-api-get', resource: 'pull', pr: 42, page: 1 }, 'pulls/42'],
       [{ kind: 'gh-api-get', resource: 'checks', sha: 'a'.repeat(40), page: 1 }, `commits/${'a'.repeat(40)}/check-runs?per_page=100&page=1`],
     ];
@@ -541,12 +542,19 @@ describe('github_boundary_and_backoff', () => {
     const http = response({}, 429, { 'Retry-After': '90' });
     await writeFile(script, `#!${process.execPath}\nprocess.stdout.write(${JSON.stringify(http)});process.stderr.write('STDERR_CANARY');process.exit(1);`);
     expect(await ports.process('demo', operations[0][0])).toBe(http);
+    for (const [diagnostic, reason] of [
+      ['gh: Resource not accessible (HTTP 403)', 'forbidden'], ['gh: API rate limit exceeded (HTTP 403)', 'rate_limited'],
+      ['gh: Too many requests (HTTP 429)', 'rate_limited'], ['gh: Internal Server Error (HTTP 500)', 'process_failed'],
+    ]) {
+      await writeFile(script, `#!${process.execPath}\nconsole.error(${JSON.stringify(diagnostic)});process.exitCode=1;`);
+      await expect(ports.changeLabel('demo', repo, 42, 'add', 'ai-ready')).rejects.toThrow(reason);
+    }
   });
   it('registers strict typed list/detail RPCs using only safe catalog ids', async () => {
     const f = await fixture(); cleanups.push(f.cleanup); discoveryHost(f.entry);
     const handlers = new Map<unknown, (input: any) => Promise<unknown>>();
     cleanups.push(contribute({ handle: (contract: unknown, handler: (input: any) => Promise<unknown>) => { handlers.set(contract, handler); } } as unknown as PluginServerContext));
-    expect([...handlers.keys()]).toEqual([githubAccount, attentionList, blockersList, blockersRead, deploymentsList, deploymentsConfig, servicesInventory, servicesControl, workspaceShortcutStatus, issuesList, issuesGet, issuesExplain, fleetRead, runsList, runsRead]);
+    expect([...handlers.keys()]).toEqual([githubAccount, attentionList, blockersList, blockersRead, deploymentsList, deploymentsConfig, servicesInventory, servicesControl, workspaceShortcutStatus, issuesList, issuesGet, issuesRelabel, issuesExplain, fleetRead, runsList, runsRead]);
     const process = vi.spyOn(ReadPorts.prototype, 'process').mockImplementation(async (_id, op) => response(op.kind === 'gh-api-get' && op.resource === 'issues' ? [rest.issue] : []));
     const result = issuesList.output.parse(await handlers.get(issuesList)!({ deploymentId: 'demo', page: 1 }));
     expect(result.data?.records[0].state).toBe('Blocked');

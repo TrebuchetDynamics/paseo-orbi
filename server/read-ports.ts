@@ -13,6 +13,9 @@ import { WorkspaceShortcutInspector } from './workspace-shortcut';
 export class GithubAccountError extends Error {
   constructor(readonly code: 'not_installed' | 'auth_denied') { super(code); }
 }
+export class LabelError extends Error {
+  constructor(readonly reason: 'forbidden' | 'rate_limited') { super(reason); }
+}
 export class ReadError extends Error {
   constructor(public readonly code: 'unsafe_path' | 'read_failed' | 'read_limit' | 'disposed' | 'process_failed' | 'process_timeout' | 'process_limit' | 'rate_limited') { super(code); }
 }
@@ -106,10 +109,11 @@ export async function readBytes(root: string, path: string, signal?: AbortSignal
 // process group (helpers can inherit the output pipes), then reap the child.
 class ChildOperations {
   constructor(private readonly children: Map<ChildProcess, () => Promise<void>>) {}
-  async run(command: string, args: string[], timeoutMs: number, options: { includeHttpError?: boolean; fixedLocale?: boolean; orbi?: Pick<ValidatedDeployment, 'deployHome'> & { configPath?: string } } = {}): Promise<string> {
+  async run(command: string, args: string[], timeoutMs: number, options: { labelWrite?: boolean; includeHttpError?: boolean; fixedLocale?: boolean; orbi?: Pick<ValidatedDeployment, 'deployHome'> & { configPath?: string } } = {}): Promise<string> {
     if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > (options.orbi ? 20000 : 10000)) throw new ReadError('unsafe_path');
     if (this.children.size >= 2) throw new ReadError('process_limit');
-    const env = options.orbi ? { PATH: process.env.PATH, HOME: process.env.HOME, ORBI_CONFIG: options.orbi.configPath }
+    const { labelWrite } = options;
+    const env = labelWrite ? { ...process.env, GH_HOST: 'github.com' } : options.orbi ? { PATH: process.env.PATH, HOME: process.env.HOME, ORBI_CONFIG: options.orbi.configPath }
       : options.fixedLocale ? { ...process.env, LC_ALL: 'C', LANG: 'C', SYSTEMD_COLORS: '0' } : process.env;
     return new Promise((resolveResult, reject) => {
       const account = command === 'gh' && (args[1] === 'user' || args[1] === 'rate_limit');
@@ -141,6 +145,14 @@ class ChildOperations {
             if (account && code !== 0 && (code === 4 || /gh auth login|HTTP(?:\/[\d.]+)? 401\b/i.test(diagnosticText) || /^HTTP(?:\/[\d.]+)? 401\b/.test(text))) {
               reject(new GithubAccountError('auth_denied')); return;
             }
+            // Label writes use plain gh api (no --include); gh reports HTTP failures on stderr.
+            if (labelWrite && code !== 0) {
+              const status = diagnosticText.match(/\bHTTP (403|429)\b/)?.[1];
+              if (status) {
+                reject(new LabelError(status === '429' || /rate limit/i.test(diagnosticText) ? 'rate_limited' : 'forbidden'));
+                return;
+              }
+            }
             const problem = options.orbi && orbiFailure(diagnosticText);
             if (problem) { reject(new ReadError(problem)); return; }
             const diagnostic = options.orbi && args[0] === 'config' && policyExit(code, text);
@@ -157,7 +169,7 @@ class ChildOperations {
         length += chunk.length;
         if (length > 1024 * 1024) stop('read_limit');
         else if (stdout && !failure) output.push(chunk);
-        else if ((options.orbi || account) && !failure) stderr.push(chunk);
+        else if ((options.orbi || account || labelWrite) && !failure) stderr.push(chunk);
       };
       child.stdout!.on('data', collect(true)); child.stderr!.on('data', collect(false));
     });
@@ -172,6 +184,7 @@ export const issueOrders = ['updated_desc', 'created_asc'] as const;
 export type IssueOrder = (typeof issueOrders)[number];
 
 export type ProcessOperation =
+  | { kind: 'gh-api-get'; resource: 'orbi-pulls'; issue: number; page: 1 }
   | { kind: 'systemctl-show'; slot: number; unit: 'service' | 'timer' }
   | { kind: 'journalctl'; slot: number }
   | { kind: 'gh-api-get'; resource: 'issues'; state: IssueBrowseState; label?: string; order: IssueOrder; page: number }
@@ -328,6 +341,10 @@ export class ReadPorts {
         if (!Number.isSafeInteger(operation.issue) || operation.issue < 1) throw new ReadError('unsafe_path');
         endpoint = `${root}/issues/${operation.issue}`;
         if (operation.resource !== 'issue') endpoint += `${operation.resource === 'comments' ? '/comments' : '/dependencies/blocked_by'}?${paging}`;
+      } else if (operation.resource === 'orbi-pulls') {
+        if (!Number.isSafeInteger(operation.issue) || operation.issue < 1) throw new ReadError('unsafe_path');
+        const owner = deployment.repo.split('/')[0];
+        endpoint = `${root}/pulls?state=open&head=${owner}:orbi/${deployment.repo.replace('/', '-')}-issue-${operation.issue}`;
       } else if (operation.resource === 'pull') {
         if (!Number.isSafeInteger(operation.pr) || operation.pr < 1) throw new ReadError('unsafe_path');
         endpoint = `${root}/pulls/${operation.pr}`;
@@ -339,6 +356,17 @@ export class ReadPorts {
         '-H', 'Accept: application/vnd.github+json', '-H', 'X-GitHub-Api-Version: 2022-11-28', endpoint];
     } else throw new ReadError('unsafe_path');
     return this.operations.run(command, args, timeoutMs, { includeHttpError: operation.kind === 'gh-api-get' });
+  }
+  async changeLabel(id: string, repo: string, issue: number, change: 'add' | 'remove', label: string) {
+    this.assertActive();
+    const deployment = this.repository.resolve(id);
+    if (deployment.repo !== repo || !Number.isSafeInteger(issue) || issue < 1 || !validIssueLabel(label)
+      || label === '.' || label === '..' || (change !== 'add' && change !== 'remove')) throw new ReadError('unsafe_path');
+    const endpoint = `repos/${deployment.repo}/issues/${issue}/labels`;
+    const args = change === 'add'
+      ? ['api', '--method', 'POST', endpoint, '-f', `labels[]=${label}`]
+      : ['api', '--method', 'DELETE', `${endpoint}/${encodeURIComponent(label)}`];
+    await this.operations.run('gh', args, 10000, { labelWrite: true });
   }
   async githubAccount(endpoint: 'user' | 'rate_limit'): Promise<string> {
     this.assertActive();
