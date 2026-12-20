@@ -61,3 +61,11 @@ it('rejects stale, unauthorized and invalid answers without writing', async () =
   expect(issuesAnswer.input.safeParse({ ...accept, value: 'x'.repeat(2001) }).success).toBe(false);
   expect(f.writes).toEqual([]);
 });
+
+it('does not post competing answers from overlapping confirmations', async () => {
+  const f = setup();
+  const results = await Promise.all([f.reader.answer(accept), f.reader.answer({ ...accept, value: 'Drop it' })]);
+  expect(results.filter(result => result.ok)).toHaveLength(1);
+  expect(f.writes).toHaveLength(1);
+  expect((await f.get()).reports.answer).toMatchObject({ status: 'available', data: { q: 'q1', value: 'Use REST' } });
+});

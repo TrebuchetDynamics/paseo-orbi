@@ -30,6 +30,7 @@ function availableActions(raw: z.infer<typeof RawIssue>, labels: Readonly<Record
 
 export class GitHubReader {
   // Orbi has no receipt marker. Remember only the stage at which we posted.
+  private answering = new Set<string>();
   private answerStages = new Map<string, string>();
   private blockedUntil = 0;
   private cache = new Map<string, CacheValue>();
@@ -226,6 +227,10 @@ export class GitHubReader {
     let repo: string | undefined;
     try {
       const deployment = this.repository.resolve(id);
+      // Two clients can both finish the fresh read before either POST is visible.
+      const key = `${deployment.repo}:${issue}`;
+      if (this.answering.has(key)) return { ok: false, reason: 'failed' };
+      this.answering.add(key);
       repo = deployment.repo;
       const by = await githubLogin();
       if (!by) return { ok: false, reason: 'logged_out' };
@@ -254,7 +259,12 @@ export class GitHubReader {
     } catch (error) {
       if (error instanceof LabelError && error.reason === 'rate_limited') this.blockedUntil = Math.max(this.blockedUntil, this.now() + 60000);
       return { ok: false, reason: 'failed' };
-    } finally { if (repo) this.invalidate(id, repo, issue); }
+    } finally {
+      if (repo) {
+        this.answering.delete(`${repo}:${issue}`);
+        this.invalidate(id, repo, issue);
+      }
+    }
   }
   async relabel(id: string, issue: number, action: RelabelAction): Promise<RelabelResult> {
     let repo: string | undefined;
