@@ -13,7 +13,9 @@ import { modelId, providerId, repositoryName } from '../shared/jobs';
 function piSelection(toml: Record<string, unknown>, base: string) {
   const provider = providerId.safeParse(toml.pi_provider), model = modelId.safeParse(toml.pi_model);
   if (!provider.success || !model.success) return;
-  try { return { provider: provider.data, model: model.data, path: tomlPath(toml.pi_providers, base) }; }
+  const thinking = typeof toml.pi_thinking === 'string' && /^(off|minimal|low|medium|high|xhigh|max)$/.test(toml.pi_thinking)
+    ? toml.pi_thinking : undefined;
+  try { return { thinking, provider: provider.data, model: model.data, path: tomlPath(toml.pi_providers, base) }; }
   catch { return; } // Missing provider metadata must not hide an existing deployment.
 }
 // Display-only association candidate for the host service inventory. A claim is

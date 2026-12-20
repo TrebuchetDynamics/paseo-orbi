@@ -992,12 +992,13 @@ describe('deployment jobs in Service Details', () => {
     ])] }));
     host.readFleet.mockResolvedValue({ state: 'available', lastSuccessfulAt: stamp, problems: [], data: { repo, units: [],
       status: { slots: [{ slot: 1, repo, held: true, issue: 12 }], active: [{ number: 12, title: 'Fix x' }] } } });
-    host.readConfig.mockResolvedValue({ keys: { max_concurrency: { value: 1 }, dispatch_label: { value: 'ai-ready' }, pi_model: { value: 'demo-model' } } });
+    host.readConfig.mockResolvedValue({ keys: { max_concurrency: { value: 1 }, dispatch_label: { value: 'ai-ready' }, pi_provider: { value: 'demo' }, pi_model: { value: 'demo-model' } } });
     const { renderer, press, openScreen } = await render();
     await press(`Details for ${repo}`);
     expect(text(renderer)).toContain('luma\nXelHaku/luma\nIssues\nRunning · working on #12');
     expect(text(renderer)).not.toMatch(/Repository:|Back to Services|Worker running|Update|Slots: 1|Start/);
-    expect(text(renderer)).toContain('Capacity\n1\nDispatch label\nai-ready\nModel\ndemo-model');
+    expect(text(renderer)).toContain('Capacity\n1\nDispatch label\nai-ready');
+    expect(text(renderer)).toContain('Model: demo/demo-model');
     expect(control(renderer, 'Stop').props.style({}).backgroundColor).toBe('#abc');
     for (const label of ['Slots (1)', 'Diagnostics']) expect(control(renderer, label).props.accessibilityState.expanded).toBe(false);
     await press('Running · working on #12');
@@ -1067,6 +1068,43 @@ describe('deployment jobs in Service Details', () => {
     await press('Clean up');
     expect(text(renderer)).toContain('Nothing to clean up');
     expect(text(renderer)).not.toContain('Remove');
+  });
+  it('selects host models and open milestones, then re-reads effective settings', async () => {
+    const keys = { pi_provider: { value: 'openai-codex' }, pi_model: { value: 'gpt-6.3-astra' }, active_milestone: { value: null } };
+    host.readConfig.mockResolvedValue({ keys });
+    host.candidates.mockResolvedValue({ models: [{ key: 'a'.repeat(16), provider: 'zai', model: 'glm-5', count: 1 }] });
+    host.milestones.mockResolvedValue(['v1.0', 'v1.1']);
+    const { renderer, press } = await render();
+    await press('Details for Example/project');
+    await press('Model: openai-codex/gpt-6.3-astra');
+    await press('Allow a paid (metered) model');
+    host.jobs.mockResolvedValue([{ ...running, action: 'model', model: 'zai/glm-5', status: 'applied', state: 'succeeded', endedAt: stamp }]);
+    const changed = { ...keys, pi_provider: { value: 'zai' }, pi_model: { value: 'glm-5' } };
+    host.readConfig.mockResolvedValue({ keys: changed });
+    await press('zai/glm-5');
+    expect(host.readControl).toHaveBeenCalledWith({ deploymentId: 'demo', action: 'model', modelKey: 'a'.repeat(16), allowMetered: true });
+    expect(text(renderer)).toContain('Model: zai/glm-5');
+    await press('Milestone: None');
+    expect(host.milestones).toHaveBeenCalledWith({ deploymentId: 'demo' });
+    host.jobs.mockResolvedValue([{ ...running, id: 'job-2', action: 'milestone', title: 'v1.1', status: 'applied', state: 'succeeded', endedAt: stamp }]);
+    host.readConfig.mockResolvedValue({ keys: { ...changed, active_milestone: { value: 'v1.1' } } });
+    await press('v1.1');
+    expect(host.readControl).toHaveBeenCalledWith({ deploymentId: 'demo', action: 'milestone', title: 'v1.1' });
+    expect(text(renderer)).toContain('Milestone: v1.1');
+  });
+  it('confirms Update all and shows each partial result', async () => {
+    const { renderer, press } = await render();
+    await press('Update all');
+    expect(text(renderer)).toContain("Waits up to 50 minutes for running work to finish, then updates each deployment's engine and starts it again.");
+    expect(host.readControl).not.toHaveBeenCalled();
+    host.jobs.mockResolvedValue([{ ...running, deploymentId: null, action: 'update_all', state: 'failed', endedAt: stamp, reason: 'incomplete',
+      deployments: [{ repo: 'Example/project', status: 'updated', oldVersion: '1', newVersion: '2' },
+        { repo: 'Example/other', status: 'failed', error: 'pin_mismatch' }] }]);
+    await press('Confirm update all');
+    expect(host.readControl).toHaveBeenCalledWith({ action: 'update_all' });
+    expect(text(renderer)).toContain("Some deployments didn't update");
+    expect(text(renderer)).toContain('Example/project · Updated · 1 → 2');
+    expect(text(renderer)).toContain("Example/other · Couldn't update (pin_mismatch)");
   });
   it('confirms Stop, disables actions while running and polls to a real result', async () => {
     const { renderer, press } = await render();

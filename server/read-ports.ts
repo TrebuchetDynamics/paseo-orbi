@@ -4,7 +4,7 @@ import { dirname, isAbsolute, normalize, relative, resolve, sep } from 'node:pat
 import { spawn, type ChildProcess } from 'node:child_process';
 import { StatusReader } from './status';
 import { OrbiCli, orbiFailure, policyExit } from './orbi-cli';
-import { repositoryName } from '../shared/jobs';
+import { milestoneTitle, repositoryName } from '../shared/jobs';
 import type { ConfigRepository, ValidatedDeployment } from './config';
 import { artifactNames, type ArtifactMetadata } from '../shared/blockers';
 import type { WorkspaceShortcutStatus } from '../shared/workspace-shortcut';
@@ -486,6 +486,17 @@ export class ReadPorts {
     const args = ['api', '--method', 'POST', endpoint, '-f', `title=${title}`, '-f', `body=${body}`];
     if (dispatch !== undefined) args.push('-f', `labels[]=${dispatch}`);
     return this.operations.run('gh', args, 10000, { githubWrite: true });
+  }
+  async milestones(id: string) {
+    this.assertActive();
+    const { repo } = this.repository.resolve(id);
+    const endpoint = `repos/${repo}/milestones?state=open&per_page=100`;
+    try {
+      const output = await this.operations.run('gh', ['api', endpoint], 10000, { github: true });
+      const rows = JSON.parse(output);
+      if (Array.isArray(rows)) return rows.flatMap(row => milestoneTitle.safeParse(row?.title).data ?? []);
+    } catch { /* Do not expose GitHub output. */ }
+    throw new Error('github_unavailable');
   }
   async githubRepositories(repo?: string) {
     this.assertActive();

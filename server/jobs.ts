@@ -2,10 +2,10 @@ import { spawn } from 'node:child_process';
 import { homedir } from 'node:os';
 import { isAbsolute, resolve } from 'node:path';
 import { boundedFile, readBytes } from './read-ports';
-import { prepare, checkout } from './create-deployment';
+import { prepare, checkout, selections } from './create-deployment';
 import type { ConfigRepository } from './config';
 import type { GitHubReader } from './github';
-import { health, candidates, repositoryName, suggestions, jobMinutes, type Job, type Request, type CommandRequest, type TicketCommand } from '../shared/jobs';
+import { updateRow, health, candidates, repositoryName, suggestions, jobMinutes, type Job, type Request, type CommandRequest, type TicketCommand } from '../shared/jobs';
 import { z } from 'zod';
 
 export async function installedHelper() {
@@ -24,15 +24,15 @@ const suggestionDocument = z.object({
   version: z.literal(1), repo: z.string(), base_sha: z.string().min(1), session_dir: z.string().min(1),
   suggestions: suggestions.shape.items,
 });
-type Action = 'start' | 'stop' | 'update' | 'slots';
+type Action = 'start' | 'stop' | 'update' | 'slots' | 'model';
 const statuses: Record<Action, NonNullable<Job['status']>[]> = {
-  start: ['started', 'already-running'], stop: ['stopped'], update: ['updated', 'up_to_date', 'unchanged'], slots: ['applied'],
+  start: ['started', 'already-running'], stop: ['stopped'], update: ['updated', 'up_to_date', 'unchanged'], slots: ['applied'], model: ['applied'],
 };
 function receipt(action: Action, code: number | null, stdout: string): Pick<Job, 'status' | 'reason' | 'mutated'> {
   const failure = { status: null, reason: `exit_${code ?? 1}`, mutated: false };
   try {
     const doc = JSON.parse(stdout);
-    if (doc.action !== (action === 'slots' ? 'set' : action)) return failure;
+    if (doc.action !== (action === 'slots' || action === 'model' ? 'set' : action)) return failure;
     if (code === 0) return statuses[action].includes(doc.status)
       ? { status: doc.status, reason: null, mutated: false } : { ...failure, reason: 'unknown_status' };
     const error = doc.error;
@@ -42,7 +42,7 @@ function receipt(action: Action, code: number | null, stdout: string): Pick<Job,
   return failure;
 }
 
-type Result = Pick<Job, 'status' | 'reason' | 'mutated' | 'health' | 'candidates' | 'removed'> & { state?: 'rejected'; changes?: string[] };
+type Result = Pick<Job, 'status' | 'reason' | 'mutated' | 'health' | 'candidates' | 'removed'> & { state?: 'rejected'; changes?: string[]; deployments?: Job['deployments'] };
 type Run = (step: keyof typeof jobMinutes, args: string[], cwd?: string, childOptions?: { orbiCli: string; env?: NodeJS.ProcessEnv }) => Promise<{ code: number | null; stdout: string }>;
 const failed = (reason: string): Result => ({ status: null, reason, mutated: false });
 
@@ -50,7 +50,15 @@ const success = { status: null, reason: null, mutated: false };
 function pruneResult(stdout: string, apply: boolean, code: number | null): Result {
   const doc = JSON.parse(stdout);
   if (doc.action !== 'prune') return failed('unknown_status');
-  if (code !== 0) return failed(doc.error?.code === 'prune_target_changed' ? 'prune_target_changed' : `exit_${code ?? 1}`);
+  if (code !== 0) {
+    const result = failed(doc.error?.code === 'prune_target_changed' ? 'prune_target_changed' : `exit_${code ?? 1}`);
+    // Kit can remove unit files before detecting drift, then aborts before worktree cleanup.
+    if (apply && Array.isArray(doc.removed) && doc.removed.length) {
+      result.mutated = true;
+      result.removed = { units: doc.removed.length, worktrees: 0 };
+    }
+    return result;
+  }
   if (doc.dry_run !== !apply) return failed('unknown_status');
   if (apply) {
     const removed = z.array(z.unknown());
@@ -64,6 +72,26 @@ function pruneResult(stdout: string, apply: boolean, code: number | null): Resul
     ...units.map(({ prefix, reason }) => ({ kind: 'unit_template', name: prefix, reason })),
     ...rows.flatMap(row => row.candidates.map(({ issue }) => ({ kind: 'worktree', name: `${row.repo}#${issue}` }))),
   ]) };
+}
+
+function updateAllResult(code: number | null, stdout: string, ids: Map<string, string>): Result {
+  let doc;
+  try { doc = JSON.parse(stdout); } catch { return failed(`exit_${code ?? 1}`); }
+  const complete = code === 0 && doc?.status === 'complete';
+  if (!complete && !(code === 1 && doc?.status === 'incomplete')) {
+    return code === 0 ? failed('unknown_status') : receipt('update', code, stdout);
+  }
+  if (!Array.isArray(doc.deployments)) return failed('unknown_status');
+  const deployments = [];
+  for (const row of doc.deployments) {
+    deployments.push(updateRow.parse({
+      deploymentId: ids.get(row.config) ?? null, repo: row.repo ?? null, status: row.status,
+      oldVersion: row.old_version ?? null, newVersion: row.new_version ?? null,
+      error: row.error?.code ?? null, mutated: row.error?.mutated ?? false,
+    }));
+  }
+  return { status: complete ? 'complete' : null, reason: complete ? null : 'incomplete',
+    mutated: deployments.some(row => row.mutated), deployments };
 }
 
 type Snapshot = Awaited<ReturnType<GitHubReader['ticketSnapshot']>>;
@@ -137,6 +165,9 @@ export class Jobs {
     });
   }
   async act(input: Request) {
+    if (this.disposed) return { refused: 'disposed' } as const;
+    if (this.running.has('host:update') || this.running.has('host:prune')
+      || ((input.action === 'update_all' || input.action === 'prune') && this.running.size)) return { refused: 'busy' } as const;
     if (input.action === 'notify') {
       let deployment;
       try { deployment = this.config.resolve(input.deploymentId); }
@@ -146,6 +177,17 @@ export class Jobs {
         const { env } = await this.config.ports.jobEnvironment('notify', deployment);
         const { code } = await run('notify', ['notify', 'test', '--config', configPath], deployHome, { orbiCli, env });
         return code === 0 ? success : failed(`exit_${code ?? 1}`);
+      });
+    }
+    if (input.action === 'milestone') {
+      const { deploymentId, title } = input;
+      let deployment;
+      try { deployment = this.config.resolve(deploymentId); }
+      catch { return { refused: 'deployment_unavailable' } as const; }
+      const { configPath, deployHome, orbiCli } = deployment;
+      return this.launch(deploymentId, { deploymentId, action: 'milestone', title }, async run => {
+        const { code } = await run('milestone', ['milestone', 'set', '--config', configPath, title], deployHome, { orbiCli });
+        return code === 0 ? { status: 'applied', reason: null, mutated: false } : failed(`exit_${code ?? 1}`);
       });
     }
     const script = await installedHelper();
@@ -166,6 +208,14 @@ export class Jobs {
         const args = apply ? ['prune', '--apply', '--json'] : ['prune', '--json'];
         const { code, stdout } = await run('prune', ['-B', script, ...args]);
         return pruneResult(stdout, apply, code);
+      });
+    }
+    if (input.action === 'update_all') {
+      return this.launch('host:update', { deploymentId: null, action: 'update_all' }, async run => {
+        const ids = new Map(this.config.catalog().entries.filter(e => e.status === 'available')
+          .map(e => [this.config.resolve(e.id).configPath, e.id]));
+        const { code, stdout } = await run('update_all', ['-B', script, 'update', 'all', '--wait-minutes', '50', '--json']);
+        return updateAllResult(code, stdout, ids);
       });
     }
     if (input.action === 'create') {
@@ -204,6 +254,16 @@ export class Jobs {
     catch { return { refused: 'deployment_unavailable' } as const; }
     const { repoDir, configPath } = deployment;
     if (this.running.has(repoDir.toLowerCase())) return { refused: 'busy' } as const;
+    if (input.action === 'model') {
+      const choice = selections(this.config).models.get(input.modelKey);
+      if (!choice) return { refused: 'model_unavailable' } as const;
+      const model = `${choice.provider}/${choice.model}`;
+      return this.launch(deploymentId, { deploymentId, action, model }, async run => {
+        const { code, stdout } = await run('model', ['-B', script, 'set', configPath, 'model', model,
+          ...(choice.thinking ? [choice.thinking] : []), ...(input.allowMetered ? ['--allow-metered'] : []), '--json'], repoDir);
+        return receipt('model', code, stdout);
+      });
+    }
     const args = input.action === 'slots' ? ['set', configPath, 'slots', String(input.slots), '--json']
       : [input.action, '--repo-dir', repoDir, '--config', configPath, '--json'];
     return this.launch(deploymentId, { deploymentId, action }, async run => {
@@ -235,11 +295,13 @@ export class Jobs {
     } catch { return { refused: 'stale' } as const; }
   }
 
-  private launch(key: string, identity: { deploymentId: string | null; action: Request['action'] | 'suggest' }
+  private launch(key: string, identity: { deploymentId: string | null; action: Request['action'] | 'suggest'; model?: string; title?: string }
     | { deploymentId: string; action: 'ticket'; kind: 'ticket'; issue: number; command: TicketCommand },
     work: (run: Run, job: Job) => Promise<Result>) {
     if (this.disposed) return { refused: 'disposed' } as const;
-    if (this.running.has('host:prune') || this.running.has(key) || this.running.size >= 2) return { refused: 'busy' } as const;
+    if (this.running.has('host:update') || this.running.has('host:prune')
+      || ((identity.action === 'update_all' || identity.action === 'prune') && this.running.size)
+      || this.running.has(key) || this.running.size >= 2) return { refused: 'busy' } as const;
     const job: Job = { id: `job-${++this.sequence}`, ...identity, state: 'running',
       status: null, reason: null, mutated: false, startedAt: new Date().toISOString(), endedAt: null };
     this.history.unshift(job);

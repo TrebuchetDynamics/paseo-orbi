@@ -7,15 +7,22 @@ const modelKey = z.string().regex(/^[0-9a-f]{16}$/);
 export const providerId = z.string().regex(/^[A-Za-z0-9_][A-Za-z0-9._:+-]{0,199}$/);
 // Model catalogs can namespace IDs (e.g. vendor/model), unlike provider IDs.
 export const modelId = z.string().max(200).regex(/^[A-Za-z0-9_][A-Za-z0-9._:+-]*(?:\/[A-Za-z0-9_][A-Za-z0-9._:+-]*)*$/);
-export const deploymentsCandidates = defineRpc({ name: 'deployments.candidates', input: z.object({}).strict(), output: z.object({
+export const deploymentsCandidates = defineRpc({ name: 'deployments.candidates', input: z.object({ modelsOnly: z.boolean().optional() }).strict(), output: z.object({
   repositories: z.array(z.object({ nameWithOwner: repositoryName, pushedAt: z.iso.datetime().nullable(), deployed: z.boolean() }).strict()),
   models: z.array(z.object({ key: modelKey, provider: providerId, model: modelId, count: z.number().int().positive() }).strict()),
 }).strict() });
+export const milestoneTitle = z.string().max(256).regex(/^(?!-)(?=.*\S)[^\x00-\x1f\x7f]+$/);
+export const deploymentsMilestones = defineRpc({ name: 'deployments.milestones',
+  input: z.strictObject({ deploymentId: DeploymentId }), output: z.array(milestoneTitle),
+});
 const slots = z.number().int().min(1).max(5);
 const id = z.string().regex(/^job-\d+$/);
 const verbs = z.enum(['start', 'stop', 'update', 'health', 'notify']);
 const input = z.union([
   z.strictObject({ action: z.literal('prune'), previewId: id.optional() }),
+  z.strictObject({ action: z.literal('update_all') }),
+  z.strictObject({ deploymentId: DeploymentId, action: z.literal('model'), modelKey, allowMetered: z.boolean().default(false) }),
+  z.strictObject({ deploymentId: DeploymentId, action: z.literal('milestone'), title: milestoneTitle }),
   z.object({ deploymentId: DeploymentId, action: verbs }).strict(),
   z.object({ deploymentId: DeploymentId, action: z.literal('slots'), slots }).strict(),
   z.object({ action: z.literal('create'), repo: repositoryName, modelKey, slots, allowMetered: z.boolean().default(false) }).strict(),
@@ -49,13 +56,19 @@ export const candidates = z.array(z.union([
   z.strictObject({ kind: z.literal('unit_template'), name: z.string().regex(/^[\w.@-]+$/), reason: z.enum(['config_missing', 'repo_missing']) }),
   z.strictObject({ kind: z.literal('worktree'), name: z.string().regex(/^[\w-]+\/[\w.-]+#[1-9]\d*$/) }),
 ]));
+const version = z.string().regex(/^[a-zA-Z0-9._+-]{1,80}$/).nullable();
+export const updateRow = z.strictObject({ deploymentId: DeploymentId.nullable(), repo: repositoryName.nullable(),
+  status: z.enum(['updated', 'unchanged', 'up_to_date', 'failed', 'pending']),
+  oldVersion: version, newVersion: version, error: z.string().regex(/^[a-z_]{1,64}$/).nullable(), mutated: z.boolean(),
+});
 const deploymentJob = z.object({
   id, deploymentId: DeploymentId.nullable(), phase: z.enum(['clone', 'start', 'slots']).optional(),
-  action: z.enum(['create', 'start', 'stop', 'update', 'slots', 'suggest', 'health', 'notify', 'prune']),
+  action: z.enum(['create', 'start', 'stop', 'update', 'slots', 'suggest', 'model', 'milestone', 'update_all', 'health', 'notify', 'prune']),
+  model: z.string().max(401).optional(), title: milestoneTitle.optional(), deployments: z.array(updateRow).optional(),
   health: health.optional(), candidates: candidates.optional(),
   removed: z.strictObject({ units: z.int().nonnegative(), worktrees: z.int().nonnegative() }).optional(),
   state: z.enum(['running', 'succeeded', 'failed']),
-  status: z.enum(['started', 'already-running', 'stopped', 'updated', 'up_to_date', 'unchanged', 'applied']).nullable(),
+  status: z.enum(['started', 'already-running', 'stopped', 'updated', 'up_to_date', 'unchanged', 'applied', 'complete']).nullable(),
   reason: z.string().regex(/^(?:[a-z_]{1,64}|exit_\d+)$/).nullable(), mutated: z.boolean(),
   startedAt: z.iso.datetime(), endedAt: z.iso.datetime().nullable(),
 }).strict();
@@ -66,7 +79,7 @@ const job = z.union([deploymentJob, deploymentJob.extend({
 })]);
 export type Job = z.infer<typeof job>;
 export const jobsList = defineRpc({ name: 'jobs.list', input: z.object({ deploymentId: DeploymentId.optional() }).strict(), output: z.array(job) });
-export const jobMinutes = { health: 3, prune: 15, notify: 1, ticket: 10, suggest: 20, clone: 10, start: 20, stop: 15, update: 20, slots: 35 };
+export const jobMinutes = { health: 3, prune: 15, notify: 1, ticket: 10, suggest: 20, clone: 10, start: 20, stop: 15, update: 20, slots: 35, model: 35, milestone: 2, update_all: 60 };
 
 export const issuesSuggest = defineRpc({ name: 'issues.suggest',
   input: z.object({ deploymentId: DeploymentId, count: z.number().int().min(1).max(3) }).strict(),

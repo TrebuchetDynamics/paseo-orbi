@@ -224,7 +224,7 @@ describe('package_and_registration boundaries', () => {
       }
       visit(source);
     }
-    expect(rpcNames.sort()).toEqual(['attention.list', 'blockers.list', 'blockers.read', 'deployments.act', 'deployments.candidates', 'deployments.config', 'deployments.list', 'fleet.read', 'github.account', 'home.overview', 'issues.answer', 'issues.command', 'issues.create', 'issues.explain', 'issues.get', 'issues.list', 'issues.relabel', 'issues.search', 'issues.suggest', 'issues.suggestions', 'jobs.list', 'runs.list', 'runs.read', 'services.inventory', 'workspace.shortcut']);
+    expect(rpcNames.sort()).toEqual(['attention.list', 'blockers.list', 'blockers.read', 'deployments.act', 'deployments.candidates', 'deployments.config', 'deployments.list', 'deployments.milestones', 'fleet.read', 'github.account', 'home.overview', 'issues.answer', 'issues.command', 'issues.create', 'issues.explain', 'issues.get', 'issues.list', 'issues.relabel', 'issues.search', 'issues.suggest', 'issues.suggestions', 'jobs.list', 'runs.list', 'runs.read', 'services.inventory', 'workspace.shortcut']);
     const port = read('server/read-ports.ts');
     expect([...port.matchAll(/command = '([^']+)'/g)].map(m => m[1]).sort()).toEqual(['gh', 'journalctl', 'systemctl']);
     expect(port.match(/'(?:POST|DELETE|PATCH|PUT)'/g)).toEqual(["'POST'", "'DELETE'", "'PATCH'", "'PATCH'", "'POST'", "'POST'"]);
@@ -284,6 +284,19 @@ describe('package_and_registration boundaries', () => {
     expect(adapter).toContain("[input.action, '--repo-dir', repoDir, '--config', configPath, '--json']");
     expect(adapter).not.toMatch(/'systemctl'|'journalctl'|'--user'|shell:\s*true/);
     const { deploymentsAct } = await import('../shared/jobs');
+    expect(adapter).toContain("['-B', script, 'update', 'all', '--wait-minutes', '50', '--json']");
+    expect(adapter).toContain("['milestone', 'set', '--config', configPath, title]");
+    expect(read('server/read-ports.ts')).toContain('`repos/${repo}/milestones?state=open&per_page=100`');
+    const model = { deploymentId: 'demo', action: 'model', modelKey: 'a'.repeat(16) };
+    const milestone = { deploymentId: 'demo', action: 'milestone', title: 'v1.1' };
+    for (const valid of [model, milestone, { action: 'update_all' }]) {
+      expect(deploymentsAct.input.safeParse(valid).success).toBe(true);
+      expect(deploymentsAct.input.safeParse({ ...valid, config: '/tmp/other' }).success).toBe(false);
+    }
+    for (const invalid of [{ ...model, thinking: 'high' }, { ...model, modelKey: 'zai/glm-5' },
+      { ...milestone, title: '' }, { ...milestone, title: '--help' }, { action: 'update_all', deploymentId: 'demo' }]) {
+      expect(deploymentsAct.input.safeParse(invalid).success).toBe(false);
+    }
     const create = { action: 'create', repo: 'Acme/newapp', modelKey: 'a'.repeat(16), slots: 1 };
     expect(deploymentsAct.input.safeParse(create).success).toBe(true);
     for (const extra of [{ repo: 'Acme/..' }, { repo: 'Acme/other/app' }, { slots: 6 }, { path: '/x' }, { modelKey: '/x' }]) {
@@ -332,6 +345,7 @@ describe('package_and_registration boundaries', () => {
       "this.operations.run('gh', args, 10000, { githubWrite: true })",
       "this.operations.run('gh', args, 10000, { githubWrite: true })",
       "this.operations.run('gh', args, 10000, { githubWrite: true })",
+      "this.operations.run('gh', ['api', endpoint], 10000, { github: true })",
       "this.operations.run('gh', ['api', endpoint], 10000, { github: true })",
       "this.operations.run('git', ['-C', dir, 'remote', 'get-url', 'origin'], 10000)",
       "this.operations.run('gh', ['api', endpoint], 10000, { priority })",

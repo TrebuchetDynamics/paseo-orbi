@@ -46,6 +46,7 @@ print(json.dumps(dict(action='prune',dry_run=preview,candidates=[dict(prefix='or
   const apply = { action: 'prune', previewId: 'job-1' } as const;
   expect(await jobs.act(apply)).toEqual({ refused: 'prune_target_changed' });
   await jobs.act({ action: 'prune' });
+  expect(await jobs.act({ action: 'update_all' })).toEqual({ refused: 'busy' });
   expect(await jobs.act({ deploymentId, action: 'health' })).toEqual({ refused: 'busy' });
   expect((await finish()).candidates).toEqual([{ kind: 'unit_template', name: 'orbi-demo', reason: 'repo_missing' },
     { kind: 'worktree', name: 'Acme/app#1' }, { kind: 'worktree', name: 'Acme/app#2' }]);
@@ -65,13 +66,15 @@ it('refuses an empty preview and asks for another preview when the helper detect
 if sys.argv[1:] == ['prune','--json']:
     print('{"action":"prune","dry_run":true,"candidates":[{"prefix":"orbi-demo","reason":"config_missing"}],"worktrees":[]}')
 elif sys.argv[1:] == ['prune','--apply','--json']:
-    print('{"action":"prune","error":{"code":"prune_target_changed","message":"/secret"}}')
+    print('{"action":"prune","error":{"code":"prune_target_changed","message":"/secret","mutated":true},"removed":["/secret"]}')
     sys.exit(1)`);
   await jobs.act({ action: 'prune' });
   const preview = await finish();
   expect(jobText(preview)).toContain('Configuration missing');
   await jobs.act({ action: 'prune', previewId: preview.id });
-  expect(jobText(await finish())).toBe('Things changed since the preview. Preview again.');
+  const partial = await finish();
+  expect(partial).toMatchObject({ state: 'failed', mutated: true, removed: { units: 1, worktrees: 0 } });
+  expect(jobText(partial)).toBe('Removed 1 unit file before cleanup stopped. Things changed since the preview. Preview again.');
 });
 it.each([0, 1])('sends with deployment env and exact notify argv (exit %i)', async code => {
   const cli = `${f.deployHome}/.orbi/bin/orbi`;

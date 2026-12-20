@@ -2,8 +2,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { githubAccount, type GithubAccount } from '../shared/github-account';
 import { NewDeployment } from './new-deployment';
 import { deploymentsAct, jobsList } from '../shared/jobs';
-import { jobText, missingHelper, refusedCopy, creation, githubAccountText, githubBudgetText, refreshGithubText } from '../shared/copy';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { jobText, updateRowText, missingHelper, refusedCopy, creation, githubAccountText, githubBudgetText, refreshGithubText } from '../shared/copy';
+import { useEffect, useState, useRef, type ReactNode } from 'react';
 import type { PluginClientContext, PluginHostProps } from '@getpaseo/plugin/client';
 import { useRpc } from '@getpaseo/plugin/client';
 import { Text, View } from 'react-native';
@@ -143,6 +143,49 @@ function Cleanup({ hostId, hostLabel, theme }: { hostId: string; hostLabel: stri
   </View>;
 }
 
+function UpdateAll({ hostId, hostLabel, theme }: { hostId: string; hostLabel: string; theme: PluginHostProps['theme'] }) {
+  const call = useRpc(deploymentsAct);
+  const list = useRpc(jobsList);
+  const client = useQueryClient();
+  const [confirm, setConfirm] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [notice, setNotice] = useState('');
+  const jobs = useQuery({ queryKey: ['paseo-orbi', hostId, 'jobs.list', 'update_all'], retry: false,
+    queryFn: async () => (await list({})).find(job => job.action === 'update_all') ?? null,
+    refetchInterval: ({ state }) => state.error || state.data?.state === 'running' ? 5000 : false });
+  const job = jobs.data;
+  useEffect(() => {
+    if (!job?.endedAt) return;
+    void client.invalidateQueries({ queryKey: ['paseo-orbi', hostId, 'catalog', 'deployments.list'] });
+    void client.invalidateQueries({ queryKey: ['paseo-orbi', hostId, 'host', 'services.inventory'] });
+  }, [client, hostId, job?.endedAt]);
+  async function submit() {
+    setConfirm(false);
+    setSending(true);
+    setNotice('');
+    try {
+      const result = await call({ action: 'update_all' });
+      if ('refused' in result) setNotice(result.refused === 'helper_missing' ? missingHelper(hostLabel) : refusedCopy[result.refused]);
+    } catch { setNotice(creation.unknown); }
+    await jobs.refetch();
+    setSending(false);
+  }
+  const text = { color: theme.colors.foreground };
+  return <View style={{ gap: 8 }}>
+    {confirm ? <>
+      <Text style={text}>Waits up to 50 minutes for running work to finish, then updates each deployment's engine and starts it again.</Text>
+      <ActionButton theme={theme} label="Confirm update all" accessibilityName="Confirm update all" onPress={() => void submit()} />
+      <ActionButton theme={theme} label="Cancel" accessibilityName="Cancel" onPress={() => setConfirm(false)} />
+    </> : <ActionButton theme={theme} label="Update all" accessibilityName="Update all" busy={sending}
+      disabled={job?.state === 'running'} onPress={() => setConfirm(true)} />}
+    {notice && <Text accessibilityRole="alert" style={text}>{notice}</Text>}
+    {jobs.isError ? <Text style={text}>Couldn't check job progress. Retrying…</Text> : job && <>
+      <Text style={text}>{jobText(job)}</Text>
+      {job.deployments?.map((row, index) => <Text key={index} style={text}>{updateRowText(row)}</Text>)}
+    </>}
+  </View>;
+}
+
 // The Services screen owns the observed host inventory list. It is scoped to the
 // selected host, shows every observed group failures first, and hands one group
 // at a time to the diagnostic view.
@@ -245,7 +288,8 @@ export function HostServices({ hostId, hostLabel, theme, compact, connected, for
       onRefresh={off ? undefined : () => { void refreshHost(); refreshAccount(); }}>
       {!catalogUnconfigured && <ActionButton theme={theme} label={creation.title} accessibilityName={creation.title}
         disabled={!active} onPress={() => openScreen({ screenId: 'services', params: { create: 'true' } })} />}
-      {active && <Cleanup key={hostId} hostId={hostId} hostLabel={hostLabel} theme={theme} />}
+      {active && <Cleanup key={`cleanup:${hostId}`} hostId={hostId} hostLabel={hostLabel} theme={theme} />}
+      {!catalogUnconfigured && active && <UpdateAll key={hostId} hostId={hostId} hostLabel={hostLabel} theme={theme} />}
       {active && account.isSuccess && !account.isFetching && <GithubRow account={account.data} host={hostLabel} theme={theme} />}
       {off && active && <ActionButton label={refreshGithubText} accessibilityName={refreshGithubText} theme={theme} busy={account.isFetching} onPress={refreshAccount} />}
       {current && families.length > 0 && <Text testID="orbi-attention-count" style={text}>{`${attention} of ${families.length} ${claim.payload === 'partial' ? 'observed ' : ''}groups ${attention === 1 ? 'needs' : 'need'} attention`}</Text>}

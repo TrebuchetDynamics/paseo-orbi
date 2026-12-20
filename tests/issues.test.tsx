@@ -39,7 +39,7 @@ import { runsList, runsRead } from '../shared/runs';
 import { blockersList, blockersRead, waitGuidance } from '../shared/blockers';
 import { githubAccount } from '../shared/github-account';
 import { servicesInventory } from '../shared/services';
-import { deploymentsCandidates, deploymentsAct, issuesCommand, jobsList, issuesSuggest, issuesSuggestions } from '../shared/jobs';
+import { deploymentsMilestones, deploymentsCandidates, deploymentsAct, issuesCommand, jobsList, issuesSuggest, issuesSuggestions } from '../shared/jobs';
 import { workspaceShortcutStatus } from '../shared/workspace-shortcut';
 import type { PluginServerContext } from '@getpaseo/plugin/server';
 const reports = JSON.parse(await readFile(new URL('./fixtures/github/reports.json', import.meta.url), 'utf8'));
@@ -576,7 +576,7 @@ describe('github_boundary_and_backoff', () => {
     const f = await fixture(); cleanups.push(f.cleanup); discoveryHost(f.entry);
     const handlers = new Map<unknown, (input: any) => Promise<unknown>>();
     cleanups.push(contribute({ handle: (contract: unknown, handler: (input: any) => Promise<unknown>) => { handlers.set(contract, handler); } } as unknown as PluginServerContext));
-    expect([...handlers.keys()]).toEqual([githubAccount, attentionList, homeOverview, blockersList, blockersRead, deploymentsList, deploymentsConfig, servicesInventory, deploymentsCandidates, deploymentsAct, jobsList, issuesSuggest, issuesSuggestions, workspaceShortcutStatus, issuesList, issuesSearch, issuesGet, issuesCommand, issuesAnswer, issuesCreate, issuesRelabel, issuesExplain, fleetRead, runsList, runsRead]);
+    expect([...handlers.keys()]).toEqual([githubAccount, attentionList, homeOverview, blockersList, blockersRead, deploymentsList, deploymentsConfig, servicesInventory, deploymentsMilestones, deploymentsCandidates, deploymentsAct, jobsList, issuesSuggest, issuesSuggestions, workspaceShortcutStatus, issuesList, issuesSearch, issuesGet, issuesCommand, issuesAnswer, issuesCreate, issuesRelabel, issuesExplain, fleetRead, runsList, runsRead]);
     const process = vi.spyOn(ReadPorts.prototype, 'process').mockImplementation(async (_id, op) => response(op.kind === 'gh-api-get' && op.resource === 'issues' ? [rest.issue] : []));
     const result = issuesList.output.parse(await handlers.get(issuesList)!({ deploymentId: 'demo', page: 1 }));
     expect(result.data?.records[0].state).toBe('Blocked');
