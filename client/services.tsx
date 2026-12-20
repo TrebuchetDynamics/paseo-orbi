@@ -1,4 +1,7 @@
-import { useState, type ReactNode } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { githubAccount, type GithubAccount } from '../shared/github-account';
+import { githubAccountText, githubBudgetText, refreshGithubText } from '../shared/copy';
+import { useRef, useState, type ReactNode } from 'react';
 import type { PluginClientContext, PluginHostProps } from '@getpaseo/plugin/client';
 import { useRpc } from '@getpaseo/plugin/client';
 import { Text, View } from 'react-native';
@@ -84,9 +87,21 @@ function ServiceRow({ group, health, name, theme, entries, openScreen, showUnlin
   </View>;
 }
 
+function GithubRow({ account, host, theme }: { account: GithubAccount; host: string; theme: PluginHostProps['theme'] }) {
+  const text = { color: theme.colors.foreground };
+  const budget = (name: 'REST' | 'GraphQL', { remaining, limit, resetAt }: NonNullable<GithubAccount['rest']>) => {
+    const low = remaining < limit / 10;
+    const reset = low ? new Date(resetAt).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', hour12: false }) : null;
+    return <Text style={low ? { color: theme.colors.statusWarning } : text}>{githubBudgetText(name, remaining, limit, reset)}</Text>;
+  };
+  return <Text style={text}>{githubAccountText(account, host)}{account.state === 'connected' && <>
+    {' · '}{budget('REST', account.rest)}{' · '}{budget('GraphQL', account.graphql)}
+  </>}</Text>;
+}
+
 // The Services screen owns the observed host inventory list. It is scoped to the
 // selected host, shows every observed group failures first, and hands one group
-// at a time to the diagnostic view; it reads nothing else.
+// at a time to the diagnostic view.
 export function HostServices({ hostId, hostLabel, theme, compact, connected, foreground, entries, catalogUnconfigured, catalogEvidence, openScreen, query, selected, onSelect, onBack, repositoryBlock }: {
   hostId: string; hostLabel: string; theme: PluginHostProps['theme']; compact: boolean;
   connected: boolean; foreground: boolean;
@@ -106,6 +121,25 @@ export function HostServices({ hostId, hostLabel, theme, compact, connected, for
 }) {
   const text = { color: theme.colors.foreground };
   const [setupExpanded, setSetupExpanded] = useState(false);
+  const readAccount = useRpc(githubAccount);
+  const manual = useRef(false);
+  const active = connected && foreground && selected === null;
+  const account = useQuery({
+    queryKey: ['paseo-orbi', hostId, 'host', 'github.account'], enabled: active, retry: false,
+    queryFn: () => {
+      const input = manual.current ? { manualRefresh: true } : {};
+      manual.current = false;
+      return readAccount(input);
+    },
+    // A host cache hit may already be partway through its minute.
+    refetchInterval: ({ state }) => state.data && !state.error
+      ? Math.max(1000, Math.min(60000, Date.parse(state.data.observedAt) + 60000 - Date.now())) : 60000,
+  });
+  const refreshAccount = () => {
+    if (!active) return;
+    manual.current = true;
+    void account.refetch();
+  };
   const observation = query.observation;
   const data = observation?.data ?? null;
   // The claim decides what this reading may say and publish; the sentences, word
@@ -162,8 +196,10 @@ export function HostServices({ hostId, hostLabel, theme, compact, connected, for
   return <View testID="orbi-host-services" style={panel}>
     <Section theme={theme} title={`Services · ${hostLabel}`} headingID="orbi-services-heading" claim={claim} observedAt={null}
       status={off ? 'Service check off · activity unknown' : stale ? 'Stale · current activity unknown' : `Services: ${statusWord(state, connected)}`}
-      refreshName="Refresh services" refreshing={query.refreshing} refreshDisabled={!query.canRefresh}
-      onRefresh={off ? undefined : () => { void query.refresh(); }}>
+      refreshName="Refresh services" refreshing={query.refreshing || account.isFetching} refreshDisabled={!query.canRefresh}
+      onRefresh={off ? undefined : () => { void query.refresh(); refreshAccount(); }}>
+      {active && account.isSuccess && !account.isFetching && <GithubRow account={account.data} host={hostLabel} theme={theme} />}
+      {off && active && <ActionButton label={refreshGithubText} accessibilityName={refreshGithubText} theme={theme} busy={account.isFetching} onPress={refreshAccount} />}
       {current && families.length > 0 && <Text testID="orbi-attention-count" style={text}>{`${attention} of ${families.length} ${claim.payload === 'partial' ? 'observed ' : ''}groups ${attention === 1 ? 'needs' : 'need'} attention`}</Text>}
     </Section>
     {!connected && <Text style={text}>Offline · current activity unknown</Text>}

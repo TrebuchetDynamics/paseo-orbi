@@ -4,6 +4,8 @@ import { deploymentsConfig, fleetRead } from './shared/fleet';
 import { readDeploymentConfig, readFleet } from './server/fleet';
 import { ConfigRepository } from './server/config';
 import { ReadPorts } from './server/read-ports';
+import { createGithubAccount } from './server/github-account';
+import { githubAccount } from './shared/github-account';
 import { GitHubReader } from './server/github';
 import { issuesList, issuesGet, issuesExplain, Explanation } from './shared/issues';
 import { runsList, runsRead } from './shared/runs';
@@ -23,6 +25,7 @@ export default function contribute(server: PluginServerContext) {
   const lifetime = new AbortController();
   const repository = ConfigRepository.load(process.env.PASEO_ORBI_CONFIG, lifetime.signal);
   const ports = repository.then(config => new ReadPorts(config));
+  server.handle(githubAccount, createGithubAccount(ports, lifetime.signal));
   // Startup-only opt-in: a later environment change never enables disclosure.
   const inventoryEnabled = process.env.PASEO_ORBI_HOST_INVENTORY === '1';
   // One host-level snapshot for the plugin process, shared by every caller.

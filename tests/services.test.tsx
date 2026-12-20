@@ -1419,3 +1419,57 @@ describe('health before slot details', () => {
     expect(text(renderer)).not.toMatch(/View \d slots/);
   });
 });
+
+it('shows host GitHub budgets, warning only below 10%, and refreshes account with services', async () => {
+  host.hosts[0].label = 'BlueBlack';
+  host.readInventory.mockResolvedValue(hostA);
+  const resetAt = new Date(1766140920000).toISOString();
+  host.readAccount.mockResolvedValueOnce({ state: 'connected', login: 'octo', observedAt: stamp,
+    rest: { remaining: 4812, limit: 5000, resetAt }, graphql: { remaining: 0, limit: 5000, resetAt } })
+    .mockResolvedValueOnce({ state: 'logged_out', observedAt: stamp })
+    .mockResolvedValueOnce({ state: 'unavailable', reason: 'not_installed', observedAt: stamp });
+  const { renderer, press } = await render();
+  expect(text(renderer)).toContain('GitHub: octo');
+  expect(text(renderer)).toContain('REST 4,812 of 5,000');
+  const time = new Date(resetAt).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', hour12: false });
+  const warnings = renderer.root.findAllByType('Text' as any).filter(node => node.props.style?.color === '#ff0').map(node => node.children.join(''));
+  expect(warnings).toContain(`GraphQL 0 of 5,000, resets ${time}`);
+  expect(text(renderer)).not.toContain('REST 4,812 of 5,000, resets');
+  await press('Refresh services');
+  expect(host.readAccount).toHaveBeenLastCalledWith({ manualRefresh: true });
+  expect(text(renderer)).toContain("GitHub isn't connected on BlueBlack. Run gh auth login on that computer.");
+  await press('Refresh services');
+  expect(text(renderer)).toContain("GitHub CLI (gh) isn't installed on BlueBlack.");
+});
+
+it('refreshes GitHub independently when inventory is off and treats exactly 10% as healthy', async () => {
+  const rest = { remaining: 499, limit: 5000, resetAt: stamp };
+  host.readAccount.mockResolvedValueOnce({ state: 'connected', login: 'octo', observedAt: stamp,
+    rest, graphql: { ...rest, remaining: 500 } }).mockResolvedValueOnce({ state: 'logged_out', observedAt: stamp });
+  const { renderer, press } = await render();
+  expect(text(renderer)).toContain('REST 499 of 5,000, resets');
+  expect(text(renderer)).not.toContain('GraphQL 500 of 5,000, resets');
+  await press('Refresh GitHub');
+  expect(host.readAccount).toHaveBeenLastCalledWith({ manualRefresh: true });
+  expect(text(renderer)).toContain("GitHub isn't connected on Host A.");
+  expect(host.readInventory).toHaveBeenCalledTimes(1);
+});
+
+it('keeps the shared refresh busy until the initial GitHub read finishes and polls at cache expiry', async () => {
+  host.readInventory.mockResolvedValue(hostA);
+  let finish!: (value: unknown) => void;
+  host.readAccount.mockClear().mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+    .mockResolvedValueOnce({ state: 'unavailable', reason: 'not_installed', observedAt: new Date(Date.parse(stamp) + 10000).toISOString() })
+    .mockResolvedValueOnce({ state: 'logged_out', observedAt: new Date(Date.parse(stamp) + 10000).toISOString() });
+  const { renderer, press } = await render();
+  expect(renderer.root.findByProps({ accessibilityLabel: 'Refresh services' }).props.disabled).toBe(true);
+  await act(async () => finish({ state: 'logged_out', observedAt: new Date(Date.parse(stamp) - 50000).toISOString() }));
+  await settle();
+  expect(text(renderer)).toContain("GitHub isn't connected");
+  await act(async () => { await vi.advanceTimersByTimeAsync(10000); });
+  await settle();
+  expect(host.readAccount).toHaveBeenNthCalledWith(2, {});
+  expect(text(renderer)).toContain("GitHub CLI (gh) isn't installed");
+  await press('Refresh services');
+  expect(host.readAccount).toHaveBeenNthCalledWith(3, { manualRefresh: true });
+});

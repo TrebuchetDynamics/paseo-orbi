@@ -1,6 +1,7 @@
 import './helpers/host';
 import { describe, expect, it } from 'vitest';
 import { readFileSync, readdirSync } from 'node:fs';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createElement } from 'react';
 import { act, create } from 'react-test-renderer';
 import type { PluginClientContext, PluginHostProps } from '@getpaseo/plugin/client';
@@ -94,14 +95,14 @@ describe('one reading claim for every screen', () => {
 const servicesText = (connected: boolean, foreground: boolean, observation: Observation<ServiceInventory> | undefined) => {
   let renderer!: ReturnType<typeof create>;
   act(() => {
-    renderer = create(createElement(HostServices, {
+    renderer = create(createElement(QueryClientProvider, { client: new QueryClient() }, createElement(HostServices, {
       hostId: 'host-a', hostLabel: 'Host A', compact: true, connected, foreground, entries: null,
       catalogUnconfigured: false, catalogEvidence: 'unavailable',
       theme: { colors: { surface0: '#111', surface1: '#222', surface2: '#2a2a2a', border: '#555', foreground: '#eee', foregroundMuted: '#aaa', accent: '#abc', accentForeground: '#000', statusSuccess: '#0f0', statusWarning: '#ff0', statusDanger: '#f00' } } as PluginHostProps['theme'],
       openScreen: (() => undefined) as unknown as PluginClientContext['openScreen'],
       query: { observation, refreshing: false, canRefresh: false, refresh: () => Promise.resolve(undefined) },
       selected: null, onSelect: () => undefined, onBack: () => undefined,
-    }));
+    })));
   });
   const text = renderer.root.findAllByType('Text' as never).map(node => node.children.join('')).join('\n');
   act(() => renderer.unmount());

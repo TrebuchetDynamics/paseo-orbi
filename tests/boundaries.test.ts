@@ -224,7 +224,7 @@ describe('package_and_registration boundaries', () => {
       }
       visit(source);
     }
-    expect(rpcNames.sort()).toEqual(['attention.list', 'blockers.list', 'blockers.read', 'deployments.config', 'deployments.list', 'fleet.read', 'issues.explain', 'issues.get', 'issues.list', 'runs.list', 'runs.read', 'services.control', 'services.inventory', 'workspace.shortcut']);
+    expect(rpcNames.sort()).toEqual(['attention.list', 'blockers.list', 'blockers.read', 'deployments.config', 'deployments.list', 'fleet.read', 'github.account', 'issues.explain', 'issues.get', 'issues.list', 'runs.list', 'runs.read', 'services.control', 'services.inventory', 'workspace.shortcut']);
     const port = read('server/read-ports.ts');
     expect([...port.matchAll(/command = '([^']+)'/g)].map(m => m[1]).sort()).toEqual(['gh', 'journalctl', 'systemctl']);
     expect(port).toContain("'--method', 'GET'");
@@ -294,6 +294,7 @@ describe('package_and_registration boundaries', () => {
     expect(read(port).match(/this\.operations\.run\(.*\)/g)).toEqual([
       'this.operations.run(binary, args, 20000, { orbi })',
       "this.operations.run(command, args, timeoutMs, { includeHttpError: operation.kind === 'gh-api-get' })",
+      "this.operations.run('gh', ['api', endpoint], 10000)",
       "this.operations.run('systemctl', args, timeoutMs, { fixedLocale: true })",
     ]);
     expect(read(port).match(/\bspawn\s*\(/g)).toHaveLength(1);
