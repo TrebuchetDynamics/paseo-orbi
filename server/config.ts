@@ -8,10 +8,10 @@ import type { InventoryGroup } from '../shared/services';
 import { DeploymentId, type DeploymentCatalog, type Problem } from '../shared/common';
 import { absolutePath, boundedDirectory, ReadPorts, readBytes, ReadError } from './read-ports';
 import { contractFacts } from './contract-facts';
-import { modelId, repositoryName } from '../shared/jobs';
+import { modelId, providerId, repositoryName } from '../shared/jobs';
 
 function piSelection(toml: Record<string, unknown>, base: string) {
-  const provider = modelId.safeParse(toml.pi_provider), model = modelId.safeParse(toml.pi_model);
+  const provider = providerId.safeParse(toml.pi_provider), model = modelId.safeParse(toml.pi_model);
   if (!provider.success || !model.success) return;
   try { return { provider: provider.data, model: model.data, path: tomlPath(toml.pi_providers, base) }; }
   catch { return; } // Missing provider metadata must not hide an existing deployment.

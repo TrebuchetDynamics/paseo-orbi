@@ -48,7 +48,7 @@ export async function checkout(config: ConfigRepository, dir: string, repo: stri
     // Git otherwise walks up to a parent repository in a non-checkout folder.
     const marker = await lstat(resolve(dir, '.git'));
     if (!marker.isDirectory() && !marker.isFile()) return 'conflict';
-    const url = (await config.ports.origin(dir)).trimEnd().toLowerCase();
+    const url = (await config.ports.origin(dir)).replace(/\n$/, '').toLowerCase();
     const name = repo.toLowerCase();
     if ([`https://github.com/${name}`, `git@github.com:${name}`].some(base => url === base || url === `${base}.git`)) return 'match';
   } catch { /* Unverified origin. */ }

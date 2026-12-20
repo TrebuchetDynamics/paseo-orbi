@@ -61,6 +61,8 @@ it('refuses non-git and mismatched folders, reuses only the chosen origin', asyn
   await writeFile(`${f.root}/git`, `#!/bin/sh\ntest "$*" = '-C ${dir} remote get-url origin' && cat "$HOME/origin"`, { mode: 0o755 });
   await writeFile(`${f.root}/origin`, 'https://github.com/Other/newapp');
   expect(await jobs.act(request())).toEqual({ refused: 'checkout_conflict' });
+  await writeFile(`${f.root}/origin`, 'https://github.com/Acme/newapp \n');
+  expect(await jobs.act(request())).toEqual({ refused: 'checkout_conflict' });
   expect(jobs.list()).toEqual([]);
   await writeFile(`${f.root}/origin`, 'git@github.com:acme/NewApp.git');
   await jobs.act({ ...request(), allowMetered: true, slots: 4 });
@@ -128,4 +130,12 @@ sleep .3; echo /secret; exit 7`);
   expect(await jobs.act(request())).toEqual({ refused: 'busy' });
   expect(await finish()).toMatchObject({ phase: 'clone', state: 'failed', reason: 'exit_7' });
   await expect(readFile(`${f.root}/log`)).rejects.toMatchObject({ code: 'ENOENT' });
+});
+
+it('offers namespaced Pi model IDs without exposing the provider file', async () => {
+  await writeFile(f.configPath, f.toml + 'pi_provider="openrouter"\npi_model="vendor/model:free"\npi_providers="./pi.json"\n');
+  const choices = deploymentsCandidates.output.parse(await candidates(await discover(f.entry)));
+  expect(choices.models).toEqual([{ provider: 'openrouter', model: 'vendor/model:free', count: 1,
+    key: createHash('sha256').update(`openrouter/vendor/model:free/${f.root}/pi.json`).digest('hex').slice(0, 16) }]);
+  expect(JSON.stringify(choices)).not.toContain(f.root);
 });

@@ -4,10 +4,12 @@ import { DeploymentId } from './common';
 
 export const repositoryName = z.string().regex(/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/(?!\.{1,2}$)[A-Za-z0-9_.-]{1,100}$/);
 const modelKey = z.string().regex(/^[0-9a-f]{16}$/);
-export const modelId = z.string().regex(/^[A-Za-z0-9_][A-Za-z0-9._:+-]{0,199}$/);
+export const providerId = z.string().regex(/^[A-Za-z0-9_][A-Za-z0-9._:+-]{0,199}$/);
+// Model catalogs can namespace IDs (e.g. vendor/model), unlike provider IDs.
+export const modelId = z.string().max(200).regex(/^[A-Za-z0-9_][A-Za-z0-9._:+-]*(?:\/[A-Za-z0-9_][A-Za-z0-9._:+-]*)*$/);
 export const deploymentsCandidates = defineRpc({ name: 'deployments.candidates', input: z.object({}).strict(), output: z.object({
   repositories: z.array(z.object({ nameWithOwner: repositoryName, pushedAt: z.iso.datetime().nullable(), deployed: z.boolean() }).strict()),
-  models: z.array(z.object({ key: modelKey, provider: modelId, model: modelId, count: z.number().int().positive() }).strict()),
+  models: z.array(z.object({ key: modelKey, provider: providerId, model: modelId, count: z.number().int().positive() }).strict()),
 }).strict() });
 const slots = z.number().int().min(1).max(5);
 const verbs = z.enum(['start', 'stop', 'update']);
