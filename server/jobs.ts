@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { homedir } from 'node:os';
 import { isAbsolute, resolve } from 'node:path';
 import { boundedFile, readBytes } from './read-ports';
+import { prepare, checkout } from './create-deployment';
 import type { ConfigRepository } from './config';
 import { jobMinutes, type Job, type Request } from '../shared/jobs';
 
@@ -17,10 +18,11 @@ export async function installedHelper() {
   } catch { return null; }
 }
 
-const statuses: Record<Job['action'], NonNullable<Job['status']>[]> = {
+type Action = Exclude<Job['action'], 'create'>;
+const statuses: Record<Action, NonNullable<Job['status']>[]> = {
   start: ['started', 'already-running'], stop: ['stopped'], update: ['updated', 'up_to_date', 'unchanged'], slots: ['applied'],
 };
-function receipt(action: Job['action'], code: number | null, stdout: string): Pick<Job, 'status' | 'reason' | 'mutated'> {
+function receipt(action: Action, code: number | null, stdout: string): Pick<Job, 'status' | 'reason' | 'mutated'> {
   const failure = { status: null, reason: `exit_${code ?? 1}`, mutated: false };
   try {
     const doc = JSON.parse(stdout);
@@ -33,6 +35,10 @@ function receipt(action: Job['action'], code: number | null, stdout: string): Pi
   } catch { /* Never retain helper prose or parse errors. */ }
   return failure;
 }
+
+type Result = Pick<Job, 'status' | 'reason' | 'mutated'>;
+type Run = (step: Action | 'clone', args: string[], cwd?: string) => Promise<{ code: number | null; stdout: string }>;
+const failed = (reason: string): Result => ({ status: null, reason, mutated: false });
 
 export class Jobs {
   private history: Job[] = [];
@@ -51,51 +57,102 @@ export class Jobs {
     return this.history.filter(job => !deploymentId || job.deploymentId === deploymentId).map(job => ({ ...job }));
   }
   async act(input: Request) {
-    const { deploymentId, action } = input;
     const script = await installedHelper();
-    // No await between checking capacity, resolving the current deployment and registering the child.
     if (this.disposed) return { refused: 'disposed' } as const;
-    if (this.running.has(deploymentId) || this.running.size >= 2) return { refused: 'busy' } as const;
     if (!script) {
       this.config.invalidate();
       return { refused: 'helper_missing' } as const;
     }
+    if (input.action === 'create') {
+      const choice = await prepare(this.config, input);
+      if (typeof choice === 'string') return { refused: choice } as const;
+      const { dir, provider, model, path } = choice;
+      return this.launch(dir.toLowerCase(), null, 'create', async (run, job) => {
+        if (choice.clone) {
+          job.phase = 'clone';
+          const { code } = await run('clone', ['repo', 'clone', input.repo, dir]);
+          if (code !== 0) return failed(`exit_${code ?? 1}`);
+          if (await checkout(this.config, dir, input.repo) !== 'match') return failed('checkout_conflict');
+        }
+        job.phase = 'start';
+        const { code, stdout } = await run('start', ['-B', script, 'start', '--repo-dir', dir,
+          '--pi-providers', path, '--pi-provider', provider, '--pi-model', model,
+          ...(input.allowMetered ? ['--allow-metered'] : []), '--json'], dir);
+        const result = receipt('start', code, stdout);
+        if (result.reason || input.slots === 1) return result;
+        job.phase = 'slots';
+        let target = JSON.parse(stdout).preparation?.target;
+        if (!target) {
+          this.config.invalidate();
+          await this.config.refresh();
+          const entry = this.config.catalog().entries.find(e => e.status === 'available' && e.repo.toLowerCase() === input.repo.toLowerCase());
+          if (entry) target = this.config.resolve(entry.id).configPath;
+        }
+        if (typeof target !== 'string' || !isAbsolute(target)) return failed('deployment_unavailable');
+        const set = await run('slots', ['-B', script, 'set', target, 'slots', String(input.slots), '--json'], dir);
+        return receipt('slots', set.code, set.stdout);
+      });
+    }
+    const { deploymentId, action } = input;
     let deployment;
     try { deployment = this.config.resolve(deploymentId); }
     catch { return { refused: 'deployment_unavailable' } as const; }
     const { repoDir, configPath } = deployment;
+    if (this.running.has(repoDir.toLowerCase())) return { refused: 'busy' } as const;
     const args = input.action === 'slots' ? ['set', configPath, 'slots', String(input.slots), '--json']
       : [input.action, '--repo-dir', repoDir, '--config', configPath, '--json'];
-    const child = spawn('python3', ['-B', script, ...args], {
-      cwd: repoDir, detached: true, shell: false, stdio: ['ignore', 'pipe', 'ignore'],
+    return this.launch(deploymentId, deploymentId, action, async run => {
+      const { code, stdout } = await run(action, ['-B', script, ...args], repoDir);
+      return receipt(action, code, stdout);
     });
+  }
+
+  private launch(key: string, deploymentId: string | null, action: Job['action'], work: (run: Run, job: Job) => Promise<Result>) {
+    if (this.disposed) return { refused: 'disposed' } as const;
+    if (this.running.has(key) || this.running.size >= 2) return { refused: 'busy' } as const;
     const job: Job = { id: `job-${++this.sequence}`, deploymentId, action, state: 'running',
       status: null, reason: null, mutated: false, startedAt: new Date().toISOString(), endedAt: null };
     this.history.unshift(job);
-    const finish = (result: Pick<Job, 'status' | 'reason' | 'mutated'>) => {
+    let kill: (() => void) | undefined;
+    const finish = (result: Result) => {
       if (job.state !== 'running') return;
-      clearTimeout(timer);
-      this.running.delete(deploymentId);
+      this.running.delete(key);
       Object.assign(job, result, { state: result.reason ? 'failed' : 'succeeded', endedAt: new Date().toISOString() });
       this.config.invalidate();
     };
     const terminate = (reason: 'timeout' | 'interrupted') => {
-      if (child.pid) {
-        try { process.kill(-child.pid, 'SIGKILL'); } catch { /* group already gone */ }
-      }
-      finish({ status: null, reason, mutated: false });
+      kill?.();
+      finish(failed(reason));
       if (reason === 'interrupted') console.info('Orbi shutdown', job);
     };
-    this.running.set(deploymentId, terminate);
+    this.running.set(key, terminate);
     this.prune();
-    const timer = setTimeout(() => terminate('timeout'), jobMinutes[action] * 60000);
-    let stdout: string | null = '';
-    child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
-      stdout = stdout !== null && stdout.length + chunk.length <= 1048576 ? stdout + chunk : null;
+    const run: Run = (step, args, cwd) => new Promise((done, reject) => {
+      if (job.state !== 'running') return reject();
+      const child = spawn(step === 'clone' ? 'gh' : 'python3', args, {
+        env: step === 'clone' ? { ...process.env, GH_HOST: 'github.com' } : undefined,
+        cwd, detached: true, shell: false, stdio: ['ignore', 'pipe', 'ignore'],
+      });
+      const timer = setTimeout(() => terminate('timeout'), jobMinutes[step] * 60000);
+      kill = () => {
+        clearTimeout(timer);
+        if (child.pid) {
+          try { process.kill(-child.pid, 'SIGKILL'); } catch { /* group already gone */ }
+        }
+      };
+      let stdout: string | null = '';
+      child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
+        stdout = stdout !== null && stdout.length + chunk.length <= 1048576 ? stdout + chunk : null;
+      });
+      child.stdout.on('error', () => { stdout = null; });
+      child.on('error', () => done({ code: null, stdout: '' }));
+      child.on('close', code => {
+        clearTimeout(timer);
+        kill = undefined;
+        done({ code, stdout: stdout ?? '' });
+      });
     });
-    child.stdout.on('error', () => { stdout = null; });
-    child.on('error', () => finish(receipt(action, null, '')));
-    child.on('close', code => finish(receipt(action, code, stdout ?? '')));
+    void work(run, job).then(finish, () => finish(failed('process_failed')));
     return { jobId: job.id };
   }
   shutdown() {

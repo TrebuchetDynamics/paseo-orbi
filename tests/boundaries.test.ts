@@ -224,7 +224,7 @@ describe('package_and_registration boundaries', () => {
       }
       visit(source);
     }
-    expect(rpcNames.sort()).toEqual(['attention.list', 'blockers.list', 'blockers.read', 'deployments.act', 'deployments.config', 'deployments.list', 'fleet.read', 'github.account', 'issues.explain', 'issues.get', 'issues.list', 'issues.relabel', 'jobs.list', 'runs.list', 'runs.read', 'services.inventory', 'workspace.shortcut']);
+    expect(rpcNames.sort()).toEqual(['attention.list', 'blockers.list', 'blockers.read', 'deployments.act', 'deployments.candidates', 'deployments.config', 'deployments.list', 'fleet.read', 'github.account', 'issues.explain', 'issues.get', 'issues.list', 'issues.relabel', 'jobs.list', 'runs.list', 'runs.read', 'services.inventory', 'workspace.shortcut']);
     const port = read('server/read-ports.ts');
     expect([...port.matchAll(/command = '([^']+)'/g)].map(m => m[1]).sort()).toEqual(['gh', 'journalctl', 'systemctl']);
     expect(port.match(/'(?:POST|DELETE|PATCH|PUT)'/g)).toEqual(["'POST'", "'DELETE'"]);
@@ -257,13 +257,21 @@ describe('package_and_registration boundaries', () => {
     expect(adapter).toContain("stdio: ['ignore', 'pipe', 'ignore']");
     expect(adapter).toContain('detached: true');
     expect(adapter).toContain("process.kill(-child.pid, 'SIGKILL')");
-    expect(adapter).toContain("spawn('python3', ['-B', script, ...args]");
+    expect(adapter).toContain("spawn(step === 'clone' ? 'gh' : 'python3', args");
+    expect(adapter).toContain("['repo', 'clone', input.repo, dir]");
+    expect(adapter).toContain("['-B', script, 'start', '--repo-dir', dir");
+    expect(adapter).toContain("['-B', script, ...args]");
     expect(adapter).toContain("manifest?.plugins?.['kit@kit']?.[0]?.installPath");
     expect(adapter).toContain("resolve(path, 'skills/orbi/scripts/orbi_control.py')");
     expect(adapter).toContain("['set', configPath, 'slots', String(input.slots), '--json']");
     expect(adapter).toContain("[input.action, '--repo-dir', repoDir, '--config', configPath, '--json']");
     expect(adapter).not.toMatch(/'systemctl'|'journalctl'|'--user'|shell:\s*true/);
     const { deploymentsAct } = await import('../shared/jobs');
+    const create = { action: 'create', repo: 'Acme/newapp', modelKey: 'a'.repeat(16), slots: 1 };
+    expect(deploymentsAct.input.safeParse(create).success).toBe(true);
+    for (const extra of [{ repo: 'Acme/..' }, { repo: 'Acme/other/app' }, { slots: 6 }, { path: '/x' }, { modelKey: '/x' }]) {
+      expect(deploymentsAct.input.safeParse({ ...create, ...extra }).success).toBe(false);
+    }
     for (const action of ['start', 'stop', 'update', 'slots', 'restart', 'create', 'prune', 'set']) {
       const input = { deploymentId: 'demo', action, ...(action === 'slots' ? { slots: 3 } : {}) };
       expect(deploymentsAct.input.safeParse(input).success).toBe(['start', 'stop', 'update', 'slots'].includes(action));
@@ -297,6 +305,8 @@ describe('package_and_registration boundaries', () => {
       'this.operations.run(binary, args, 20000, { orbi })',
       "this.operations.run(command, args, timeoutMs, { includeHttpError: operation.kind === 'gh-api-get' })",
       "this.operations.run('gh', args, 10000, { labelWrite: true })",
+      "this.operations.run('gh', ['api', endpoint], 10000, { github: true })",
+      "this.operations.run('git', ['-C', dir, 'remote', 'get-url', 'origin'], 10000)",
       "this.operations.run('gh', ['api', endpoint], 10000)",
       "this.operations.run('systemctl', args, 10000, { fixedLocale: true })",
       "this.operations.run(binary, ['--version'], 10000, { orbi: { deployHome } })",
@@ -309,7 +319,7 @@ describe('package_and_registration boundaries', () => {
     }
   });
 
-  it('has no filesystem write, unapproved Orbi execution, Git, raw path RPC, or unconstrained command capability', () => {
+  it('has no filesystem write, unapproved Orbi execution, arbitrary Git, raw path RPC, or unconstrained command capability', () => {
     for (const file of ['index.server.ts', ...files('server')]) {
       const source = read(file);
       expect(source).not.toMatch(/\b(writeFile|appendFile|mkdir|unlink|rename|exec|execFile|spawnSync|execSync)\s*\(/);

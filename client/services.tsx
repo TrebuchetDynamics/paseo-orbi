@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { githubAccount, type GithubAccount } from '../shared/github-account';
-import { githubAccountText, githubBudgetText, refreshGithubText } from '../shared/copy';
+import { NewDeployment } from './new-deployment';
+import { creation, githubAccountText, githubBudgetText, refreshGithubText } from '../shared/copy';
 import { useRef, type ReactNode } from 'react';
 import type { PluginClientContext, PluginHostProps } from '@getpaseo/plugin/client';
 import { useRpc } from '@getpaseo/plugin/client';
@@ -149,6 +150,9 @@ export function HostServices({ hostId, hostLabel, theme, compact, connected, for
   const families = data?.groups ?? [];
   const names = displayNames(families, entries);
   const stale = claim.stale;
+  if (selected === 'create') return <NewDeployment key={hostId} hostId={hostId} hostLabel={hostLabel} theme={theme}
+    active={connected && foreground} onBack={onBack} onSelect={onSelect}
+    linked={repo => families.find(group => authorizedEntry(group, entries)?.repo.toLowerCase() === repo.toLowerCase())?.label} />;
   if (selected !== null) {
     const group = families.find(candidate => candidate.label === selected) ?? null;
     return <ServiceDetails key={selected} reachable={claim.reach} hostId={hostId} hostLabel={hostLabel} theme={theme} group={group}
@@ -200,6 +204,8 @@ export function HostServices({ hostId, hostLabel, theme, compact, connected, for
       status={off ? 'Service check off · activity unknown' : stale ? 'Stale · current activity unknown' : `Services: ${statusWord(state, connected)}`}
       refreshName="Refresh services" refreshing={query.refreshing || account.isFetching} refreshDisabled={!query.canRefresh}
       onRefresh={off ? undefined : () => { void refreshHost(); refreshAccount(); }}>
+      {!catalogUnconfigured && <ActionButton theme={theme} label={creation.title} accessibilityName={creation.title}
+        disabled={!active} onPress={() => onSelect('create')} />}
       {active && account.isSuccess && !account.isFetching && <GithubRow account={account.data} host={hostLabel} theme={theme} />}
       {off && active && <ActionButton label={refreshGithubText} accessibilityName={refreshGithubText} theme={theme} busy={account.isFetching} onPress={refreshAccount} />}
       {current && families.length > 0 && <Text testID="orbi-attention-count" style={text}>{`${attention} of ${families.length} ${claim.payload === 'partial' ? 'observed ' : ''}groups ${attention === 1 ? 'needs' : 'need'} attention`}</Text>}
