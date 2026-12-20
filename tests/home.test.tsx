@@ -135,7 +135,9 @@ it('shows shared setup without repository reads', async () => {
   expect(renderer.root.findAllByProps({ testID: 'orbi-setup' })).toHaveLength(1);
   for (const read of [host.readAttention, host.readIssues, host.readFleet, host.readRuns, host.readConfig, openScreen]) expect(read).not.toHaveBeenCalled();
 });
-it.each(['blockers', 'runs'])('renders bare %s as Home in place', async route => {
-  const { renderer, openScreen } = await render({}, route);
-  expect(headings(renderer)[0]).toBe('Needs you'); expect(openScreen).not.toHaveBeenCalled();
+it.each(['blockers', 'runs'])('renders bare or malformed %s links as Home in place', async route => {
+  for (const issue of [undefined, '', '0', 'not-a-number']) {
+    const { renderer, openScreen } = await render(issue === undefined ? {} : { issue }, route);
+    expect(headings(renderer)[0]).toBe('Needs you'); expect(openScreen).not.toHaveBeenCalled();
+  }
 });

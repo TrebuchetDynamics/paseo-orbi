@@ -136,12 +136,12 @@ export function IssueDetail(props: Props) {
     refreshName="Refresh selected issue" refreshing={busy} refreshDisabled={!detail.canRefresh || busy} onRefresh={refresh}>
     <Text style={{ color: theme.colors.foregroundMuted }}>{props.deploymentLabel} ({repo})</Text>
     {heading('Status')}
-    <ObservationView {...props} {...detail} refreshLabel={null} compact repair>{({ issue }) => <>
+    <ObservationView {...props} {...detail}>{({ issue }) => <>
       <Text style={text}>{issue.title}</Text>
       <StatusBadge theme={theme} tone="muted" text={issue.provenance === 'reported' ? `${issue.state} (reported)` : issue.state} />
       <GitHubEvidenceLink repo={repo} kind="issues" number={issue.number} url={issue.url} theme={theme} />
     </>}</ObservationView>
-    <ObservationView {...props} {...explanation} refreshLabel={null} compact repair>{value => <StatusSentence {...props} data={value} />}</ObservationView>
+    <ObservationView {...props} {...explanation}>{value => <StatusSentence {...props} data={value} />}</ObservationView>
     {data && <NeedsYou {...props} data={data} />}
     {heading('Progress')}
     <Text style={text}>{progress ? stageText(progress.step) : 'Progress unavailable'}</Text>
@@ -152,7 +152,7 @@ export function IssueDetail(props: Props) {
       <Text style={text}>PR #{pr.number} · Review rounds: {rounds ?? 'unknown'}</Text>
       <GitHubEvidenceLink key={pr.number} repo={repo} kind="pull" number={pr.number} url={pr.url} theme={theme} />
     </> : <Text style={text}>PR identity: {pr?.status ?? 'unavailable'}</Text>}
-    {selected && <ObservationView {...props} {...current} refreshLabel={null} compact repair>{run => <Text style={text}>Head checks: {run.pr && pr?.status === 'available' && run.pr.number === pr.number ? run.pr.checksState.replaceAll('_', ' ') : 'unavailable'}</Text>}</ObservationView>}
+    {selected && <ObservationView {...props} {...current}>{run => <Text style={text}>Head checks: {run.pr && pr?.status === 'available' && run.pr.number === pr.number ? run.pr.checksState.replaceAll('_', ' ') : 'unavailable'}</Text>}</ObservationView>}
     {heading('Attempts')}
     {!attempts?.length && <Text style={text}>{attempts ? 'No recorded attempts' : 'Attempts unavailable'}</Text>}
     {attempts?.toReversed().map((attempt, index) => <View key={index}>
@@ -163,7 +163,7 @@ export function IssueDetail(props: Props) {
         label={`Open PR #${attempt.pr_url.split('/').at(-1)} on GitHub`} url={attempt.pr_url} theme={theme} />}
     </View>)}
     <Disclosure theme={theme} label="Run activity" initiallyExpanded={!!runId}>
-      {runId || selected ? <ObservationView {...props} {...activity} refreshLabel={null} compact repair>{run => <Activity data={run} theme={theme} />}</ObservationView>
+      {runId || selected ? <ObservationView {...props} {...activity}>{run => <Activity data={run} theme={theme} />}</ObservationView>
         : <Text style={text}>No run selected.</Text>}
     </Disclosure>
     {data && <Diagnostics data={data} theme={theme} />}

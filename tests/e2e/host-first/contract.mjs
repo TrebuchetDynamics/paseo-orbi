@@ -18,15 +18,15 @@ export const hostFirstScreenshots = [
   { id: 'overview-long-family-light-375x667', scenario: 'available', state: 'complete', theme: 'light', viewport: hostFirstViewports[0], supplemental: true, details: 'orbi-analytics-pipeline-with-a-very-long-family-name' },
 ];
 export const hostFirstTitles = [
-  'services: failed timer beside running service and starting/active-exited are distinguishable without color',
-  'services: unique repository drill-down and keyboard-only diagnostics with Back',
-  'services: no configured repository keeps discovered families unlinked and refuses detail',
-  'services: inventory off keeps the authorized repository reachable',
-  'services: new adapter without a source checkout permits repository detail',
-  'services: partial denied read stays visible and is never published as empty',
-  'services: same-label host switch shows the selected host without stale carryover',
-  'services: late host-switch response is discarded and offline states never publish absence',
-  'work: configured landing shows issue titles and label chips while unconfigured lands on Services',
+  'Services: failed timer beside running service and starting/active-exited are distinguishable without color',
+  'Services: unique repository drill-down and keyboard-only diagnostics with Back',
+  'Services: no configured repository keeps discovered families unlinked and refuses detail',
+  'Services: inventory off keeps the authorized repository reachable',
+  'Services: new adapter without a source checkout permits repository detail',
+  'Services: partial denied read stays visible and is never published as empty',
+  'Services: same-label host switch shows the selected host without stale carryover',
+  'Services: late host-switch response is discarded and offline states never publish absence',
+  'Home: Needs you and Running now above the fold at 375×667, Services, Issues, Issue #42 and unlinked setup',
   'capture: Services evidence (six matrix images and four additional states)',
 ];
 export const hostFirstCaptureTitle = hostFirstTitles[hostFirstTitles.length - 1];

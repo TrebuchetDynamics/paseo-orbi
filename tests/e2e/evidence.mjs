@@ -5,16 +5,20 @@ import { resolve, join, isAbsolute, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { inflateSync } from 'node:zlib';
 
-export const views = ['fleet', 'issues', 'runs', 'blockers'];
+export const views = ['home', 'issues', 'services', 'issue-detail'];
+// The browser/native grants exclude inventory. Only the host-first lane can exercise live service states.
+export const scenarioViews = ['home', 'issues'];
 export const themes = ['light', 'dark'];
 export const viewports = [{ width: 375, height: 667 }, { width: 768, height: 1024 }, { width: 1920, height: 1080 }];
 export const matrix = [
   ...views.flatMap(view => themes.flatMap(theme => viewports.map(viewport => ({ view, theme, viewport, scenario: 'available' })))),
-  ...views.flatMap(view => ['empty', 'partial', 'stale', 'unavailable'].map(scenario => ({ view, scenario, theme: 'dark', viewport: viewports[0] }))),
+  ...scenarioViews.flatMap(view => ['empty', 'partial', 'stale', 'unavailable'].map(scenario => ({ view, scenario, theme: 'dark', viewport: viewports[0] }))),
   ...['unconfigured', 'mismatched-repo'].map(scenario => ({ view: 'catalog', scenario, theme: 'light', viewport: viewports[2] })),
 ].map(c => ({ ...c, id: `${c.view}-${c.scenario}-${c.theme}-${c.viewport.width}x${c.viewport.height}` }));
+export const smokeTitle = view => `[smoke] ${view === 'issue-detail' ? 'Issue #42' : view[0].toUpperCase() + view.slice(1)}: sidebar, keyboard and narrow scrolling`;
 export const functionalTitles = [
-  ...views.flatMap(view => [`[smoke] ${view}: sidebar, deployment, actual detail, keyboard and narrow scrolling`, ...['empty', 'partial', 'unavailable', 'stale'].map(s => `${view}: ${s}, external repair and safe Refresh`)]),
+  ...views.map(smokeTitle),
+  ...scenarioViews.flatMap(view => ['empty', 'partial', 'unavailable', 'stale'].map(s => `${view}: ${s}, external repair and safe Refresh`)),
   'invalid, missing and mismatched configuration refuse telemetry',
   'refresh coalesces, polls at 30 seconds and selection-only detail ages at 60 seconds',
   'two hosts with identical labels/IDs: selected detail/page, late result, no fallback and disconnect/reconnect',

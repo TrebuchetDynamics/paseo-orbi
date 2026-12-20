@@ -71,31 +71,47 @@ export async function menu(page: Page) {
 export async function navigate(page: Page, view: string) {
   await menu(page);
   await page.getByRole('button', { name: 'Orbi', exact: true }).click();
-  await expect(page.getByTestId('plugin-surface-title')).toHaveText('Fleet');
-  if (view !== 'fleet') {
-    const destination = page.getByTestId('orbi-navigation').getByRole('button', { name: `Open ${view[0].toUpperCase() + view.slice(1)}`, exact: true });
-    // RN Pressable keyboard activation must reach the same route owner as a click.
-    await destination.focus(); await page.keyboard.press('Enter');
-    await expect(page.getByTestId('plugin-surface-title')).toHaveText(view[0].toUpperCase() + view.slice(1));
-    await expect(destination).toHaveAttribute('aria-selected', 'true');
-  }
+  const title = page.getByTestId('plugin-surface-title');
+  await expect(title).toHaveText('Home');
+  if (view === 'home') return;
+  const tab = view === 'services' ? 'Services' : 'Issues';
+  const destination = page.getByRole('button', { name: `Open ${tab}`, exact: true });
+  await destination.press('Enter');
+  await expect(title).toHaveText(tab);
+  await expect(destination).toHaveAttribute('aria-selected', 'true');
 }
 export async function select(page: Page, view: string) {
-  if (view === 'issues') {
-    const repositories = page.getByTestId('orbi-repositories');
-    await expect(repositories.or(page.getByTestId('orbi-issues')).first()).toBeVisible();
-    if (await repositories.isVisible()) await repositories.getByRole('button', { name: 'Select Demo', exact: true }).click();
-  } else if (view !== 'fleet') await page.getByTestId(`orbi-${view}`).getByRole('button', { name: 'Select Demo', exact: true }).click();
+  if (view !== 'issues' && view !== 'issue-detail') return;
+  const repositories = page.getByTestId('orbi-repositories');
+  await expect(repositories.or(page.getByTestId('orbi-issues')).first()).toBeVisible();
+  if (await repositories.isVisible()) await repositories.getByRole('button', { name: 'Select Demo', exact: true }).click();
+  if (view === 'issue-detail') await openIssue(page, 'issues');
 }
-// Issues distinguishes its page-level Refresh from the selected issue's detail Refresh;
-// every other view keeps the single shared "Refresh" label.
-const refreshNames = (view: string) => view === 'issues' ? ['Refresh issue page', 'Refresh selected issue'] : ['Refresh'];
-export const pageRefresh = (view: string) => refreshNames(view)[0];
-export async function refresh(page: Page, view: string) {
-  for (const name of refreshNames(view)) {
-    const controls = page.getByTestId(`orbi-${view}`).getByRole('button', { name, exact: true });
-    for (let i = 0; i < await controls.count(); i++) { const control = controls.nth(i); if (await control.isEnabled()) await control.click(); }
+export async function openIssue(page: Page, from: string) {
+  await page.getByRole('button', { name: from === 'home' ? /^Slot 1 · #42 Issue 42/ : /^#42 host-a synthetic issue 42/ }).press('Enter');
+  await expect(page.getByTestId('plugin-surface-title')).toHaveText('Issue #42');
+  await expect(page.getByText('host-a synthetic issue 42', { exact: true })).toBeVisible();
+}
+export async function inspect(page: Page, view: string) {
+  if (view === 'services') {
+    await page.getByRole('button', { name: 'Set up service access' }).press('Enter');
+    const setup = page.getByText(/PASEO_ORBI_HOST_INVENTORY=1/);
+    await setup.scrollIntoViewIfNeeded(); await expect(setup).toBeInViewport();
+  } else {
+    if (view !== 'issue-detail') await openIssue(page, view);
+    await page.getByRole('button', { name: 'Show Run activity' }).press('Enter');
+    await expect(page.getByText('Run 84360d31', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Show Diagnostics' }).press('Enter');
+    const end = page.getByText('Dependencies: no open blockers observed', { exact: true });
+    await end.scrollIntoViewIfNeeded(); await expect(end).toBeInViewport();
   }
+}
+export async function assertReadOnly(page: Page) {
+  await expect(page.getByRole('button', { name: /^(Retry|Requeue|Merge|Approve|Restart|Stop service|Start|Stop|Disable|Enable)\b/i })).toHaveCount(0);
+}
+export async function refresh(page: Page, view: string) {
+  const name = view === 'home' ? 'Refresh Running now' : /^Refresh (issue page|selected issue)$/;
+  await page.getByRole('button', { name, exact: true }).click();
 }
 export async function theme(page: Page, url: string, mode: string) {
   await page.goto(url);
@@ -108,22 +124,28 @@ export async function theme(page: Page, url: string, mode: string) {
 }
 export async function assertState(page: Page, view: string, scenario: string) {
   if (view === 'catalog') {
-    await expect(page.getByText(scenario === 'unconfigured' ? /Unconfigured: ask the operator/ : /invalid_config/).first()).toBeVisible(); return;
+    const message = scenario === 'unconfigured' ? /Repositories aren’t linked/ : scenario === 'mismatched-repo' ? /invalid_config/ : /the configured repository catalog is invalid/;
+    await expect(page.getByTestId('orbi-catalog')).toContainText(message); return;
+  }
+  if (view === 'services') {
+    await expect(page.getByTestId('orbi-host-services')).toContainText('Service check off · activity unknown'); return;
   }
   const status = scenario === 'stale' ? 'Stale' : scenario === 'unavailable' ? 'Unavailable' : scenario === 'partial' ? 'Partial' : 'Current';
-  // Scope to the actual feature, never a catalog-relative observation index.
-  // Partial Issues selects its detail; Runs list remains independent of journal detail.
-  const feature = page.getByTestId(`orbi-${view}`);
-  if (view === 'issues' && scenario !== 'partial' && await feature.getByRole('button', { name: 'Refresh issue page' }).isVisible()) {
-    await expect(feature.getByText(status, { exact: true })).toBeVisible({ timeout: 65000 });
-  } else {
-    const observation = feature.getByLabel(/^Observation status: /).first();
-    await expect(observation).toHaveAttribute('aria-label', `Observation status: ${status}`, { timeout: 65000 });
-    await expect(observation).toBeVisible();
-    await expect(feature.getByText(/Observed: .*Last success:/).first()).toBeVisible();
+  if (view === 'home') {
+    const home = page.getByTestId('orbi-home');
+    const running = home.getByRole('heading', { name: 'Running now' }).locator('..');
+    await expect(running).toContainText(status, { timeout: 65000 });
+    if (scenario === 'empty') await expect(home).toContainText('2 slots idle');
+    if (scenario === 'available') await expect(home).toContainText('Slot 1 · #42 Issue 42');
+    return;
   }
-  if (scenario === 'empty') await expect(page.getByText(view === 'fleet' ? 'Active deliveries: 0' : view === 'issues' ? 'No issues on this observed page.' : view === 'runs' ? 'No attributed runs in this observed scope.' : 'No blockers in the complete observed scope.', { exact: true })).toBeVisible();
-  if (scenario === 'available') await expect(page.getByText(view === 'fleet' ? /Configured capacity: 2/ : view === 'runs' ? /run 84360d31/ : new RegExp(`host-a synthetic issue ${view === 'blockers' ? 43 : 42}`)).first()).toBeVisible();
+  const feature = page.getByTestId('orbi-issues');
+  if (view === 'issue-detail' || scenario === 'partial') {
+    await expect(page.getByTestId('plugin-surface-title')).toHaveText('Issue #42');
+    await expect(feature.getByRole('heading', { name: 'Issue #42' }).locator('..')).toContainText(status, { timeout: 65000 });
+  } else await expect(feature.getByText(status, { exact: true })).toBeVisible({ timeout: 65000 });
+  if (scenario === 'empty') await expect(feature).toContainText('No issues on this observed page.');
+  if (scenario === 'available') await expect(feature).toContainText('host-a synthetic issue 42');
 }
 export async function capture(page: Page, lease: Lease, browserVersion: string, c: { id: string; view: string; theme: string; scenario: string; viewport: { width: number; height: number }; supplemental?: boolean }) {
   await assertState(page, c.view, c.scenario);

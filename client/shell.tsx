@@ -11,10 +11,8 @@ import { Home } from './home';
 import { HostServices, useHostServicesQuery } from './services';
 import { IssueDetail } from './issue-detail';
 import { Issues } from './issues';
-import { Runs } from './runs';
-import { Blockers } from './blockers';
 
-// Runs and Blockers remain deep-link destinations with no selected tab.
+// Legacy ids resolve to Home or issue detail, never separate screens.
 export const routes = ['fleet', 'services', 'issues', 'runs', 'blockers'] as const;
 export const navigation = ['fleet', 'issues', 'services'] as const;
 function issueNumber(value?: string) {
@@ -24,7 +22,8 @@ export function routeTitle(route: string, issue?: string) {
   if (route === 'fleet') return 'Home';
   if (route === 'services') return 'Services';
   const number = issueNumber(issue);
-  return number === null ? route[0].toUpperCase() + route.slice(1) : `Issue #${number}`;
+  if (number !== null) return `Issue #${number}`;
+  return route === 'issues' ? 'Issues' : 'Home';
 }
 const title = routeTitle;
 // Preserve the existing Home navigation parameter.
@@ -64,7 +63,8 @@ export function Shell({ route, openScreen, ...props }: PluginScreenProps & {
       return { state: 'available', observedAt: now, lastSuccessfulAt: now, data: catalog, problems: catalog.problems };
     },
   });
-  const home = route === 'fleet' || ((route === 'runs' || route === 'blockers') && props.params.issue === undefined);
+  const requestedIssue = issueNumber(props.params.issue);
+  const home = route === 'fleet' || ((route === 'runs' || route === 'blockers') && requestedIssue === null);
   const inventory = useHostServicesQuery({ hostId: props.host.id, connected: connected && (home || route === 'services'), foreground });
   const text = { color: props.theme.colors.foreground };
   const catalog = query.observation?.data;
@@ -92,7 +92,6 @@ export function Shell({ route, openScreen, ...props }: PluginScreenProps & {
   const selectedDeployment = selectableEntries.find(entry => entry.id === requested)
     ?? (requested === undefined || home ? selectableEntries[0] : undefined);
   const featureKey = `${props.host.id}:${selectedDeployment?.id}:${selectedDeployment?.repo}`;
-  const requestedIssue = issueNumber(props.params.issue);
   const runId = props.params.runId && /^[0-9a-f]{8}$/.test(props.params.runId) ? props.params.runId : undefined;
   // The association's repository evidence: only a settled read confirms or rules
   // out a link. Until then it is pending, so an in-flight catalog is never shown
@@ -171,14 +170,10 @@ export function Shell({ route, openScreen, ...props }: PluginScreenProps & {
       onBack={() => { restoreList.current = true; setSelectedService(null); }} />
       : home ? selectedDeployment && <Home key={featureKey} theme={props.theme} hostId={props.host.id} selected={selectedDeployment}
           connected={connected} foreground={foreground} inventory={inventory.observation} openScreen={openScreen} />
-        : selectedDeployment && <View testID={`orbi-${route}`} style={{ gap: 12 }}>
-          {requestedIssue === null && route !== 'issues' && <Text style={text}>{`${title(route)} · ${selectedDeployment.label} (${selectedDeployment.repo})`}</Text>}
+        : selectedDeployment && <View testID="orbi-issues" style={{ gap: 12 }}>
           {requestedIssue !== null
             ? <IssueDetail key={`${featureKey}:${requestedIssue}:${runId ?? ''}`} issue={requestedIssue} runId={runId} deploymentLabel={selectedDeployment.label} deploymentId={selectedDeployment.id} repo={selectedDeployment.repo} hostId={props.host.id} connected={connected} foreground={foreground} theme={props.theme} openScreen={openScreen} />
-            : route === 'issues' ? <Issues key={featureKey} deploymentLabel={selectedDeployment.label} deploymentId={selectedDeployment.id} repo={selectedDeployment.repo} hostId={props.host.id} connected={connected} foreground={foreground} theme={props.theme} openScreen={openScreen} />
-            : route === 'runs' ? <Runs key={`${featureKey}:${props.params.issue ?? ''}:${props.params.runId ?? ''}`} repo={selectedDeployment.repo} deploymentId={selectedDeployment.id} hostId={props.host.id} connected={connected} foreground={foreground} theme={props.theme} params={props.params} />
-            : route === 'blockers' ? <Blockers key={featureKey} repo={selectedDeployment.repo} deploymentId={selectedDeployment.id} hostId={props.host.id} connected={connected} foreground={foreground} theme={props.theme} openScreen={openScreen} />
-            : null}
+            : <Issues key={featureKey} deploymentLabel={selectedDeployment.label} deploymentId={selectedDeployment.id} repo={selectedDeployment.repo} hostId={props.host.id} connected={connected} foreground={foreground} theme={props.theme} openScreen={openScreen} />}
         </View>}
   </ScrollView>;
 }
