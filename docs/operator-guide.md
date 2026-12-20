@@ -166,6 +166,16 @@ Repair: `process_failed` (including authorization/DBus failures), `process_timeo
 
 ## Deployment jobs
 
+### Create a deployment
+
+On the intended Linux host, choose **Services → New deployment**. The daemon user needs Kit’s Orbi helper, Git, a signed-in GitHub CLI with push access, and an existing Orbi deployment with a configured Pi provider and model. The form cannot install Orbi or Pi, provision credentials, or write `.orbi/env`. With no discovered models, configure the first deployment outside the plugin and refresh Services.
+
+Search recent repositories or type `OWNER/REPO`. Already deployed repositories are disabled. Choose a model already used on this host (most used by default), leave **Allow a paid (metered) model** off unless you intend to allow charges, and select 1–5 slots (default 1).
+
+**Create** clones a missing checkout under the most common parent of existing checkouts (otherwise `$HOME/git`). It reuses a folder only if its GitHub HTTPS or SSH origin matches. A folder conflict changes nothing: check the existing checkout on the host or choose another repository. Kit prepares and starts scheduling, then applies extra slots. If changing slots fails, check **Details** and retry **Slots** there instead of creating again. After a successful job, Services opens the rediscovered repository’s details. Use **Stop** there to disable scheduling, not to delete the deployment or checkout.
+
+### Manage an existing deployment
+
 Open **Services → Details** for a discovered deployment on the selected host. Anyone with access to these plugin RPCs can act on every valid deployment. Actions affect the entire deployment, not an individual slot. The plugin never accepts a client-supplied command, unit or path.
 
 - **Start** is immediate when no timer is active. **Stop** appears for active timers or workers. Confirm Stop to finish or stop work and disable the timers.

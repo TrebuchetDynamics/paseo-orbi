@@ -4,6 +4,7 @@ import { dirname, isAbsolute, normalize, relative, resolve, sep } from 'node:pat
 import { spawn, type ChildProcess } from 'node:child_process';
 import { StatusReader } from './status';
 import { OrbiCli, orbiFailure, policyExit } from './orbi-cli';
+import { repositoryName } from '../shared/jobs';
 import type { ConfigRepository, ValidatedDeployment } from './config';
 import { artifactNames, type ArtifactMetadata } from '../shared/blockers';
 import type { WorkspaceShortcutStatus } from '../shared/workspace-shortcut';
@@ -109,11 +110,12 @@ export async function readBytes(root: string, path: string, signal?: AbortSignal
 // process group (helpers can inherit the output pipes), then reap the child.
 class ChildOperations {
   constructor(private readonly children: Map<ChildProcess, () => Promise<void>>) {}
-  async run(command: string, args: string[], timeoutMs: number, options: { githubWrite?: boolean; includeHttpError?: boolean; fixedLocale?: boolean; orbi?: Pick<ValidatedDeployment, 'deployHome'> & { configPath?: string } } = {}): Promise<string> {
+  async run(command: string, args: string[], timeoutMs: number, options: { github?: boolean; githubWrite?: boolean; includeHttpError?: boolean; fixedLocale?: boolean; orbi?: Pick<ValidatedDeployment, 'deployHome'> & { configPath?: string } } = {}): Promise<string> {
     if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > (options.orbi ? 20000 : 10000)) throw new ReadError('unsafe_path');
     if (this.children.size >= 2) throw new ReadError('process_limit');
     const { githubWrite } = options;
-    const env = githubWrite ? { ...process.env, GH_HOST: 'github.com' } : options.orbi ? { PATH: process.env.PATH, HOME: process.env.HOME, ORBI_CONFIG: options.orbi.configPath }
+    const env = command === 'git' ? { PATH: process.env.PATH, HOME: process.env.HOME, GIT_CEILING_DIRECTORIES: dirname(args[1]) }
+      : githubWrite || options.github ? { ...process.env, GH_HOST: 'github.com' } : options.orbi ? { PATH: process.env.PATH, HOME: process.env.HOME, ORBI_CONFIG: options.orbi.configPath }
       : options.fixedLocale ? { ...process.env, LC_ALL: 'C', LANG: 'C', SYSTEMD_COLORS: '0' } : process.env;
     return new Promise((resolveResult, reject) => {
       const account = command === 'gh' && (args[1] === 'user' || args[1] === 'rate_limit');
@@ -375,6 +377,16 @@ export class ReadPorts {
     const endpoint = `repos/${deployment.repo}/issues/${issue}/comments`;
     const args = ['api', '--method', 'POST', endpoint, '-f', `body=${body}`];
     await this.operations.run('gh', args, 10000, { githubWrite: true });
+  }
+  async githubRepositories(repo?: string) {
+    this.assertActive();
+    if (repo !== undefined && !repositoryName.safeParse(repo).success) throw new ReadError('unsafe_path');
+    const endpoint = repo ? `repos/${repo}` : 'user/repos?affiliation=owner,organization_member&sort=pushed&per_page=100';
+    return this.operations.run('gh', ['api', endpoint], 10000, { github: true });
+  }
+  async origin(dir: string) {
+    this.assertActive();
+    return this.operations.run('git', ['-C', dir, 'remote', 'get-url', 'origin'], 10000);
   }
   async githubAccount(endpoint: 'user' | 'rate_limit'): Promise<string> {
     this.assertActive();

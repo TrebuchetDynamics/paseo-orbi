@@ -3,6 +3,7 @@ import type { PluginClientContext, PluginScreenProps, PluginSidebarItemProps } f
 import { useHosts, useRpc } from '@getpaseo/plugin/client';
 import { SidebarRow } from '@getpaseo/plugin/client/ui';
 import { ScrollView, Text, View } from 'react-native';
+import { creation } from '../shared/copy';
 import { deploymentsList, type DeploymentCatalog, type Observation } from '../shared/common';
 import { claimOf, statusWord, useForeground, useObservationQuery } from './observation';
 import type { CatalogEvidence } from './repository-catalog';
@@ -43,7 +44,7 @@ export function Shell({ route, openScreen, ...props }: PluginScreenProps & {
   const listOffset = useRef(0);
   const restoreList = useRef(false);
   const scroller = useRef<ScrollView>(null);
-  useEffect(() => { setSelectedService(null); }, [props.host.id]);
+  useEffect(() => { setSelectedService(props.params.create === 'true' ? 'create' : null); }, [props.host.id, props.params.create]);
   useEffect(() => {
     if (!restoreList.current || selectedService !== null) return;
     restoreList.current = false;
@@ -125,6 +126,9 @@ export function Shell({ route, openScreen, ...props }: PluginScreenProps & {
           : unconfiguredCatalog
             ? unconfiguredNotice
             : 'Issue reads are unavailable: the configured repository catalog is invalid. Check the user services and orbi.toml, then Refresh.'}</Text>
+      {unconfiguredCatalog && <ActionButton theme={props.theme} label={creation.title} accessibilityName={creation.title}
+        disabled={!connected || !foreground} onPress={() => route === 'services' ? setSelectedService('create')
+          : openScreen({ screenId: 'services', params: { create: 'true' } })} />}
       {(catalogReadFailed || !catalog || catalog.state === 'invalid') && <ActionButton label={query.refreshing ? 'Refreshing' : 'Refresh'} accessibilityName="Refresh"
         disabled={!query.canRefresh} busy={query.refreshing} theme={props.theme} onPress={() => { void refreshHost(); }} />}
     </View>}

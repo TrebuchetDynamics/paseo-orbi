@@ -59,7 +59,15 @@ The daemon resolves the ID through discovery and reads `plugins["kit@kit"][0].in
 - `start|stop|update --repo-dir <repo_dir> --config <config> --json`
 - `set <config> slots <N> --json`
 
-`jobs.list({deploymentId?})` returns newest first: `{id, deploymentId, action, state, status, reason, mutated, startedAt, endedAt}`. Times are ISO UTC; `endedAt` is null while `running`. Only exit 0 and matching JSON action/status yield `succeeded`: `started`/`already-running`, `stopped`, `updated`/`up_to_date`/`unchanged`, or `applied` for `set`. Otherwise `failed` carries a bounded error code and mutation flag from exit 1/2, `unknown_status`, `exit_<code>` or `timeout`. No helper text or paths cross RPC. Completion invalidates discovery and inventory. History is in memory only (50 jobs, 24 hours); see [operating limits](docs/operator-guide.md#deployment-jobs).
+`deployments.candidates({})` returns `{repositories: [{nameWithOwner, pushedAt, deployed}], models: [{key, provider, model, count}]}`. The daemon reads `gh api 'user/repos?affiliation=owner,organization_member&sort=pushed&per_page=100'` and keeps only pushable repositories. Models come from existing deployments’ `orbi.toml`, most used first. The key is the first 16 hex characters of SHA-256 over `provider/model/absolutePath`, resolving `pi_providers` relative to its TOML. The file and its location stay on the host.
+
+`deployments.act({action: 'create', repo, modelKey, slots, allowMetered?: boolean})` also accepts typed `OWNER/REPO`. It checks `gh api repos/OWNER/REPO` for push access. Additional refusals: `already_deployed`, `push_required`, `model_unavailable`, `checkout_conflict`. The daemon selects the most common checkout parent (otherwise `$HOME/git`) and checks the repository folder’s GitHub origin. A create job has `deploymentId: null`; follow its job ID in `jobs.list({})`. Its `phase` identifies the current or final step:
+
+- `clone` (only if absent, 10 minutes): `gh repo clone OWNER/REPO <dir>`.
+- `start` (20 minutes): the same Kit helper with `start --repo-dir <dir> --pi-providers <path> --pi-provider <provider> --pi-model <model> [--allow-metered] --json`.
+- `slots` (only for 2–5, 35 minutes): `set <config> slots <N> --json`, using `preparation.target` or a freshly discovered repository match. Failure here leaves the successful start visible as a partial result.
+
+`jobs.list({deploymentId?})` returns newest first: `{id, deploymentId, action, phase?, state, status, reason, mutated, startedAt, endedAt}`. Times are ISO UTC; `endedAt` is null while `running`. Only exit 0 and matching JSON action/status yield `succeeded`: `started`/`already-running`, `stopped`, `updated`/`up_to_date`/`unchanged`, or `applied` for `set`. Otherwise `failed` carries a bounded error code and mutation flag from exit 1/2, `unknown_status`, `exit_<code>` or `timeout`. No helper text or paths cross RPC. Completion invalidates discovery and inventory. History is in memory only (50 jobs, 24 hours); see [operating limits](docs/operator-guide.md#deployment-jobs).
 
 ---
 

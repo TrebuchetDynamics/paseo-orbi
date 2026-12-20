@@ -1181,3 +1181,40 @@ it('does not count missing configuration, masked or not-found families as needin
   expect(rowPage(renderer, 'orbi-casino')).toContain('Not set up: no Orbi config found');
   expect(text(renderer)).toContain('0 of 3 groups need attention');
 });
+
+it('creates from Services with host defaults, explains conflicts and opens only the linked result', async () => {
+  const modelKey = 'a'.repeat(16);
+  host.candidates.mockResolvedValue({ models: [{ key: modelKey, provider: 'p', model: 'm', count: 2 }], repositories: [
+    { nameWithOwner: 'Example/project', deployed: true }, { nameWithOwner: 'Acme/newapp', deployed: false },
+  ] });
+  host.readInventory.mockResolvedValue(hostA);
+  host.readControl.mockResolvedValueOnce({ refused: 'checkout_conflict' }).mockResolvedValueOnce({ jobId: 'job-2' });
+  const { press, renderer } = await render();
+  await press('New deployment');
+  expect(renderer.root.findByProps({ accessibilityLabel: 'Example/project · Already deployed' }).props.disabled).toBe(true);
+  expect(text(renderer)).toContain('p/m · used by 2');
+  await press('Acme/newapp');
+  await press('Create');
+  expect(host.readControl).toHaveBeenCalledWith({ action: 'create', repo: 'Acme/newapp', modelKey, slots: 1, allowMetered: false });
+  expect(text(renderer)).toContain("A different repository already uses /…/newapp's folder name.");
+  await press('Increase slots');
+  await press('Allow a paid (metered) model');
+  host.jobs.mockResolvedValue([{ id: 'job-2', action: 'create', phase: 'clone', state: 'running' }]);
+  await press('Create');
+  expect(host.readControl).toHaveBeenLastCalledWith({ action: 'create', repo: 'Acme/newapp', modelKey, slots: 2, allowMetered: true });
+  expect(text(renderer)).toContain('Cloning…');
+  host.jobs.mockResolvedValue([{ id: 'job-2', action: 'create', state: 'succeeded', status: 'started' }]);
+  host.readCatalog.mockResolvedValue(catalog([demo, { ...second, repo: 'Acme/newapp', label: 'newapp' }]));
+  host.readInventory.mockResolvedValue(inventory({ state: 'complete', groups: [family('orbi-second', 'matched', 'second', [])] }));
+  await act(async () => { await vi.advanceTimersByTimeAsync(5100); }); await settle(); await settle();
+  expect(renderer.root.findByProps({ accessibilityLabel: 'View repository newapp' })).toBeDefined();
+});
+
+it('offers creation with the empty discovery notice and explains the missing provider prerequisite', async () => {
+  host.readCatalog.mockResolvedValue({ state: 'unconfigured', entries: [], problems: [] });
+  host.candidates.mockResolvedValue({ models: [], repositories: [] });
+  const { press, renderer } = await render();
+  await press('New deployment');
+  expect(text(renderer)).toContain('Configure a Pi provider and model on an existing Orbi deployment first.');
+  expect(renderer.root.findByProps({ accessibilityLabel: 'Create' }).props.disabled).toBe(true);
+});
