@@ -171,7 +171,7 @@ async function complete(kind = 'browser') {
   let cases = matrix;
   if (kind === 'native') {
     manifest.targets = ['desktop', 'ios', 'android'].map((platform, i) => ({ id: platform, platform, targetClass: i === 0 ? 'physical' : i === 1 ? 'simulator' : 'emulator', osVersion: 'named-test-version', paseoVersion: '0.15.4', status: 'pass' }));
-    cases = manifest.targets.flatMap((t: any) => ['fleet', 'issues', 'runs', 'blockers'].flatMap(view => ['light', 'dark'].map(theme => ({ id: `${t.id}-${view}-available-${theme}`, view, theme, scenario: 'available', targetId: t.id }))));
+    cases = manifest.targets.flatMap((t: any) => ['home', 'issues', 'services', 'issue-detail'].flatMap(view => ['light', 'dark'].map(theme => ({ id: `${t.id}-${view}-available-${theme}`, view, theme, scenario: 'available', targetId: t.id }))));
   }
   for (const c of cases) {
     const bytes = png(c.viewport?.width ?? 1, c.viewport?.height ?? 1), path = `${c.id}.png`;
@@ -182,9 +182,10 @@ async function complete(kind = 'browser') {
   }
   return { root, manifest };
 }
-it('evidence manifest requires exactly the 42 browser matrix cases and all functional tests', async () => {
+it('evidence manifest requires exactly the 34 browser matrix cases and all functional tests', async () => {
   const { root, manifest } = await complete();
-  expect(matrix).toHaveLength(42); expect(new Set(matrix.map((c: any) => c.id)).size).toBe(42);
+  expect(new Set(matrix.map((c: any) => c.view))).toEqual(new Set(['home', 'issues', 'services', 'issue-detail', 'catalog']));
+  expect(matrix).toHaveLength(34); expect(new Set(matrix.map((c: any) => c.id)).size).toBe(34);
   expect(await validate(root, manifest)).toEqual({ status: 'pass', errors: [] });
   for (const mutate of [
     (m: any) => m.screenshots.pop(), (m: any) => m.screenshots.push(m.screenshots[0]), (m: any) => m.tests.pop(),
@@ -259,7 +260,7 @@ it('generated browser telemetry reaches all real adapters with successful/empty/
       } else if (op.kind === 'journalctl') {
         name = 'journalctl'; args = ['--user', '-u', `orbi-demo@${op.slot}.service`, '--no-pager', '--since', '-1 hour', '-n', '200', '-o', 'json'];
       } else {
-        const endpoint = op.resource === 'issues' ? `issues?state=${op.state}&sort=updated&direction=desc&per_page=100&page=${op.page}`
+        const endpoint = op.resource === 'issues' ? `issues?state=${op.state}${op.label ? `&labels=${op.label}` : ''}&${op.order === 'created_asc' ? 'sort=created&direction=asc' : 'sort=updated&direction=desc'}&per_page=100&page=${op.page}`
           : op.resource === 'comments' ? `issues/${op.issue}/comments?per_page=100&page=${op.page}`
           : op.resource === 'dependencies' ? `issues/${op.issue}/dependencies/blocked_by?per_page=100&page=${op.page}`
           : op.resource === 'issue' ? `issues/${op.issue}` : op.resource === 'pull' ? `pulls/${op.pr}` : op.resource === 'checks' ? `commits/${op.sha}/check-runs?per_page=100&page=${op.page}` : '';
@@ -284,6 +285,7 @@ it('generated browser telemetry reaches all real adapters with successful/empty/
         for (const observation of [fleet, runList]) expect(observation.state, `${profile}/${scenario}`).toBe(scenario === 'unavailable' ? 'stale' : expected);
         if (scenario === 'available') {
           expect(fleet.data?.status?.active).toHaveLength(1);
+          expect((await github.listIssues('demo', 1, 'closed', 'ai-merged')).data?.records[0]).toMatchObject({ githubState: 'closed', labels: ['ai-merged'] });
           expect((await github.listIssues('demo', 1)).data?.hasNextPage).toBe(true);
           expect((await github.listIssues('demo', 2)).data?.records[0].number).toBe(142);
           expect((await github.getIssue('demo', 142)).data?.issue.number).toBe(142);

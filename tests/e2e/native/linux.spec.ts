@@ -2,13 +2,11 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { ElectronApplication, Page } from 'playwright';
 import { capture, expect, test, TARGET_ID } from './fixture';
-import { assertState, cli, configure, menu, navigate, refresh, select, state } from '../fixtures/browser';
+import { assertState, assertReadOnly, inspect, cli, configure, menu, navigate, refresh, select, state } from '../fixtures/browser';
+import { views } from '../evidence.mjs';
 
-// One worker, one owned Xvfb display and one real window: these journeys are serial
-// because they share the disposable profile, hosts and plugin lifecycle.
+// The journeys share the same owned window and hosts.
 test.describe.configure({ mode: 'serial' });
-const views = ['fleet', 'issues', 'runs', 'blockers'] as const;
-const detailControl = { fleet: 'Active work for Demo', issues: /^#42 /, runs: 'Inspect run 42 84360d31', blockers: 'Inspect blocker 43' } as const;
 
 // The native app imports no URL: appearance is changed through the real settings UI.
 async function nativeTheme(page: Page, mode: 'light' | 'dark') {
@@ -18,7 +16,7 @@ async function nativeTheme(page: Page, mode: 'light' | 'dark') {
   const radio = page.getByRole('radio', { name: mode === 'dark' ? 'Dark' : 'Light', exact: true });
   await radio.click(); await expect(radio).toBeChecked();
   await menu(page); await page.getByRole('button', { name: 'Orbi', exact: true }).click();
-  await expect(page.getByTestId('plugin-surface-title')).toHaveText('Fleet');
+  await expect(page.getByTestId('plugin-surface-title')).toHaveText('Home');
 }
 async function resize(app: ElectronApplication, page: Page, width: number, height: number) {
   await app.evaluate(({ BrowserWindow }, size) => { BrowserWindow.getAllWindows()[0].setContentSize(size.width, size.height); }, { width, height });
@@ -38,11 +36,11 @@ test('[native] connect both owned loopback hosts through Add Host and verify hos
   const { page, lease } = native;
   const [a, b] = lease.hosts;
   for (const host of [a, b]) { await state(host, 'available'); await configure(host, 'available'); }
-  await expect(page.getByTestId('plugin-surface-title')).toHaveText('Fleet', { timeout: 60000 });
   // Fresh profile: every host is added through the actual direct-loopback UI, never a
   // copied personal configuration or an external relay/LAN endpoint.
   await addHost(page, a.port);
   await addHost(page, b.port);
+  await navigate(page, 'home');
   // Rename through the real host settings so both app labels collide on purpose.
   await page.getByTestId('sidebar-settings').click();
   await page.getByTestId('settings-host-picker').click();
@@ -72,7 +70,7 @@ test('[native] connect both owned loopback hosts through Add Host and verify hos
   await expect(page.getByText(/host-a synthetic issue 42/).first()).toBeVisible({ timeout: 65000 });
 });
 
-test('[native] four views in light and dark are captured from the actual window', async ({ native }) => {
+test('[native] Home, Issues, Services and Issue #42 in light and dark are captured from the actual window', async ({ native }) => {
   const { page, lease, tool } = native;
   const host = lease.hosts[0];
   await state(host, 'available'); await configure(host, 'available');
@@ -86,7 +84,7 @@ test('[native] four views in light and dark are captured from the actual window'
   }
 });
 
-test('[native] deployment detail, keyboard activation and nested scrolling stay reachable', async ({ native }) => {
+test('[native] issue detail, keyboard activation and nested scrolling stay reachable', async ({ native }) => {
   const { page, lease, app, tool } = native;
   await nativeTheme(page, 'light');
   await resize(app, page, 420, 900);
@@ -94,14 +92,9 @@ test('[native] deployment detail, keyboard activation and nested scrolling stay 
   expect(width).toBeLessThanOrEqual(420);
   for (const view of views) {
     await navigate(page, view); await select(page, view);
-    const control = page.getByRole('button', { name: detailControl[view], exact: true });
-    await control.focus(); await page.keyboard.press('Enter');
-    await expect(page.getByText(view === 'fleet' ? /^Page 1$/ : view === 'issues' ? /Dependencies: no open blockers observed/ : view === 'runs' ? /Detail evidence — loaded only on selection/ : /Artifact metadata only/).first()).toBeVisible({ timeout: 30000 });
-    const end = page.getByTestId(`orbi-${view === 'fleet' ? 'issues' : view}`).getByRole('button', { name: view === 'issues' ? 'Refresh selected issue' : view === 'fleet' ? 'Refresh issue page' : 'Refresh', exact: true }).last();
-    await end.scrollIntoViewIfNeeded(); await expect(end).toBeInViewport();
+    await inspect(page, view);
     await capture(page, lease, { id: `${TARGET_ID}-${view}-detail-light`, view, theme: 'light', scenario: 'detail', tool, supplemental: true });
-    // No control may request a mutation from this read-only surface.
-    expect(await page.getByRole('button', { name: /^(Retry|Requeue|Merge|Approve|Restart|Stop service)$/i }).count()).toBe(0);
+    await assertReadOnly(page);
   }
   await resize(app, page, 1280, 900);
 });
@@ -111,13 +104,14 @@ test('[native] refresh, error, stale retention and a disconnected host reconnect
   const [a] = lease.hosts;
   await nativeTheme(page, 'dark');
   await state(a, 'unavailable'); await configure(a, 'available');
-  await navigate(page, 'fleet'); await select(page, 'fleet'); await assertState(page, 'fleet', 'unavailable');
-  await expect(page.getByText(/Ask the operator to check/).first()).toBeVisible();
-  await capture(page, lease, { id: `${TARGET_ID}-fleet-unavailable-dark`, view: 'fleet', theme: 'dark', scenario: 'unavailable', tool, supplemental: true });
+  await navigate(page, 'issues'); await select(page, 'issues'); await assertState(page, 'issues', 'unavailable');
+  await expect(page.getByText(/Ask the operator to repair the daemon user's existing gh authentication/).first()).toBeVisible();
+  await capture(page, lease, { id: `${TARGET_ID}-issues-unavailable-dark`, view: 'issues', theme: 'dark', scenario: 'unavailable', tool, supplemental: true });
   // Only the fixture writer repairs; the observer never mutates the host.
-  await state(a, 'available'); await page.waitForTimeout(30100); await refresh(page, 'fleet'); await assertState(page, 'fleet', 'available');
-  await state(a, 'stale'); await page.waitForTimeout(30100); await refresh(page, 'fleet');
-  await capture(page, lease, { id: `${TARGET_ID}-fleet-stale-dark`, view: 'fleet', theme: 'dark', scenario: 'stale', tool, supplemental: true });
+  await state(a, 'available'); await page.waitForTimeout(30100); await refresh(page, 'issues'); await assertState(page, 'issues', 'available');
+  await state(a, 'stale'); await page.waitForTimeout(30100); await refresh(page, 'issues');
+  await assertState(page, 'issues', 'stale');
+  await capture(page, lease, { id: `${TARGET_ID}-issues-stale-dark`, view: 'issues', theme: 'dark', scenario: 'stale', tool, supplemental: true });
   // A loopback endpoint that is never listened on models a real disconnect: the app must
   // report an offline/refused state, never another host's synthetic data.
   await page.getByTestId('sidebar-settings').click();
@@ -127,14 +121,14 @@ test('[native] refresh, error, stale retention and a disconnected host reconnect
   await page.getByTestId('direct-host-input').fill('127.0.0.1'); await page.getByTestId('direct-port-input').fill(dead); await page.getByTestId('direct-host-submit').click();
   await page.waitForTimeout(1000);
   await expect(page.getByText(/Selected host is offline|Plugin host is offline|Failed to connect|Could not connect|Connection refused|ECONNREFUSED/i).first()).toBeVisible({ timeout: 30000 });
-  await capture(page, lease, { id: `${TARGET_ID}-fleet-disconnected-dark`, view: 'fleet', theme: 'dark', scenario: 'disconnected', tool, supplemental: true });
+  await capture(page, lease, { id: `${TARGET_ID}-issues-disconnected-dark`, view: 'issues', theme: 'dark', scenario: 'disconnected', tool, supplemental: true });
   // Reconnect to the live owned endpoint and verify the correct host data returns.
   if (await page.getByTestId('add-host-modal').count()) await page.keyboard.press('Escape');
   await page.getByTestId('sidebar-settings').click();
   await page.getByTestId('settings-host-picker').click();
   await page.locator('[data-testid^="settings-host-picker-item-"]').first().click();
-  await state(a, 'available'); await navigate(page, 'fleet'); await select(page, 'fleet'); await refresh(page, 'fleet');
-  await assertState(page, 'fleet', 'available');
+  await state(a, 'available'); await navigate(page, 'issues'); await select(page, 'issues'); await refresh(page, 'issues');
+  await assertState(page, 'issues', 'available');
   expect(JSON.parse(await cli(a, 'ls', 'paseo-orbi', '--json'))[0].status).toBe('running');
 });
 

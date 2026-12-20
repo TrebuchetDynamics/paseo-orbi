@@ -11,7 +11,6 @@ import { z } from 'zod';
 import contribute from '../index.server';
 import type { PluginServerContext } from '@getpaseo/plugin/server';
 import { fixture, type FixtureProfile } from './helpers/fixtures';
-import { formatLocalTime } from '../client/time';
 
 // Pass-through host filesystem spies record real opens/stats without replacing safety code.
 vi.mock('node:fs/promises', { spy: true });
@@ -310,7 +309,8 @@ import { create, act, type ReactTestRenderer } from 'react-test-renderer';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { PluginClientContext, PluginScreenContribution, PluginSidebarItemContribution, PluginScreenProps } from '@getpaseo/plugin/client';
 import contributeClient from '../index.client';
-import { ObservationView, useObservationQuery } from '../client/observation';
+import { Section } from '../client/ui';
+import { claimOf, ObservationView, useObservationQuery } from '../client/observation';
 import type { Observation } from '../shared/common';
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const props = {
@@ -341,7 +341,7 @@ describe('package_and_registration', () => {
     expect(screens.map(s => s.id)).toEqual(['fleet', 'services', 'issues', 'runs', 'blockers']);
     const title = (screen: PluginScreenContribution, params: Record<string, string> = {}) =>
       typeof screen.title === 'function' ? screen.title(params) : screen.title;
-    expect(screens.map(s => title(s))).toEqual(['Home', 'Services', 'Issues', 'Runs', 'Blockers']);
+    expect(screens.map(s => title(s))).toEqual(['Home', 'Services', 'Issues', 'Home', 'Home']);
     expect(screens.map(s => title(s, { issue: '42', runId: '84360d31' }))).toEqual(['Home', 'Services', 'Issue #42', 'Issue #42', 'Issue #42']);
     const client = queryClient();
     for (const screen of screens) {
@@ -570,7 +570,12 @@ describe('bounded_reads_and_lifecycle client', () => {
   let current!: ReturnType<typeof useObservationQuery<Value>>;
   function Harness(options: Options) {
     current = useObservationQuery(options);
-    return React.createElement(ObservationView<Value>, { ...current, connected: options.connected, foreground: options.foreground, theme: props.theme, children: data => data.value });
+    const { observation, refreshing, canRefresh, refresh } = current;
+    return React.createElement(Section, {
+      title: 'Issue #42', theme: props.theme, claim: claimOf(observation, options), observedAt: observation?.observedAt ?? null,
+      refreshName: 'Refresh selected issue', refreshing, refreshDisabled: !canRefresh, onRefresh: refresh,
+      children: React.createElement(ObservationView<Value>, { observation, connected: options.connected, foreground: options.foreground, theme: props.theme, children: data => data.value }),
+    });
   }
   function success(value: string): Observation<Value> {
     const now = new Date().toISOString();
@@ -589,8 +594,8 @@ describe('bounded_reads_and_lifecycle client', () => {
     const status = (value: string) => renderer.root.findByProps({ accessibilityLabel: `Observation status: ${value}` });
     const gate = (disabled: boolean, busy: boolean) => {
       expect(current).toMatchObject({ canRefresh: !disabled, refreshing: busy });
-      expect(button().props).toMatchObject({ disabled, accessibilityLabel: 'Refresh', accessibilityRole: 'button', accessibilityState: { disabled, busy } });
-      expect(button().findByType('Text' as any).children).toEqual([busy ? 'Refreshing' : 'Refresh']);
+      expect(button().props).toMatchObject({ disabled, accessibilityLabel: 'Refresh selected issue', accessibilityRole: 'button', accessibilityState: { disabled, busy } });
+      expect(button().findByType('Text' as any).children).toEqual(['Refresh']);
       const opacity = button().props.style({ pressed: false }).opacity;
       if (disabled || busy) expect(opacity).toBeLessThan(1); else expect(opacity).toBe(1);
       expect(button().findByType('Text' as any).props.style.color).toBe(props.theme.colors.foreground);
@@ -606,7 +611,8 @@ describe('bounded_reads_and_lifecycle client', () => {
     await activate(); expect(read).toHaveBeenCalledTimes(1);
     await act(async () => { complete(success('retained data')); }); await settle();
     gate(false, false);
-    expect(status('Current').children).toEqual(['Current']);
+    expect(JSON.stringify(renderer.toJSON())).toContain('Current · Updated just now');
+    expect(renderer.root.findAllByProps({ accessibilityLabel: 'Observation status: Current' })).toHaveLength(0);
     expect(renderer.root.findAllByType('View' as any).every(node => !node.props.accessible)).toBe(true);
 
     // A selected-host disconnect and backgrounding disable the real control;
@@ -614,7 +620,7 @@ describe('bounded_reads_and_lifecycle client', () => {
     await update(false, true); gate(true, false);
     expect(current.observation?.state).toBe('stale');
     expect(status('Offline').children).toEqual(['Offline']);
-    expect(alert().children).toEqual([]); // Offline is not a backend failure.
+    expect(renderer.root.findAllByProps({ accessibilityRole: 'alert' })).toHaveLength(0); // Offline is not a backend failure.
     await activate(); await act(async () => { await current.refresh(); });
     await update(true, false); gate(true, false);
     await activate(); await act(async () => { await current.refresh(); });
@@ -652,23 +658,24 @@ describe('bounded_reads_and_lifecycle client', () => {
     expect(current.observation!.observedAt).not.toBe(previousTime);
     expect(alert()).toBe(problemRegion);
     expect(alert().children).toEqual(['filesystem: refresh_failed']);
-    // #134: the visible timestamp is the local rendering of the observed instant.
-    expect(renderer.root.findAllByType('Text' as any).some(node => node !== alert() && JSON.stringify(node.children).includes(formatLocalTime(current.observation!.observedAt)))).toBe(true);
+    // The detail heading owns the relative timestamp, separate from the problem alert.
+    expect(renderer.root.findAllByType('Text' as any).some(node => node !== alert() && node.children.includes('Stale · Updated just now'))).toBe(true);
 
     // Repair and Refresh removes the problem, but keeps children and status
     // independently accessible. Age-only staleness must not invent an error.
     read.mockImplementation(async () => success('repaired data'));
     await activate(); gate(false, false);
     expect(read).toHaveBeenCalledTimes(4);
-    expect(status('Current').children).toEqual(['Current']);
-    expect(alert()).toBe(problemRegion); expect(alert().children).toEqual([]);
+    expect(JSON.stringify(renderer.toJSON())).toContain('Current · Updated just now');
+    expect(renderer.root.findAllByProps({ accessibilityLabel: 'Observation status: Current' })).toHaveLength(0);
+    expect(renderer.root.findAllByProps({ accessibilityRole: 'alert' })).toHaveLength(0);
     expect(JSON.stringify(renderer.toJSON())).toContain('repaired data');
     await update(true, false); gate(true, false);
     await act(async () => { await vi.advanceTimersByTimeAsync(60001); });
     await activate();
     expect(read).toHaveBeenCalledTimes(4);
     expect(status('Stale').children).toEqual(['Stale']);
-    expect(alert().children).toEqual([]);
+    expect(renderer.root.findAllByProps({ accessibilityRole: 'alert' })).toHaveLength(0);
   });
   it('polls every 30 seconds, coalesces manual refresh and retains failed data as visibly stale', async () => {
     vi.useFakeTimers();

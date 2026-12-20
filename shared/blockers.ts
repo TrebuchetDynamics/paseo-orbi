@@ -11,14 +11,6 @@ export function attention(issue: Pick<z.infer<typeof IssueSummary>, 'githubState
   if (issue.labels.includes('ai-awaiting-merge')) return 'maintainer_merge_wait' as const;
   return 'not_candidate' as const;
 }
-export const attentionText = {
-  manual_attention: 'Manual attention reported. An operator must assess the precondition outside this plugin.',
-  automatic_fix_pending: 'Automatic fix/review pending, not a terminal failure. Observe Orbi before intervening.',
-  maintainer_merge_wait: 'Maintainer merge wait, not a terminal failure. A maintainer decides outside this plugin.',
-  github_terminal: 'GitHub is terminal or reports merged; retained failure metadata is historical, not current execution.',
-  not_candidate: 'No current blocker label observed. Retained reports are not proof of a current blocker.',
-} as const;
-export { failureGuidance } from './copy';
 export function waitGuidance(state: 'waiting' | 'resuming' | 'merged' | 'stale'): string {
   return {
     waiting: 'Base CI waiting: reported wait for base repair; Orbi owns recovery.',

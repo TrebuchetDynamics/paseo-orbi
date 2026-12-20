@@ -13,13 +13,12 @@ export async function pressEnter(page: Page, role: 'button' | 'link', name: stri
   await page.keyboard.press('Enter');
 }
 
-// The single Orbi sidebar entry opens the default route: a configured host lands
-// on Home, a confirmed unconfigured host lands on Services.
+// The sidebar opens Home even when the catalog is unconfigured.
 export async function openPlugin(page: Page, host: LeaseHost) {
   await page.goto(host.url);
   await menu(page);
   await pressEnter(page, 'button', 'Orbi');
-  await expect(page.getByTestId('plugin-surface-title')).toHaveText(/^(Home|Services)$/);
+  await expect(page.getByTestId('plugin-surface-title')).toHaveText('Home');
 }
 
 // Persistent Home / Issues / Services navigation, keyboard-only activation.
@@ -28,10 +27,9 @@ export async function openNav(page: Page, route: 'Home' | 'Issues' | 'Services')
   await expect(page.getByTestId('plugin-surface-title')).toHaveText(route);
 }
 
-export async function openWork(page: Page, host: LeaseHost) {
+export async function openHome(page: Page, host: LeaseHost) {
   await openPlugin(page, host);
-  await openNav(page, 'Home');
-  await expect(page.getByTestId('orbi-work')).toBeVisible();
+  await expect(page.getByTestId('orbi-home')).toBeVisible();
 }
 
 export async function openServices(page: Page, host: LeaseHost) {
@@ -76,7 +74,7 @@ export type OverviewCase = {
 // Capture contract: actual pixels, declared dimensions, source/version/host/state
 // metadata and inspection:null. Automatic capture never blesses its own image.
 export async function captureOverview(page: Page, lease: Lease, browserVersion: string, c: OverviewCase) {
-  await assertServicesState(page, c.state);
+  if (!c.details) await assertServicesState(page, c.state);
   await page.evaluate(() => document.fonts.ready);
   await page.waitForTimeout(1000); // real geometry settles after resize; no fake clocks
   const geometry = () => page.evaluate(() => ({ width: document.documentElement.scrollWidth, height: document.documentElement.scrollHeight }));

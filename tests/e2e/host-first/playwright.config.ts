@@ -1,7 +1,7 @@
 import { defineConfig } from '@playwright/test';
 import { resolve } from 'node:path';
 
-// Separate opt-in configuration: the #12 browser lane and its 42-case matrix are
+// Separate opt-in configuration: the #12 browser lane and its matrix are
 // untouched, and ordinary CI only imports declarations.
 export default defineConfig({
   testDir: '.', testMatch: ['overview.spec.ts'],
