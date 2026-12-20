@@ -150,7 +150,11 @@ describe('package_and_registration boundaries', () => {
     expect(lock.packages[''].dependencies).toEqual(pkg.dependencies);
     expect(lock.packages[''].devDependencies).toEqual(pkg.devDependencies);
     for (const [name, version] of Object.entries({ ...pkg.dependencies, ...pkg.devDependencies })) expect(lock.packages[`node_modules/${name}`].version).toBe(version);
-    expect(json('paseo-plugin.json')).toEqual({ id: 'paseo-orbi', requirements: { paseo: '>0.15.0' }, build: [['npm', 'ci', '--omit=dev', '--ignore-scripts']] });
+    expect(json('paseo-plugin.json')).toEqual({
+      id: 'paseo-orbi', name: 'Orbi',
+      description: 'Shows what Orbi is doing on this host: issues that need you, running work, issue status and services.',
+      requirements: { paseo: '>0.15.0' }, build: [['npm', 'ci', '--omit=dev', '--ignore-scripts']],
+    });
     expect(pkg.scripts).toEqual({ typecheck: 'tsc -p tsconfig.client.json && tsc -p tsconfig.server.json', test: 'vitest run', 'test:boundaries': 'vitest run tests/boundaries.test.ts',
       'test:e2e:unit': 'vitest run tests/e2e-harness.test.ts', 'test:e2e:list': 'playwright test --config tests/e2e/playwright.config.ts --list',
       'test:e2e': 'playwright test --config tests/e2e/playwright.config.ts', 'test:e2e:verify': 'node tests/e2e/evidence.mjs', 'test:e2e:typecheck': 'tsc --project tests/e2e/tsconfig.json --noEmit',
