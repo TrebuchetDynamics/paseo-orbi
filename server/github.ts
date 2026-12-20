@@ -1,9 +1,9 @@
 import { z } from 'zod';
 import type { Observation, Problem } from '../shared/common';
-import { issuesAnswer, type AnswerRequest, type AnswerResult, classifyIssue, labelColor, issueBrowseStates, validIssueLabel, type CompleteCollection, type RelabelAction, type RelabelResult, type IssueSummary, type IssuePage, type IssueDetail, type IssueBrowseState, type ReportSelection } from '../shared/issues';
+import { issuesCreate, type CreateIssueResult, issuesAnswer, type AnswerRequest, type AnswerResult, classifyIssue, labelColor, issueBrowseStates, validIssueLabel, type CompleteCollection, type RelabelAction, type RelabelResult, type IssueSummary, type IssuePage, type IssueDetail, type IssueBrowseState, type ReportSelection } from '../shared/issues';
 import type { ConfigRepository } from './config';
 import { effectiveConfig } from './fleet';
-import { LabelError, ReadError, type ReadPorts, type ProcessOperation } from './read-ports';
+import { GithubAccountError, LabelError, ReadError, type ReadPorts, type ProcessOperation } from './read-ports';
 import { githubLogin } from './github-account';
 import { Comment, selectReports } from './reports';
 
@@ -15,7 +15,7 @@ const Check = z.object({ head_sha: sha.optional(), html_url: z.string().nullable
 export type PullRequestEvidence = { number: number; url: string; head: string; state: 'open' | 'closed'; mergedAt: string | null; checks: CompleteCollection<z.infer<typeof Check>> };
 class GitHubError extends Error { constructor(readonly code: Problem['code']) { super(code); } }
 const problem = (code: Problem['code']): Problem => ({ source: 'github', code });
-type Port = Pick<ReadPorts, 'process' | 'clock'> & Partial<Pick<ReadPorts, 'orbi' | 'changeLabel' | 'postAnswer'>>;
+type Port = Pick<ReadPorts, 'process' | 'clock'> & Partial<Pick<ReadPorts, 'orbi' | 'changeLabel' | 'postAnswer' | 'createIssue'>>;
 type CacheValue = { at: number; value: unknown };
 
 const excludesQueue = ['in_progress', 'pr_opened', 'fix_needed', 'awaiting_merge', 'merged', 'needs_detail', 'human_review', 'blocked', 'epic'];
@@ -218,6 +218,28 @@ export class GitHubReader {
         if (part === 'scope' || part.startsWith('issues:') || part.endsWith(`:issue:${issue}`)
           || part.endsWith(`:reports:${issue}`) || part.endsWith(`:reports:${issue}:comments`) || part === `dependencies:${issue}`) map.delete(key);
       }
+    }
+  }
+  async create(input: z.infer<typeof issuesCreate.input>): Promise<CreateIssueResult> {
+    const parsed = issuesCreate.input.safeParse(input);
+    if (!parsed.success || !this.ports.createIssue) return { ok: false, reason: 'failed' };
+    const { deploymentId: id, title, body, queue } = parsed.data;
+    if (this.now() < this.blockedUntil) return { ok: false, reason: 'rate_limited' };
+    try {
+      const { repo } = this.repository.resolve(id);
+      const dispatch = queue ? (await this.workflow(id)).dispatch : undefined;
+      if (this.now() < this.blockedUntil) return { ok: false, reason: 'rate_limited' };
+      const response = await this.ports.createIssue(id, repo, title, body, dispatch);
+      const issue = positive.parse(JSON.parse(response).number);
+      this.invalidate(id, repo, issue);
+      return { ok: true, issue };
+    } catch (error) {
+      if (error instanceof GithubAccountError && error.code === 'auth_denied') return { ok: false, reason: 'logged_out' };
+      if (error instanceof LabelError) {
+        if (error.reason === 'rate_limited') this.blockedUntil = Math.max(this.blockedUntil, this.now() + 60000);
+        return { ok: false, reason: error.reason };
+      }
+      return { ok: false, reason: 'failed' };
     }
   }
   async answer(input: AnswerRequest): Promise<AnswerResult> {

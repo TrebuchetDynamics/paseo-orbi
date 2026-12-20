@@ -24,7 +24,7 @@ describe('Issues', () => {
 import { afterEach, vi } from 'vitest';
 import { readFile, mkdir, writeFile, chmod } from 'node:fs/promises';
 import { join } from 'node:path';
-import { ReportSelection, IssueDetail, IssuePage, issuesList, issuesGet, issuesAnswer, issuesRelabel, issuesExplain, issueStates, neutralLabelColor, labelForeground, labelLuminance } from '../shared/issues';
+import { ReportSelection, IssueDetail, IssuePage, issuesList, issuesGet, issuesAnswer, issuesCreate, issuesRelabel, issuesExplain, issueStates, neutralLabelColor, labelForeground, labelLuminance } from '../shared/issues';
 import { GitHubReader } from '../server/github';
 import { BlockersReader } from '../server/blockers';
 import { ReadPorts, type ProcessOperation } from '../server/read-ports';
@@ -554,7 +554,7 @@ describe('github_boundary_and_backoff', () => {
     const f = await fixture(); cleanups.push(f.cleanup); discoveryHost(f.entry);
     const handlers = new Map<unknown, (input: any) => Promise<unknown>>();
     cleanups.push(contribute({ handle: (contract: unknown, handler: (input: any) => Promise<unknown>) => { handlers.set(contract, handler); } } as unknown as PluginServerContext));
-    expect([...handlers.keys()]).toEqual([githubAccount, attentionList, blockersList, blockersRead, deploymentsList, deploymentsConfig, servicesInventory, deploymentsCandidates, deploymentsAct, jobsList, workspaceShortcutStatus, issuesList, issuesGet, issuesAnswer, issuesRelabel, issuesExplain, fleetRead, runsList, runsRead]);
+    expect([...handlers.keys()]).toEqual([githubAccount, attentionList, blockersList, blockersRead, deploymentsList, deploymentsConfig, servicesInventory, deploymentsCandidates, deploymentsAct, jobsList, workspaceShortcutStatus, issuesList, issuesGet, issuesAnswer, issuesCreate, issuesRelabel, issuesExplain, fleetRead, runsList, runsRead]);
     const process = vi.spyOn(ReadPorts.prototype, 'process').mockImplementation(async (_id, op) => response(op.kind === 'gh-api-get' && op.resource === 'issues' ? [rest.issue] : []));
     const result = issuesList.output.parse(await handlers.get(issuesList)!({ deploymentId: 'demo', page: 1 }));
     expect(result.data?.records[0].state).toBe('Blocked');
@@ -965,7 +965,7 @@ it('shows compact issues, bounds paging and routes rows and exact numbers to sta
   const list = () => renderer.root.findByProps({ testID: 'orbi-issues' });
   const lines = list().findAllByType('Text' as any).map(node => node.children.join(''));
   expect(lines.slice(0, lines.indexOf('#1 PAGE_1_TITLE') + 1)).toEqual([
-    `Issues · Demo (${repo})`, 'Current', 'Refresh', 'Issue number', 'Open', 'Open ▾', 'All labels ▾', '#1 PAGE_1_TITLE',
+    `Issues · Demo (${repo})`, 'Current', 'Refresh', 'New issue', 'Issue number', 'Open', 'Open ▾', 'All labels ▾', '#1 PAGE_1_TITLE',
   ]);
   expect(text()).toContain('Blocked · 30d ago');
   expect(text()).not.toMatch(/does not promise pickup|complete active scope|dependencies unknown/);
@@ -1317,4 +1317,26 @@ describe('stop decisions', () => {
     expect(select([first, comment(3, block('answer', { ...answer, action: 'other' }))]).answer.status).toBe('invalid');
     expect(select([first, comment(3, block('answer', answer, 2))]).answer.status).toBe('unsupported');
   });
+});
+
+it('keeps a denied draft and opens the created issue after opting out of Orbi', async () => {
+  vi.useFakeTimers();
+  host.readCatalog.mockResolvedValue({ state: 'configured', entries: [{ id: 'demo', label: 'Demo', repo: 'Acme/app', status: 'available', problems: [] }], problems: [] });
+  host.readIssues.mockRejectedValue(new Error('unavailable'));
+  host.createIssue.mockResolvedValueOnce({ ok: false, reason: 'forbidden' }).mockResolvedValueOnce({ ok: true, issue: 77 });
+  const { renderer, settle } = await renderIssues();
+  const control = (accessibilityLabel: string) => renderer.root.findByProps({ accessibilityLabel }).props;
+  const press = async (name: string) => { await act(async () => control(name).onPress()); await settle(); };
+  await press('New issue');
+  expect(control('Create').disabled).toBe(true);
+  expect(control('Description').multiline).toBe(true);
+  await act(async () => { control('Title').onChangeText('Fix login'); control('Description').onChangeText('Steps…'); });
+  await press('Create');
+  const draft = { deploymentId: 'demo', title: 'Fix login', body: 'Steps…' };
+  expect(host.createIssue).toHaveBeenCalledWith({ ...draft, queue: true });
+  expect(JSON.stringify(renderer.toJSON())).toContain("Couldn't create the issue: this GitHub account can't create issues in Acme/app.");
+  expect(control('Title').value).toBe(draft.title); expect(control('Description').value).toBe(draft.body);
+  await press('Start with Orbi'); await press('Create');
+  expect(host.createIssue).toHaveBeenLastCalledWith({ ...draft, queue: false });
+  expect(screenProps.openScreen).toHaveBeenLastCalledWith({ screenId: 'issues', params: { deploymentId: 'demo', issue: '77' } });
 });
