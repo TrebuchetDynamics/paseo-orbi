@@ -342,16 +342,17 @@ describe('package_and_registration', () => {
     expect(screens.map(s => s.title)).toEqual(['Home', 'Services', 'Issues', 'Runs', 'Blockers']);
     const client = queryClient();
     for (const screen of screens) {
-      const renderer = await render(client, React.createElement(screen.Component, { ...props, params: { deploymentId: 'demo' } }));
+      const detail: Record<string, string> = screen.id === 'runs' || screen.id === 'blockers' ? { issue: '42' } : {};
+      const renderer = await render(client, React.createElement(screen.Component, { ...props, params: { deploymentId: 'demo', ...detail } }));
       // A selected available repository is named by the heading, not a prompt;
       // the other catalogs (rejected/empty/invalid) keep the selection prompt.
-      expect(JSON.stringify(renderer.toJSON())).toContain(screen.id === 'fleet' ? 'Fleet — read-only' : screen.id === 'services' ? 'Service check off · activity unknown' : `${screen.title} · Demo (Example/project)`);
+      expect(JSON.stringify(renderer.toJSON())).toContain(screen.id === 'fleet' ? 'Needs you' : screen.id === 'services' ? 'Service check off · activity unknown' : `${screen.title} · Demo (Example/project)`);
       expect(JSON.stringify(renderer.toJSON())).toContain('config_mismatch');
       const screenText = () => renderer.root.findAllByType('Text' as any).map(node => node.children.join('')).join('\n');
       // No route repeats the host the Paseo header already names.
       expect(screenText()).not.toContain('Selected host:');
       if (screen.id === 'fleet') {
-        // Work first: persistent navigation, then real issue rows; no embedded
+        // Home: persistent navigation, then attention; no embedded
         // service inventory or technical-details disclosure.
         expect(screenText()).toMatch(/^Home\nIssues\nServices\n/);
         // The persistent navigation names the surface; no duplicate inner title.
@@ -362,10 +363,10 @@ describe('package_and_registration', () => {
         expect(renderer.root.findAllByProps({ testID: 'orbi-host-services' })).toHaveLength(0);
         // The health summary is text; only the separate View services action is a control.
         expect(renderer.root.findAllByProps({ accessibilityLabel: 'View services' })).toHaveLength(1);
-        expect(renderer.root.findAllByProps({ testID: 'orbi-work-health' })).toHaveLength(1);
+        expect(renderer.root.findAllByProps({ testID: 'orbi-home' })).toHaveLength(1);
         expect(renderer.root.findAllByProps({ accessibilityLabel: 'Refresh services' })).toHaveLength(0);
-        expect(renderer.root.findAll(node => node.props.accessibilityLabel === 'Active work for Demo')).toHaveLength(1);
-        await act(async () => renderer.root.findByProps({ accessibilityLabel: 'Active work for Demo' }).props.onPress());
+        expect(renderer.root.findAll(node => node.props.accessibilityLabel === 'Open Issues')).toHaveLength(1);
+        await act(async () => renderer.root.findByProps({ accessibilityLabel: 'Open Issues' }).props.onPress());
         expect(openScreen).toHaveBeenCalledWith({ screenId: 'issues', params: { deploymentId: 'demo' } });
         expect(renderer.root.findAll(node => node.props.accessibilityLabel?.startsWith('Select '))).toHaveLength(0);
       } else if (screen.id === 'services') {
@@ -401,10 +402,10 @@ describe('package_and_registration', () => {
       expect(renderer.root.findAll(node => typeof node.props.accessibilityLabel === 'string' && node.props.accessibilityLabel.startsWith('Open '))).toHaveLength(3);
       expect(JSON.stringify(renderer.toJSON())).not.toContain('Read-only. Open Fleet');
       expect(renderer.root.findByType('ScrollView' as any).props.contentContainerStyle.padding).toBe(16);
-      const light = { ...props, params: { deploymentId: 'rejected' }, theme: { colors: { ...props.theme.colors, foreground: '#222', foregroundMuted: '#555', surface0: '#fff' } }, layout: { compact: false, platform: 'web' } } as PluginScreenProps;
+      const light = { ...props, params: { deploymentId: 'rejected', ...detail }, theme: { colors: { ...props.theme.colors, foreground: '#222', foregroundMuted: '#555', surface0: '#fff' } }, layout: { compact: false, platform: 'web' } } as PluginScreenProps;
       await act(async () => renderer.update(tree(client, React.createElement(screen.Component, light))));
       expect(renderer.root.findByType('ScrollView' as any).props.contentContainerStyle.padding).toBe(24);
-      for (const text of renderer.root.findAllByType('Text' as any)) expect(text.props.style.color).toBe('#222');
+      for (const text of renderer.root.findAllByType('Text' as any)) expect(text.props.style.color).toBe(screen.id === 'fleet' && text.props.style.flex === 1 ? '#555' : '#222');
       if (screen.id === 'issues' || screen.id === 'blockers') {
         // Dropping the repeated host line keeps the offline sentence on the two
         // routes that used to carry it.

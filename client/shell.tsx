@@ -7,33 +7,23 @@ import { deploymentsList, type DeploymentCatalog, type Observation } from '../sh
 import { claimOf, statusWord, useForeground, useObservationQuery } from './observation';
 import type { CatalogEvidence } from './repository-catalog';
 import { ActionButton } from './action-button';
-import { Fleet } from './fleet';
-import { HostServices, observedDeploymentIds, useHostServicesQuery } from './services';
+import { Home } from './home';
+import { HostServices, useHostServicesQuery } from './services';
 import { Issues } from './issues';
 import { Runs } from './runs';
 import { Blockers } from './blockers';
-import { Work } from './work';
 
 // Runs and Blockers remain deep-link destinations with no selected tab.
 export const routes = ['fleet', 'services', 'issues', 'runs', 'blockers'] as const;
 export const navigation = ['fleet', 'issues', 'services'] as const;
 export const routeTitle = (route: string) => route === 'fleet' ? 'Home' : route[0].toUpperCase() + route.slice(1);
 const title = routeTitle;
-// An explicit Work navigation carries this param so the unconfigured landing
-// default can never override a deliberate Work choice.
+// Preserve the existing Home navigation parameter.
 export const workSurface = 'work';
 
 export function Sidebar({ currentScreen, openScreen }: PluginSidebarItemProps) {
   const deploymentId = currentScreen?.params.deploymentId;
   return <SidebarRow icon="LayoutDashboard" label="Orbi" active={routes.some(route => currentScreen?.screenId === route)} onPress={() => openScreen({ screenId: 'fleet', params: deploymentId ? { deploymentId } : undefined })} />;
-}
-function ConfiguredRepositories(props: React.ComponentProps<typeof Fleet>) {
-  const [expanded, setExpanded] = useState(Boolean(props.params.deploymentId));
-  return <View style={{ gap: 8 }}>
-    <ActionButton label="Configured repositories" accessibilityName="Configured repositories" expanded={expanded}
-      theme={props.theme} onPress={() => setExpanded(value => !value)} />
-    {expanded && <Fleet {...props} />}
-  </View>;
 }
 export function Shell({ route, openScreen, ...props }: PluginScreenProps & {
   route: string; openScreen: PluginClientContext['openScreen'];
@@ -65,13 +55,8 @@ export function Shell({ route, openScreen, ...props }: PluginScreenProps & {
       return { state: 'available', observedAt: now, lastSuccessfulAt: now, data: catalog, problems: catalog.problems };
     },
   });
-  // The host-scoped service check is Services/Work evidence only: no other route
-  // polls it and no repository or GitHub read depends on it.
-  const inventory = useHostServicesQuery({ hostId: props.host.id, connected: connected && (route === 'fleet' || route === 'services'), foreground });
-  // null means this host check produced no host evidence (not enabled, denied,
-  // failed or not yet readable), so the deployment rows make no
-  // observed/not-observed claim at all.
-  const observedIds = observedDeploymentIds(inventory.observation?.data);
+  const home = route === 'fleet' || ((route === 'runs' || route === 'blockers') && props.params.issue === undefined);
+  const inventory = useHostServicesQuery({ hostId: props.host.id, connected: connected && (home || route === 'services'), foreground });
   const text = { color: props.theme.colors.foreground };
   const catalog = query.observation?.data;
   // One projection of the confirmed unconfigured state: no repeated Unlinked badge
@@ -96,7 +81,7 @@ export function Shell({ route, openScreen, ...props }: PluginScreenProps & {
   // Home can fall back to the first available repository, but never retarget a stale detail link.
   const requested = props.params.deploymentId;
   const selectedDeployment = selectableEntries.find(entry => entry.id === requested)
-    ?? (requested === undefined || route === 'fleet' ? selectableEntries[0] : undefined);
+    ?? (requested === undefined || home ? selectableEntries[0] : undefined);
   const featureKey = `${props.host.id}:${selectedDeployment?.id}:${selectedDeployment?.repo}`;
   const requestedIssue = props.params.issue !== undefined && /^[1-9][0-9]*$/.test(props.params.issue) ? Number(props.params.issue) : null;
   // The association's repository evidence: only a settled read confirms or rules
@@ -115,14 +100,6 @@ export function Shell({ route, openScreen, ...props }: PluginScreenProps & {
   const target = (next: string) => next === 'fleet'
     ? { screenId: 'fleet', params: { ...deploymentParams, surface: workSurface } }
     : { screenId: next, params: deploymentParams };
-  const wantsWork = props.params.surface === workSurface;
-  // One navigation from the default landing only: a host without a linked
-  // repository has no Work rows to show, so Services is its first screen. An
-  // explicit Work navigation (surface=work), every other route id and every
-  // loading/error state stay untouched.
-  useEffect(() => {
-    if (route === 'fleet' && unconfiguredCatalog && !wantsWork) openScreen({ screenId: 'services', params: deploymentParams });
-  }, [route, unconfiguredCatalog, wantsWork]);
   // One render of the shared repository block. The Services list hands it to the
   // service panel so host identity and service status lead; every other route,
   // and the service detail view, keeps today's position and suppression.
@@ -166,7 +143,7 @@ export function Shell({ route, openScreen, ...props }: PluginScreenProps & {
     onScroll={event => { if (route === 'services' && selectedService === null) listOffset.current = event.nativeEvent.contentOffset.y; }}
     style={{ flex: 1, backgroundColor: props.theme.colors.surface0 }} contentContainerStyle={{ padding: props.layout.compact ? 16 : 24, gap: 12 }}>
     <View testID="orbi-navigation" style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-      {navigation.map(next => <ActionButton key={next} label={title(next)} accessibilityName={`Open ${title(next)}`} selected={route === next}
+      {navigation.map(next => <ActionButton key={next} label={title(next)} accessibilityName={`Open ${title(next)}`} selected={home ? next === 'fleet' : route === next}
         theme={props.theme} onPress={() => openScreen(target(next))} />)}
     </View>
     {selectableEntries.length > 1 && <View testID="orbi-repositories" style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
@@ -182,14 +159,9 @@ export function Shell({ route, openScreen, ...props }: PluginScreenProps & {
       openScreen={openScreen} query={inventory} selected={selectedService} repositoryBlock={repositoryBlock}
       onSelect={label => setSelectedService(label)}
       onBack={() => { restoreList.current = true; setSelectedService(null); }} />
-      : route === 'fleet' ? <>
-        <Work key={featureKey} {...props} selected={selectedDeployment ?? null} openScreen={openScreen} catalog={catalog ?? null} catalogEvidence={catalogEvidence}
-          connected={connected} foreground={foreground} query={inventory} onViewServices={() => openScreen(target('services'))} />
-        {catalog?.state === 'configured' && <View testID="orbi-fleet">
-          <ConfiguredRepositories key={`${props.host.id}:${props.params.deploymentId ?? ''}`} {...props} entries={catalog.entries} observedIds={observedIds}
-            openScreen={openScreen} connected={connected} foreground={foreground} />
-        </View>}
-      </> : selectedDeployment && <View testID={`orbi-${route}`} style={{ gap: 12 }}>
+      : home ? selectedDeployment && <Home key={featureKey} theme={props.theme} hostId={props.host.id} selected={selectedDeployment}
+          connected={connected} foreground={foreground} inventory={inventory.observation} openScreen={openScreen} />
+        : selectedDeployment && <View testID={`orbi-${route}`} style={{ gap: 12 }}>
           {(route !== 'issues' || requestedIssue !== null) && <Text style={text}>{`${title(route)} · ${selectedDeployment.label} (${selectedDeployment.repo})`}</Text>}
           {route === 'issues'
             ? <Issues key={featureKey} deploymentLabel={selectedDeployment.label} deploymentId={selectedDeployment.id} repo={selectedDeployment.repo} hostId={props.host.id} connected={connected} foreground={foreground} theme={props.theme} openScreen={openScreen} initialIssue={requestedIssue} />

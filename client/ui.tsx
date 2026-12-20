@@ -7,7 +7,7 @@ import type { Claim } from './observation';
 type ButtonProps = ComponentProps<typeof ActionButton>;
 type Themed = Pick<ButtonProps, 'theme'>;
 
-function relativeTime(iso: string | null) {
+export function relativeTime(iso: string | null) {
   if (!iso) return null;
   const minutes = Math.floor((Date.now() - Date.parse(iso)) / 60000);
   if (!Number.isFinite(minutes) || minutes < 0) return null;

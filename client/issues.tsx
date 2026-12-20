@@ -1,6 +1,5 @@
 import { ActionButton } from './action-button';
 import { LabeledInput, Row, Section } from './ui';
-import { updatedAge } from './work';
 import { labelText } from '../shared/copy';
 import { useState } from 'react';
 import { useIssueExplanation } from './issue-explanation';
@@ -138,4 +137,10 @@ function IssueList(props: Props) {
       </View>
     </>}
   </Section>;
+}
+
+function updatedAge(updatedAt: string, now = Date.now()) {
+  const minutes = Math.max(0, Math.floor((now - Date.parse(updatedAt)) / 60000));
+  if (!Number.isFinite(minutes)) return 'unknown';
+  return minutes < 1 ? 'just now' : minutes < 60 ? `${minutes}m ago` : minutes < 1440 ? `${Math.floor(minutes / 60)}h ago` : `${Math.floor(minutes / 1440)}d ago`;
 }

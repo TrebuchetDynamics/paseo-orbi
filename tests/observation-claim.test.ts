@@ -139,7 +139,7 @@ describe('the claim is decided in one client module', () => {
     expect(owners).toEqual(['client/observation.tsx']);
   });
   it('imports the claim instead of wording any screen from the raw envelope state', () => {
-    for (const file of ['client/shell.tsx', 'client/work.tsx', 'client/services.tsx']) {
+    for (const file of ['client/shell.tsx', 'client/home.tsx', 'client/services.tsx']) {
       const text = source(file);
       expect(text, `${file}: imports claimOf`).toMatch(/import \{[^}]*\bclaimOf\b[^}]*\} from '\.\/observation';/);
       expect(text, `${file}: no raw envelope wording`).not.toMatch(/observation[!?]?\.state/);
