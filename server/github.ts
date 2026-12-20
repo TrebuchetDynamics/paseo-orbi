@@ -9,13 +9,16 @@ import { Comment, selectReports, trustedComments } from './reports';
 
 const positive = z.number().int().positive();
 const RawIssue = z.object({ body: z.string().nullish(), number: positive, title: z.string().max(1024), state: z.enum(['open', 'closed']), updated_at: z.iso.datetime(), labels: z.array(z.object({ name: z.string().max(100), color: z.string().max(20).optional() })), pull_request: z.unknown().optional() });
+const SearchResult = z.object({ total_count: z.number().int().nonnegative(), incomplete_results: z.boolean(),
+  items: z.array(RawIssue.extend({ repository_url: z.string(), closed_at: z.iso.datetime().nullish() })).max(100) });
+export type SearchItem = z.infer<typeof SearchResult>['items'][number];
 const sha = z.string().regex(/^[0-9a-f]{40}$/);
 const Pull = z.object({ number: positive, html_url: z.string(), merged_at: z.iso.datetime().nullable(), state: z.enum(['open', 'closed']), head: z.object({ sha }), base: z.object({ repo: z.object({ full_name: z.string() }) }) });
 const Check = z.object({ head_sha: sha.optional(), html_url: z.string().nullable().optional(), id: positive, name: z.string().max(1024), status: z.enum(['queued', 'in_progress', 'completed', 'waiting', 'requested', 'pending']), conclusion: z.enum(['success', 'failure', 'neutral', 'notice', 'cancelled', 'skipped', 'timed_out', 'action_required', 'stale', 'startup_failure']).nullable() });
 export type PullRequestEvidence = { number: number; url: string; head: string; state: 'open' | 'closed'; mergedAt: string | null; checks: CompleteCollection<z.infer<typeof Check>> };
 class GitHubError extends Error { constructor(readonly code: Problem['code']) { super(code); } }
 const problem = (code: Problem['code']): Problem => ({ source: 'github', code });
-type Port = Pick<ReadPorts, 'process' | 'clock'> & Partial<Pick<ReadPorts, 'orbi' | 'changeLabel' | 'changeState' | 'postAnswer' | 'createIssue'>>;
+type Port = Pick<ReadPorts, 'process' | 'clock'> & Partial<Pick<ReadPorts, 'search' | 'orbi' | 'changeLabel' | 'changeState' | 'postAnswer' | 'createIssue'>>;
 type CacheValue = { at: number; value: unknown };
 
 const acceptanceMarker = '<!-- orbi:acceptance:v1 -->';
@@ -59,6 +62,7 @@ export class GitHubReader {
   private answering = new Set<string>();
   private answerStages = new Map<string, string>();
   private blockedUntil = 0;
+  private searchBlockedUntil = 0;
   private cache = new Map<string, CacheValue>();
   private pending = new Map<string, Promise<unknown>>();
   private complete = new Map<string, unknown>();
@@ -69,9 +73,9 @@ export class GitHubReader {
     map.delete(key); map.set(key, value);
     if (map.size > 128) map.delete(map.keys().next().value!);
   }
-  private async coalesce<T>(key: string, read: () => Promise<T>): Promise<T> {
+  private async coalesce<T>(key: string, read: () => Promise<T>, ttl: (value: T) => number = () => 30000): Promise<T> {
     const cached = this.cache.get(key);
-    if (cached && this.now() - cached.at < 30000) return structuredClone(cached.value) as T;
+    if (cached && this.now() - cached.at < ttl(cached.value as T)) return structuredClone(cached.value) as T;
     const existing = this.pending.get(key);
     if (existing) return structuredClone(await existing) as T;
     const promise = read(); this.pending.set(key, promise);
@@ -87,6 +91,19 @@ export class GitHubReader {
     let text: string;
     try { text = await this.ports.process(id, operation, Math.min(10000, remainingMs)); }
     catch (error) { throw new GitHubError(error instanceof ReadError ? error.code : 'network_failed'); }
+    return this.parseResponse(text, false);
+  }
+  async search(q: string, perPage: 10 | 100) {
+    if (this.now() < this.searchBlockedUntil) return { problem: problem('rate_limited') };
+    try {
+      const text = await this.ports.search!(q, perPage);
+      const data = SearchResult.parse(this.parseResponse(text, true));
+      return { data };
+    } catch (error) {
+      return { problem: problem(error instanceof ReadError ? error.code : this.code(error)) };
+    }
+  }
+  private parseResponse(text: string, search: boolean): unknown {
     const match = text.match(/^HTTP\/[^ ]+ (\d{3})[^\r\n]*\r?\n([\s\S]*?)\r?\n\r?\n([\s\S]*)$/);
     if (!match) throw new GitHubError('invalid_response');
     const status = Number(match[1]);
@@ -100,7 +117,10 @@ export class GitHubReader {
       const retryAt = retry ? /^\d+$/.test(retry) ? this.now() + Number(retry) * 1000 : Date.parse(retry) : NaN;
       const resetAt = reset && /^\d+$/.test(reset) ? Number(reset) * 1000 : NaN;
       const gate = Number.isFinite(retryAt) && retryAt > this.now() ? retryAt : Number.isFinite(resetAt) && resetAt > this.now() ? resetAt : this.now() + 60000;
-      this.blockedUntil = Math.max(this.blockedUntil, gate);
+      if (search) {
+        this.searchBlockedUntil = Math.max(this.searchBlockedUntil, gate, this.now() + 60000);
+        if (/rate limit/i.test(match[3])) throw new GitHubError('rate_limited');
+      } else this.blockedUntil = Math.max(this.blockedUntil, gate);
       throw new GitHubError(status === 429 || retry || quotaExhausted ? 'rate_limited' : 'auth_denied');
     }
     if (status === 401) throw new GitHubError('auth_denied');
@@ -193,8 +213,11 @@ export class GitHubReader {
     return { ticket, changed: previous && JSON.stringify(previous.data?.ticket) !== JSON.stringify(ticket),
       body: raw.body ?? '', comments: comments.complete ? trustedComments(comments.records, trustedPublisherLogins) : [] };
   }
-  async readIssueReports(id: string, issue: number): Promise<ReportSelection> {
-    const deployment = this.repository.resolve(id), key = `${id}:${deployment.repo}:${deployment.trustedPublisherLogins.join(',')}:reports:${issue}`;
+  async readIssueReports(id: string, issue: number, updatedAt?: string): Promise<ReportSelection> {
+    // Search timestamps version successful results, not temporary failures. Keep
+    // the reports suffix so answer invalidation drops every indexed version.
+    const deployment = this.repository.resolve(id);
+    const key = `${id}:${deployment.repo}:${deployment.trustedPublisherLogins.join(',')}:${updatedAt ? updatedAt + ':' : ''}reports:${issue}`;
     return this.coalesce(key, async () => {
       const comments = await this.comments(id, key, issue);
       if (comments.complete) {
@@ -204,7 +227,7 @@ export class GitHubReader {
       const previous = this.complete.get(key) as ReportSelection | undefined;
       const retained = previous ?? selectReports(deployment.repo, issue, [], deployment.trustedPublisherLogins, false);
       return { ...retained, complete: false, problems: comments.problems };
-    });
+    }, updatedAt ? result => result.complete ? Infinity : 0 : undefined);
   }
   async readDependencies(id: string, issue: number): Promise<CompleteCollection<IssueSummary>> {
     const { repo } = this.repository.resolve(id), key = `${id}:${repo}:dependencies:${issue}`;

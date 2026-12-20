@@ -441,6 +441,14 @@ export class ReadPorts {
     const github = operation.kind === 'gh-api-get';
     return this.operations.run(command, args, timeoutMs, { priority, includeHttpError: github, deadline: github });
   }
+  async search(q: string, perPage: 10 | 100) {
+    this.assertActive();
+    if (!q || q.length > 256 || ![10, 100].includes(perPage)) throw new ReadError('unsafe_path');
+    const args = ['api', '--hostname', 'github.com', '--method', 'GET', '--include',
+      '-H', 'Accept: application/vnd.github+json', '-H', 'X-GitHub-Api-Version: 2022-11-28', 'search/issues',
+      '-f', `q=${q}`, '-f', `per_page=${perPage}`, '-f', 'sort=updated', '-f', 'order=desc'];
+    return this.operations.run('gh', args, 10000, { includeHttpError: true, deadline: true });
+  }
   async changeLabel(id: string, repo: string, issue: number, change: 'add' | 'remove', label: string) {
     this.assertActive();
     const deployment = this.repository.resolve(id);
