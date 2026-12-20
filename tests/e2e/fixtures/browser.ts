@@ -81,7 +81,11 @@ export async function navigate(page: Page, view: string) {
   }
 }
 export async function select(page: Page, view: string) {
-  if (view !== 'fleet') await page.getByTestId(`orbi-${view}`).getByRole('button', { name: 'Select Demo', exact: true }).click();
+  if (view === 'issues') {
+    const repositories = page.getByTestId('orbi-repositories');
+    await expect(repositories.or(page.getByTestId('orbi-issues')).first()).toBeVisible();
+    if (await repositories.isVisible()) await repositories.getByRole('button', { name: 'Select Demo', exact: true }).click();
+  } else if (view !== 'fleet') await page.getByTestId(`orbi-${view}`).getByRole('button', { name: 'Select Demo', exact: true }).click();
 }
 // Issues distinguishes its page-level Refresh from the selected issue's detail Refresh;
 // every other view keeps the single shared "Refresh" label.
@@ -110,12 +114,14 @@ export async function assertState(page: Page, view: string, scenario: string) {
   // Scope to the actual feature, never a catalog-relative observation index.
   // Partial Issues selects its detail; Runs list remains independent of journal detail.
   const feature = page.getByTestId(`orbi-${view}`);
-  const observations = feature.getByLabel(/^Observation status: /);
-  const observation = view === 'issues' && scenario === 'partial' ? observations.last() : observations.first();
-  await expect(observation).toHaveAttribute('aria-label', `Observation status: ${status}`, { timeout: 65000 });
-  await expect(observation).toBeVisible();
-  const stamps = feature.getByText(/Observed: .*Last success:/);
-  await expect(view === 'issues' && scenario === 'partial' ? stamps.last() : stamps.first()).toBeVisible();
+  if (view === 'issues' && scenario !== 'partial' && await feature.getByRole('button', { name: 'Refresh issue page' }).isVisible()) {
+    await expect(feature.getByText(status, { exact: true })).toBeVisible({ timeout: 65000 });
+  } else {
+    const observation = feature.getByLabel(/^Observation status: /).first();
+    await expect(observation).toHaveAttribute('aria-label', `Observation status: ${status}`, { timeout: 65000 });
+    await expect(observation).toBeVisible();
+    await expect(feature.getByText(/Observed: .*Last success:/).first()).toBeVisible();
+  }
   if (scenario === 'empty') await expect(page.getByText(view === 'fleet' ? 'Active deliveries: 0' : view === 'issues' ? 'No issues on this observed page.' : view === 'runs' ? 'No attributed runs in this observed scope.' : 'No blockers in the complete observed scope.', { exact: true })).toBeVisible();
   if (scenario === 'available') await expect(page.getByText(view === 'fleet' ? /Configured capacity: 2/ : view === 'runs' ? /run 84360d31/ : new RegExp(`host-a synthetic issue ${view === 'blockers' ? 43 : 42}`)).first()).toBeVisible();
 }

@@ -21,7 +21,7 @@ for (const c of matrix) test(`screenshot ${c.id}`, async ({ page, browser, lease
   await theme(page, host.url, c.theme);
   await navigate(page, c.view === 'catalog' ? 'fleet' : c.view);
   if (c.view !== 'catalog') await select(page, c.view);
-  if (c.scenario === 'partial' && c.view === 'issues') await page.getByRole('button', { name: 'Inspect issue 42', exact: true }).click();
+  if (c.scenario === 'partial' && c.view === 'issues') await page.getByRole('button', { name: /^#42 /, exact: true }).click();
   if (c.scenario === 'stale') {
     await assertState(page, c.view, 'available');
     await state(host, 'stale');
@@ -32,10 +32,10 @@ for (const c of matrix) test(`screenshot ${c.id}`, async ({ page, browser, lease
   await capture(page, lease, browser.version(), c);
   // Full-page PNG cannot expand nested RN ScrollViews. Also retain reachable detail/end images.
   if (c.scenario === 'available' && c.viewport.width === 375) {
-    const control = page.getByRole('button', { name: c.view === 'fleet' ? 'Active work for Demo' : c.view === 'issues' ? 'Inspect issue 42' : c.view === 'runs' ? 'Inspect run 42 84360d31' : 'Inspect blocker 43', exact: true });
+    const control = page.getByRole('button', { name: c.view === 'fleet' ? 'Active work for Demo' : c.view === 'issues' ? /^#42 / : c.view === 'runs' ? 'Inspect run 42 84360d31' : 'Inspect blocker 43', exact: true });
     await control.scrollIntoViewIfNeeded(); await expect(control).toBeVisible();
     if (c.view !== 'fleet') { await control.focus(); await page.keyboard.press('Enter'); }
-    const end = page.getByTestId(`orbi-${c.view}`).getByRole('button', { name: pageRefresh(c.view), exact: true }).last();
+    const end = page.getByTestId(`orbi-${c.view}`).getByRole('button', { name: c.view === 'issues' ? 'Refresh selected issue' : pageRefresh(c.view), exact: true }).last();
     await end.scrollIntoViewIfNeeded(); await expect(end).toBeVisible();
     await capture(page, lease, browser.version(), { ...c, id: `${c.id}-scrolled-detail`, supplemental: true });
   }
