@@ -60,14 +60,18 @@ test(titles[0], async ({ page, lease }) => {
   const demo = page.getByTestId('orbi-family-orbi-demo');
   // Every observed group is listed without a tap: no chevron, no accordion.
   await expect(demo.getByText('Slot 2 · Timer failed', { exact: true })).toBeVisible();
-  await expect(demo.getByText('Running', { exact: true }).first()).toBeVisible();
-  await expect(demo.getByText('Timer waiting', { exact: true }).first()).toBeVisible();
+  await expect(demo.getByText('Failed', { exact: true }).first()).toBeVisible();
   await expect(page.getByTestId('orbi-family-orbi-analytics-pipeline-with-a-very-long-family-name')).toBeVisible();
   await expect(page.locator('[data-testid^="orbi-chevron-"]')).toHaveCount(0);
   await expect(page.getByRole('button', { name: /^(Expand|Collapse) / })).toHaveCount(0);
   // Keyboard-only diagnostics; raw unit data stays off every row.
   await pressEnter(page, 'button', 'Details for Example/project');
-  await expect(page.getByTestId('orbi-service-details-heading')).toHaveText(/^Service details · /);
+  await expect(page.getByTestId('orbi-service-details-heading')).toHaveText('Example/project');
+  await expect(page.getByTestId('orbi-service-status')).toHaveText('1 worker running · 1 timer active');
+  await expect(page.getByText('Slot 2 · Timer failed', { exact: true })).toBeVisible();
+  await expect(page.getByText('Slot 3 · Timer not observed', { exact: true })).toBeVisible();
+  await expect(page.getByText('Slot 1 · Worker running · Timer waiting', { exact: true })).toHaveCount(0);
+  await pressEnter(page, 'button', 'View 3 slots');
   await expect(page.getByText('Slot 1 · Worker running · Timer waiting', { exact: true })).toBeVisible();
   await expect(page.getByText('Slot 2 · Worker activating/start · Timer failed', { exact: true })).toBeVisible();
   await expect(page.getByText('Slot 3 · Worker active/exited · Timer not observed', { exact: true })).toBeVisible();
@@ -75,11 +79,13 @@ test(titles[0], async ({ page, lease }) => {
   // default detail view shows the service and its slot status only.
   await expect(page.getByText('The timer schedules a check. The worker runs it. They are two parts of the same slot, not two workers.', { exact: true })).toHaveCount(0);
   await expect(page.getByTestId('orbi-service-units')).toHaveCount(0);
-  await pressEnter(page, 'button', 'View diagnostics');
+  await pressEnter(page, 'button', 'Show diagnostics');
   await expect(page.getByText('The timer schedules a check. The worker runs it. They are two parts of the same slot, not two workers.', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Hide diagnostics', exact: true })).toBeVisible();
+  await expect(page.getByText('Raw unit data follows.', { exact: true })).toHaveCount(0);
   await expect(page.getByTestId('orbi-service-units')).toContainText('orbi-demo@1.service');
   // Back restores the same list, in the same failure-first order.
-  await pressEnter(page, 'button', 'Back to services');
+  await pressEnter(page, 'button', 'Back to Services');
   await expect(page.getByTestId('orbi-services-heading')).toBeVisible();
   await expect(page.locator('[data-testid^="orbi-family-"]')).toHaveCount(3);
   await expect(page.getByTestId('orbi-family-orbi-demo')).not.toContainText('orbi-demo@1.service');
@@ -92,10 +98,10 @@ test(titles[1], async ({ page, lease }) => {
   await pressEnter(page, 'button', 'Details for Example/project');
   // The leading line names the match; the full association context is one
   // explicit diagnostics activation away.
-  await expect(page.getByText('Matches configured deployment Demo (Example/project) by unit name.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Repository: Example/project', { exact: true })).toBeVisible();
   await expect(page.getByText(/Unit origin is not verified; this association is display-only\./)).toHaveCount(0);
-  await expect(page.getByText(/Unit activity does not establish issue delivery\./)).toBeVisible();
-  await pressEnter(page, 'button', 'View diagnostics');
+  await expect(page.getByText(/Unit activity does not establish issue delivery\./)).toHaveCount(0);
+  await pressEnter(page, 'button', 'Show diagnostics');
   await expect(page.getByText(/Unit origin is not verified; this association is display-only\./)).toBeVisible();
   // The authorized association is the only drill-down route.
   await pressEnter(page, 'button', 'View repository Demo');
@@ -123,9 +129,9 @@ test(titles[2], async ({ page, lease }) => {
   await expect(unclaimed.getByText('Unlinked', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: /^View repository / })).toHaveCount(0);
   await pressEnter(page, 'button', 'Details for orbi-unclaimed');
-  await expect(page.getByText('Not linked to a repository.', { exact: true })).toBeVisible();
+  await expect(page.getByText('No repository linked. Issue and run details aren\'t available for this service.', { exact: true })).toBeVisible();
   await expect(page.getByText(/Discovered on this host only; no configured deployment claims this unit name/)).toHaveCount(0);
-  await pressEnter(page, 'button', 'View diagnostics');
+  await pressEnter(page, 'button', 'Show diagnostics');
   await expect(page.getByText(/Discovered on this host only; no configured deployment claims this unit name/)).toBeVisible();
 });
 
@@ -158,7 +164,7 @@ test(titles[4], async ({ page, lease }) => {
   await setScenario(host, 'available'); await configureHost(host, 'new-adapter');
   await openServices(page, host);
   await pressEnter(page, 'button', 'Details for Example/project');
-  await pressEnter(page, 'button', 'View diagnostics');
+  await pressEnter(page, 'button', 'Show diagnostics');
   await pressEnter(page, 'button', 'View repository Demo');
   await expect(page.getByText('Issues · Demo (Example/project)', { exact: true })).toBeVisible();
 });
@@ -183,6 +189,7 @@ test(titles[6], async ({ page, lease }) => {
   await switchHost(page, primary);
   await expect(page.getByTestId('orbi-services-heading')).toHaveText('Services · Qualification');
   await pressEnter(page, 'button', 'Details for Example/project');
+  await pressEnter(page, 'button', 'View 3 slots');
   await expect(page.getByText('Slot 1 · Worker running · Timer waiting', { exact: true })).toBeVisible();
   await page.getByTestId('plugin-host-filter-trigger').click();
   await page.getByRole('button', { name: 'Qualification', exact: true }).nth(secondary).click();
@@ -192,6 +199,7 @@ test(titles[6], async ({ page, lease }) => {
   await expect(page.getByTestId('orbi-service-details')).toHaveCount(0);
   await expect(page.getByText('Slot 1 · Worker running · Timer waiting', { exact: true })).toHaveCount(0);
   await pressEnter(page, 'button', 'Details for Example/project');
+  await pressEnter(page, 'button', 'View 1 slot');
   await expect(page.getByText('Slot 4 · Worker running · Timer waiting', { exact: true })).toBeVisible();
 });
 
@@ -207,12 +215,13 @@ test(titles[7], async ({ page, lease, network }) => {
   await pressEnter(page, 'button', 'Refresh services');
   await switchHost(page, secondary);
   await pressEnter(page, 'button', 'Details for Example/project');
+  await pressEnter(page, 'button', 'View 1 slot');
   await expect(page.getByText('Slot 4 · Worker running · Timer waiting', { exact: true })).toBeVisible();
   await page.waitForTimeout(2200);
   await expect(page.getByText('Slot 1 · Worker running · Timer waiting', { exact: true })).toHaveCount(0);
   await setScenario(a, 'available');
   // Back restores the same host-B list before the disconnect.
-  await pressEnter(page, 'button', 'Back to services');
+  await pressEnter(page, 'button', 'Back to Services');
   await expect(page.getByTestId('orbi-services-heading')).toBeVisible();
   // Offline keeps known history as unknown, never as confirmed absence.
   network.blocked.add(b.port);
@@ -287,11 +296,11 @@ test(hostFirstCaptureTitle, async ({ page, lease, browser }) => {
     await openServices(page, host);
     if (c.details) {
       await pressEnter(page, 'button', `Details for ${c.details}`);
-      await expect(page.getByTestId('orbi-service-details-heading')).toHaveText(/^Service details · /);
+      await expect(page.getByTestId('orbi-service-details-heading')).toHaveText(c.details);
       // The captured detail view leads with the service and its slot status:
-      // raw units and the slot explanation stay behind View diagnostics.
+      // raw units and the slot explanation stay behind Show diagnostics.
       await expect(page.getByTestId('orbi-service-units')).toHaveCount(0);
-      await expect(page.getByRole('button', { name: 'View diagnostics', exact: true })).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Show diagnostics', exact: true })).toBeVisible();
     }
     await captureOverview(page, lease, browser.version(), c);
   }

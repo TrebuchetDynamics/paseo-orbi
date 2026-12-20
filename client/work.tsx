@@ -13,7 +13,7 @@ import { ActionButton } from './action-button';
 import { GitHubEvidenceLink } from './github-evidence-link';
 import { LabelChips } from './label-chip';
 import type { CatalogEvidence } from './repository-catalog';
-import { serviceAttention, useHostServicesQuery } from './host-overview';
+import { serviceAttention, useHostServicesQuery } from './services';
 import { formatLocalTime } from './time';
 
 // Work is the default view for a configured repository. It renders page-one

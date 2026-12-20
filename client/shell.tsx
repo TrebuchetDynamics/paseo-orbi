@@ -8,7 +8,7 @@ import { claimOf, statusWord, useForeground, useObservationQuery } from './obser
 import type { CatalogEvidence } from './repository-catalog';
 import { ActionButton } from './action-button';
 import { Fleet } from './fleet';
-import { HostServices, observedDeploymentIds, useHostServicesQuery } from './host-overview';
+import { HostServices, observedDeploymentIds, useHostServicesQuery } from './services';
 import { Issues } from './issues';
 import { Runs } from './runs';
 import { Blockers } from './blockers';

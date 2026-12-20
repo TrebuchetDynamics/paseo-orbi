@@ -425,21 +425,21 @@ it('service_details_lead_with_the_service_and_slot_status_before_setup', async (
   const processCalls = hostInventory.mock.calls.length;
   await press('Details for orbi-unclaimed');
   const page = text();
-  // Name, then the failed-first slot facts, then the association note.
-  expect(page.indexOf('orbi-unclaimed')).toBeLessThan(page.indexOf('Slot 1 · Worker idle · Timer waiting'));
-  expect(page.indexOf('Slot 1 · Worker idle · Timer waiting')).toBeLessThan(page.indexOf('Not linked to a repository.'));
+  // Name, then the health summary, then the association note.
+  expect(page.indexOf('orbi-unclaimed')).toBeLessThan(page.indexOf('Worker idle · Timer waiting'));
+  expect(page.indexOf('Worker idle · Timer waiting')).toBeLessThan(page.indexOf('No repository linked. Issue and run details aren\'t available for this service.'));
   // Neither the setup notice and guide nor raw units occupy the default view.
   expect(renderer.root.findAllByProps({ testID: 'orbi-setup' })).toHaveLength(0);
   expect(renderer.root.findAllByProps({ accessibilityLabel: 'Setup guide' })).toHaveLength(0);
   expect(page).not.toContain('Repositories aren’t linked.');
   expect(page).not.toContain('orbi-unclaimed@1.service');
   expect(renderer.root.findAllByProps({ testID: 'orbi-service-units' })).toHaveLength(0);
-  const toggle = () => renderer.root.findByProps({ accessibilityLabel: 'View diagnostics' });
-  expect(toggle().props.accessibilityState).toMatchObject({ expanded: false });
+  const toggle = (accessibilityLabel: string) => renderer.root.findByProps({ accessibilityLabel });
+  expect(toggle('Show diagnostics').props.accessibilityState).toMatchObject({ expanded: false });
   // The accessible expanded state and the existing evidence agree, with no
   // additional read and no mutation.
-  await press('View diagnostics');
-  expect(toggle().props.accessibilityState).toMatchObject({ expanded: true });
+  await press('Show diagnostics');
+  expect(toggle('Hide diagnostics').props.accessibilityState).toMatchObject({ expanded: true });
   expect(text()).toContain('The timer schedules a check. The worker runs it. They are two parts of the same slot, not two workers.');
   expect(text()).toContain('Discovered on this host only; no configured deployment claims this unit name');
   expect(text()).toContain('orbi-unclaimed@1.service: inactive/dead, load loaded');
@@ -447,7 +447,7 @@ it('service_details_lead_with_the_service_and_slot_status_before_setup', async (
   expect(hostInventory.mock.calls.length).toBe(processCalls);
   expect(host.readControl).not.toHaveBeenCalled();
   // Back returns to the same permanent list with its one notice.
-  await press('Back to services');
+  await press('Back to Services');
   expect(renderer.root.findByProps({ testID: 'orbi-services-heading' }).props.children).toBe('Services · Host A');
   expect(renderer.root.findAllByProps({ accessibilityLabel: 'Setup guide' })).toHaveLength(1);
   expect(renderer.root.findByProps({ accessibilityLabel: 'Details for orbi-unclaimed' })).toBeDefined();
@@ -497,7 +497,7 @@ it('keeps another repository’s rejection and repair notice off an available se
   await press('Details for Example/project');
   const details = text();
   // The available service keeps its own association and the host catalog block ...
-  expect(details).toContain('Matches configured deployment Demo (Example/project) by unit name.');
+  expect(details).toContain('Repository: Example/project');
   expect(renderer.root.findAllByProps({ testID: 'orbi-catalog' })).toHaveLength(1);
   // ... while the unrelated repository's rejection, problem and instruction are absent.
   expect(details).not.toContain('Other/repository');
@@ -505,7 +505,7 @@ it('keeps another repository’s rejection and repair notice off an available se
   expect(details).not.toContain('invalid_config');
   expect(details).not.toContain(repair);
   // Back on the list the same rejected entry and its guidance are still visible.
-  await press('Back to services');
+  await press('Back to Services');
   expect(renderer.root.findByProps({ testID: 'orbi-services-heading' }).props.children).toBe('Services · Host A');
   expect(text()).toContain('Second (Other/repository): invalid_config');
   expect(text()).toContain(repair);
@@ -561,22 +561,22 @@ it('keeps a deferred catalog read pending instead of a failed or unauthorized re
   expect(text()).not.toContain('could not be read');
   // Pending evidence unlocks no repository action.
   expect(repositoryActions()).toHaveLength(0);
-  await press('View diagnostics');
+  await press('Show diagnostics');
   expect(text()).toContain('Repository link not yet confirmed: this host’s repository catalog has not been read yet, so no repository link is confirmed');
-  await press('Back to services');
+  await press('Back to Services');
   // Unmatched family: still not a confirmed absence.
   await press('Details for orbi-unclaimed');
   expect(note()).toBe(pendingCopy);
-  expect(text()).not.toContain('Not linked to a repository.');
-  await press('Back to services');
+  expect(text()).not.toContain('No repository linked. Issue and run details aren\'t available for this service.');
+  await press('Back to Services');
   // The read settles: the same view shows its supported result.
   await act(async () => { releaseCatalog(); });
   await waitFor(() => text().includes('Example/project'));
   await press('Details for Example/project');
-  expect(note()).toBe('Matches configured deployment Demo (Example/project) by unit name.');
-  await press('Back to services');
+  expect(note()).toBe('Repository: Example/project');
+  await press('Back to Services');
   await press('Details for orbi-unclaimed');
-  expect(note()).toBe('Not linked to a repository.');
+  expect(note()).toBe('No repository linked. Issue and run details aren\'t available for this service.');
   expect(host.readControl).not.toHaveBeenCalled();
 });
 

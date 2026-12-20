@@ -1,0 +1,198 @@
+import { useState, type ReactNode } from 'react';
+import type { PluginClientContext, PluginHostProps } from '@getpaseo/plugin/client';
+import { useRpc } from '@getpaseo/plugin/client';
+import { Text, View } from 'react-native';
+import type { DeploymentCatalog, Observation } from '../shared/common';
+import { servicesInventory, type InventoryGroup, type ServiceInventory } from '../shared/services';
+import { ServiceDetails } from './service-details';
+import { Section, StatusBadge } from './ui';
+import { isFailed, serviceHealth } from './copy';
+import { claimOf, readingEvidence, statusWord, useObservationQuery } from './observation';
+import { ActionButton } from './action-button';
+import { authorizedEntry, displayNames, type CatalogEvidence } from './repository-catalog';
+import { formatLocalTime } from './time';
+
+// Host-first Overview. It reads one host-scoped services.inventory({}) snapshot
+// and never resolves a repository: an association carries a deployment id only
+// when the server already validated a unique exact unit-name prefix, and the
+// client still requires that deployment to be available in the current catalog.
+
+export function useHostServicesQuery(options: { hostId: string; connected: boolean; foreground: boolean }) {
+  const read = useRpc(servicesInventory);
+  return useObservationQuery<ServiceInventory>({
+    hostId: options.hostId, deploymentId: 'host', selector: 'services.inventory',
+    connected: options.connected, foreground: options.foreground,
+    // Inventory diagnostics belong to the latest attempt, even when the rows are retained.
+    retainData: (previous, unavailable) => ({ ...previous, problems: unavailable.problems }),
+    read: async (): Promise<Observation<ServiceInventory>> => {
+      const data = await read({});
+      const observedAt = data.observedAt ?? new Date().toISOString();
+      // Only a check that actually produced host evidence may be retained as a
+      // success. 'off' is a startup permission answer and 'unavailable' is a
+      // denied or failed read; neither may later read as this host's last
+      // successful observation.
+      const succeeded = readingEvidence(data.state);
+      return {
+        state: data.state === 'partial' ? 'partial' : data.state === 'unavailable' ? 'unavailable' : 'available',
+        observedAt, lastSuccessfulAt: succeeded ? observedAt : null,
+        data, problems: [],
+      };
+    },
+  });
+}
+
+// One compact attention summary for the Work surface, computed from the same
+// evidence the detailed rows use. A denied, off or failed check publishes no
+// count at all; a partial check counts only observed groups.
+export function serviceAttention(inventory: ServiceInventory | null | undefined) {
+  if (!inventory || !readingEvidence(inventory.state)) return null;
+  return {
+    failed: inventory.groups.filter(group => group.units.some(isFailed)).length,
+    total: inventory.groups.length,
+    partial: inventory.state === 'partial',
+  };
+}
+
+// Configured deployments that this host check actually observed through a
+// unique authorized association. Discovery alone never appears here. A check
+// that produced no evidence ('off', denied/unavailable) returns null so a
+// deployment row never claims "not observed" from a check that failed.
+export function observedDeploymentIds(inventory: ServiceInventory | null | undefined): string[] | null {
+  if (!inventory || !readingEvidence(inventory.state)) return null;
+  return [...new Set(inventory.groups.filter(group => group.association === 'matched' && group.deploymentId !== null).map(group => group.deploymentId!))];
+}
+
+// One row per observed group. There is no disclosure, chevron or hidden
+// inventory: the row names the group, its verified repository (or unlinked
+// display name), the readable worker/scheduler facts and the first failed slot
+// without a tap. Raw unit data stays on the diagnostic view, never on a row.
+function ServiceRow({ group, health, name, theme, entries, openScreen, showUnlinked, lastSeen, onDetails }: {
+  group: InventoryGroup; health: ReturnType<typeof serviceHealth>; name: string; theme: PluginHostProps['theme'];
+  entries: DeploymentCatalog['entries'] | null; openScreen: PluginClientContext['openScreen'];
+  showUnlinked: boolean;
+  // Set only when the whole snapshot is retained after a failed refresh or a
+  // disconnect. It lives on the row so the retained facts never read as current
+  // once the header has scrolled away.
+  lastSeen: string | null;
+  onDetails: () => void;
+}) {
+  const text = { color: theme.colors.foreground };
+  const secondary = { ...text, fontSize: 12 };
+  const { failure, summary, badge } = health;
+  const entry = authorizedEntry(group, entries);
+  return <View testID={`orbi-family-${group.label}`} style={{ gap: 8, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 10, backgroundColor: theme.colors.surface1 }}>
+    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+      <Text style={{ ...text, fontSize: 16, fontWeight: '600', flexGrow: 1 }}>{name}</Text>
+      <StatusBadge theme={theme} {...badge} />
+    </View>
+    <Text style={secondary}>{failure ?? summary}</Text>
+    <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
+      {lastSeen !== null && <Text testID={`orbi-last-seen-${group.label}`} style={secondary}>{`Last seen ${formatLocalTime(lastSeen)}`}</Text>}
+      {showUnlinked && !entry && <Text style={secondary}>Unlinked</Text>}
+      <ActionButton label="Details" accessibilityName={`Details for ${name}`} theme={theme} onPress={onDetails} />
+      {entry !== null && <ActionButton label="View repository" accessibilityName={`View repository ${entry.label}`} theme={theme}
+        onPress={() => openScreen({ screenId: 'issues', params: { deploymentId: entry.id } })} />}
+    </View>
+  </View>;
+}
+
+// The Services screen owns the observed host inventory list. It is scoped to the
+// selected host, shows every observed group failures first, and hands one group
+// at a time to the diagnostic view; it reads nothing else.
+export function HostServices({ hostId, hostLabel, theme, compact, connected, foreground, entries, catalogUnconfigured, catalogEvidence, openScreen, query, selected, onSelect, onBack, repositoryBlock }: {
+  hostId: string; hostLabel: string; theme: PluginHostProps['theme']; compact: boolean;
+  connected: boolean; foreground: boolean;
+  entries: DeploymentCatalog['entries'] | null; catalogUnconfigured: boolean;
+  // The one shared repository block (setup notice and guide) belongs to the list,
+  // immediately above the rows, so host identity and service status lead.
+  repositoryBlock?: ReactNode;
+  // The shell's explicit repository-catalog evidence for this host: a match may
+  // only be stated as absent, unavailable or confirmed from a settled read.
+  catalogEvidence: CatalogEvidence;
+  openScreen: PluginClientContext['openScreen'];
+  query: ReturnType<typeof useHostServicesQuery>;
+  // One selected family label; the list survives Back without a remount.
+  selected: string | null;
+  onSelect: (label: string) => void;
+  onBack: () => void;
+}) {
+  const text = { color: theme.colors.foreground };
+  const [setupExpanded, setSetupExpanded] = useState(false);
+  const observation = query.observation;
+  const data = observation?.data ?? null;
+  // The claim decides what this reading may say and publish; the sentences, word
+  // mapping, testIDs and problem rendering below stay exactly as they were.
+  const claim = claimOf(observation, { connected, foreground });
+  const families = data?.groups ?? [];
+  const names = displayNames(families, entries);
+  const stale = claim.stale;
+  if (selected !== null) {
+    const group = families.find(candidate => candidate.label === selected) ?? null;
+    return <ServiceDetails key={selected} hostId={hostId} hostLabel={hostLabel} theme={theme} group={group}
+      name={group === null ? null : names.get(group.label)!} entries={entries} openScreen={openScreen} onBack={onBack}
+      lastSeen={stale ? observation!.lastSuccessfulAt : null} catalogEvidence={catalogEvidence} />;
+  }
+  const rows = families.map(group => ({ group, health: serviceHealth(group) }));
+  rows.sort((a, b) => a.health.rank - b.health.rank || (a.group.label < b.group.label ? -1 : a.group.label > b.group.label ? 1 : 0));
+  const attention = rows.filter(row => row.health.failure !== null).length;
+  const off = claim.state === 'off';
+  // A confirmed unconfigured catalog explains the missing repository detail once
+  // on the Services screen instead of repeating a badge on every row. 'off' shows
+  // no service rows at all, so the explanation belongs to the rows this state shows.
+  const unconfigured = catalogUnconfigured && !off;
+  // A first read that already failed is a settled 'unavailable', not progress,
+  // and only fresh evidence may publish a count: off/loading, unavailable, stale
+  // and offline are undecided, not empty.
+  const state = claim.state;
+  const current = claim.count;
+  const absence = claim.absence;
+  const inventoryProblems = (data?.problems ?? []).map(problem => `${problem.source}: ${problem.code}`);
+  const transportProblems = observation?.problems.map(problem => `${problem.source}: ${problem.code}`) ?? [];
+  const problems = [...inventoryProblems, ...transportProblems].join('; ');
+  const limited = (data?.problems ?? []).some(problem => ['malformed_record', 'read_limit', 'row_limit'].includes(problem.code));
+  const failed = (data?.problems ?? []).some(problem => ['process_failed', 'process_timeout', 'process_limit'].includes(problem.code));
+  // Retained rows keep their last observed facts, labelled per row; no count or
+  // absence claim survives a failed refresh or disconnect.
+  const lastSeen = stale ? observation!.lastSuccessfulAt : null;
+  // A payload that answered 'unavailable' and a first read that failed both mean
+  // the same settled fact. A disconnected host owns its own 'Offline' line
+  // instead of repeating this sentence; paused background reads keep it, so the
+  // sentence every state shows stays exactly as it was before the claim.
+  const unavailable = claim.state === 'unavailable'
+    && (claim.payload !== null || (connected && claim.envelope !== null));
+  const copies = [
+    absence && families.length === 0 ? 'No Orbi units found.' : '',
+    current && claim.payload === 'partial' && families.length === 0 ? 'Partial · no units confirmed; units may be missing.' : '',
+    current && claim.payload === 'partial' && families.length > 0 ? 'Partial · units may be missing.' : '',
+    unavailable ? 'Unavailable · current activity unknown.' : '',
+    claim.reading ? 'Reading services…' : '',
+    stale ? `Last success: ${formatLocalTime(observation!.lastSuccessfulAt!)}` : '',
+    failed ? 'Read failed · check systemd/DBus access.' : '',
+    limited ? 'Read limited · units may be missing.' : '',
+  ].filter(Boolean);
+  const panel = { gap: compact ? 8 : 12 };
+  return <View testID="orbi-host-services" style={panel}>
+    <Section theme={theme} title={`Services · ${hostLabel}`} headingID="orbi-services-heading" claim={claim} observedAt={null}
+      status={off ? 'Service check off · activity unknown' : stale ? 'Stale · current activity unknown' : `Services: ${statusWord(state, connected)}`}
+      refreshName="Refresh services" refreshing={query.refreshing} refreshDisabled={!query.canRefresh}
+      onRefresh={off ? undefined : () => { void query.refresh(); }}>
+      {current && families.length > 0 && <Text testID="orbi-attention-count" style={text}>{`${attention} of ${families.length} ${claim.payload === 'partial' ? 'observed ' : ''}groups ${attention === 1 ? 'needs' : 'need'} attention`}</Text>}
+    </Section>
+    {!connected && <Text style={text}>Offline · current activity unknown</Text>}
+    {connected && !foreground && <Text style={text}>The app is in the background. Host service reads are paused.</Text>}
+    {!!problems && <Text accessibilityRole="alert" style={text}>{problems}</Text>}
+    {off && <View style={{ gap: 8 }}>
+      <ActionButton label={setupExpanded ? 'Hide service access setup' : 'Set up service access'} accessibilityName="Set up service access"
+        expanded={setupExpanded} theme={theme} onPress={() => setSetupExpanded(value => !value)} />
+      {setupExpanded && <View accessibilityLabel="Service access setup" style={{ gap: 8 }}>
+        <Text style={text}>Host service inventory is not enabled on this host. The operator can opt in with PASEO_ORBI_HOST_INVENTORY=1 at plugin startup and explicitly authorize a reload.</Text>
+        <Text style={text}>Connected clients on this host can then see Orbi unit names. No other host is read. Refresh cannot enable access or reload this plugin.</Text>
+      </View>}
+    </View>}
+    {copies.map(copy => <Text key={copy} style={text}>{copy}</Text>)}
+    {repositoryBlock}
+    {rows.map(({ group, health }) => <ServiceRow health={health} key={`${hostId}:${group.label}`} group={group} name={names.get(group.label)!}
+      theme={theme} entries={entries} openScreen={openScreen} showUnlinked={!unconfigured && catalogEvidence === 'confirmed'} lastSeen={lastSeen}
+      onDetails={() => onSelect(group.label)} />)}
+  </View>;
+}

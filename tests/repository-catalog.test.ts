@@ -7,7 +7,7 @@ import { associationOf } from '../client/repository-catalog';
 // The repository association is classified once: both user-visible sentences
 // belong to that classification. The expected copy below is the copy the
 // Services and Service details screens show today (asserted unchanged by
-// tests/host-overview.test.tsx); it must never be re-derived from the
+// tests/services.test.tsx); it must never be re-derived from the
 // implementation.
 const demo: DeploymentCatalog['entries'][number] = {
   id: 'demo', label: 'Demo', repo: 'Example/project', adapter: 'orbi-0.7.41-release',
@@ -18,7 +18,7 @@ const family = (association: InventoryGroup['association'], deploymentId: string
 
 const matched = {
   classification: 'matched',
-  note: 'Matches configured deployment Demo (Example/project) by unit name.',
+  note: 'Repository: Example/project',
   detail: 'Matches configured deployment Demo (Example/project) by unit name. Unit origin is not verified; this association is display-only.',
 } as const;
 const matchedUnavailable = {
@@ -33,18 +33,18 @@ const ambiguous = {
 } as const;
 const unlinked = {
   classification: 'unmatched',
-  note: 'Not linked to a repository.',
-  detail: 'Discovered on this host only; no configured deployment claims this unit name, so repository detail is unavailable. Discovery is not authority.',
+  note: 'No repository linked. Issue and run details aren\'t available for this service.',
+  detail: 'Discovered on this host only; no configured deployment claims this unit name, so repository detail is unavailable.',
 } as const;
 const unconfirmed = {
   classification: 'unconfirmed',
   note: 'Repository link not confirmed: this host’s repository catalog could not be read.',
-  detail: 'This host’s repository catalog could not be read, so no repository link is confirmed. Discovery is not authority.',
+  detail: 'This host’s repository catalog could not be read, so no repository link is confirmed.',
 } as const;
 const pending = {
   classification: 'pending',
   note: 'Repository link not yet confirmed: this host’s repository catalog has not been read yet.',
-  detail: 'Repository link not yet confirmed: this host’s repository catalog has not been read yet, so no repository link is confirmed. Discovery is not authority.',
+  detail: 'Repository link not yet confirmed: this host’s repository catalog has not been read yet, so no repository link is confirmed.',
 } as const;
 const evidence = ['pending', 'unavailable', 'confirmed'] as const;
 
@@ -91,7 +91,7 @@ const read = (path: string) => readFileSync(path, 'utf8');
 const occurrences = (source: string, needle: string) => source.split(needle).length - 1;
 
 describe('the repository association has one owner', () => {
-  const overview = read('client/host-overview.tsx');
+  const overview = read('client/services.tsx') + read('client/service-details.tsx');
   const owner = read('client/repository-catalog.ts');
 
   it('keeps exactly one reference to group.association in the Services module, as the observed-deployment filter', () => {
@@ -102,18 +102,18 @@ describe('the repository association has one owner', () => {
   });
   it('keeps no local copy of the naming helpers or of the association copy', () => {
     for (const helper of ['shortName', 'authorizedEntry', 'displayNames']) {
-      expect(overview, `client/host-overview.tsx: no local ${helper}`).not.toMatch(new RegExp(`(?:function|const)\\s+${helper}\\b`));
+      expect(overview, `client/services.tsx: no local ${helper}`).not.toMatch(new RegExp(`(?:function|const)\\s+${helper}\\b`));
       expect(owner, `client/repository-catalog.ts: owns ${helper}`).toMatch(new RegExp(`(?:function|const)\\s+${helper}\\b`));
     }
     for (const helper of ['associationOf', 'authorizedEntry', 'displayNames']) {
-      expect(overview, `client/host-overview.tsx: imports ${helper}`).toMatch(new RegExp(`import \\{[^}]*\\b${helper}\\b`));
+      expect(overview, `client/services.tsx: imports ${helper}`).toMatch(new RegExp(`import \\{[^}]*\\b${helper}\\b`));
     }
     expect(overview).toContain("from './repository-catalog'");
     // Both sentences and the branch ladder live only in the owner.
     expect(overview).not.toContain('associationText');
     expect(overview).not.toContain('associationNote');
-    for (const sentence of ['Matches configured deployment', 'Not linked to a repository.', 'Repository link not confirmed']) {
-      expect(overview, `client/host-overview.tsx: no association copy`).not.toContain(sentence);
+    for (const sentence of ['Matches configured deployment', 'No repository linked.', 'Repository link not confirmed']) {
+      expect(overview, `client/services.tsx: no association copy`).not.toContain(sentence);
       expect(owner, `client/repository-catalog.ts: owns the association copy`).toContain(sentence);
     }
   });
