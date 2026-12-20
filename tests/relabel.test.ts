@@ -108,3 +108,10 @@ it('refuses retry when the comment scan is incomplete', async () => {
   expect(await f.change('retry')).toEqual({ ok: false, reason: 'failed' });
   expect(f.writes()).toEqual([]);
 });
+it('does not substitute the queue role when rechecking an override fails', async () => {
+  const f = setup(42, [], 'bot-queue');
+  expect(await f.get()).toEqual(['queue']);
+  vi.mocked(f.ports.orbi.run).mockResolvedValueOnce({ ok: false, problem: { source: 'orbi', code: 'process_failed' } });
+  expect(await f.change('queue')).toEqual({ ok: false, reason: 'failed' });
+  expect(f.writes()).toEqual([]);
+});

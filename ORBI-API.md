@@ -10,7 +10,7 @@ examples are anonymized as `orbi-project-01` … `orbi-project-08`.
 
 `deployments.list({manualRefresh?: boolean})` discovers up to 32 deployments from the [host inventory](docs/operator-guide.md#host-service-inventory). For each runner family the daemon reads `systemctl --user show <unit> -p WorkingDirectory -p Environment` (lowest loaded service instance, otherwise `@1`). It parses named properties, not positional values. Absolute `ORBI_CONFIG` wins over `WorkingDirectory/orbi.toml`. Only a validated single-repository deployment can be read by ID. Environment, configuration paths and CLI locations stay on the daemon. Local `<deploy_home>/.orbi/bin/orbi --version` supplies the retention profile once per home per discovery; failure yields `orbi-unknown` without disabling reads. Startup and manual refresh bypass the one-minute discovery interval.
 
-The plugin allows exactly these [public contracts](https://github.com/orbi-build/orbi/blob/69e9cfe84fe52429e25ea5ddb1d02b4646dc4a09/docs/public-contracts.mdx#machine-readable-output). `N` is a positive safe integer. Other commands below are host reference, **not** plugin permissions.
+The monitoring reader allows exactly these [public contracts](https://github.com/orbi-build/orbi/blob/69e9cfe84fe52429e25ea5ddb1d02b4646dc4a09/docs/public-contracts.mdx#machine-readable-output). `N` is a positive safe integer. Other commands below are host reference, **not** plugin permissions.
 
 | Invocation | Document | When a reader may request it |
 |---|---|---|
@@ -26,7 +26,7 @@ Use the discovered deployment binary and configuration [described in setup](docs
 
 ### Issue detail actions
 
-`issues.get({deploymentId, issue})` returns the permitted `actions` with the issue. `issues.relabel({deploymentId, issue, action})` takes only `queue`, `unqueue` or `retry`, never a repository, label or URL from the client. The daemon uses the discovered `labels.toml` roles and the matching repository’s effective `keys.dispatch_label.value` from `orbi config --json` (fallback: role `queue`). It reads the issue again without using cached labels before writing with the daemon user's `gh` credentials.
+`issues.get({deploymentId, issue})` returns the permitted `actions` with the issue. `issues.relabel({deploymentId, issue, action})` takes only `queue`, `unqueue` or `retry`, never a repository, label or URL from the client. The daemon uses the discovered `labels.toml` roles and the matching repository’s effective `keys.dispatch_label.value` from `orbi config --json` (fallback when unset: role `queue`). If the config read fails, the daemon does not guess the dispatch label or write. It reads the issue again without using cached labels before writing with the daemon user's `gh` credentials.
 
 | Action | Fresh precondition and effect |
 |---|---|
@@ -35,6 +35,17 @@ Use the discovered deployment binary and configuration [described in setup](docs
 | Retry | `blocked` present and a complete fresh report scan shows no outstanding stop question. Look up `repos/OWNER/REPO/pulls?state=open&head=OWNER:orbi/OWNER-REPO-issue-N` first. Remove `blocked`, then add `fix_needed` for an open PR, otherwise dispatch. |
 
 The only label writes are `gh api --method POST repos/R/issues/N/labels -f 'labels[]=NAME'` and `gh api --method DELETE repos/R/issues/N/labels/ENCODED_NAME`. The result is `{ok:true}` or `{ok:false, reason}`. A changed precondition returns `stale` without writing. Other reasons are `forbidden` (403 without a rate limit), `rate_limited` (a write pauses GitHub requests for 60 seconds), and `failed`. If the second Retry write fails, the result is `{ok:false, reason:'failed', partial:'blocked_removed'}`. Tap **Queue for Orbi** to finish. The server invalidates cached reads and the screen requests the issue again after each action.
+
+### Deployment jobs
+
+`deployments.list` includes configured `capacity` and `helperInstalled` for Service Details. `deployments.act({deploymentId, action})` accepts `start`, `stop`, `update`, or `slots` (only this last action requires `slots: 1..5`, integer). It returns `{jobId}` or `{refused}` (`busy`, `deployment_unavailable`, `helper_missing`, `disposed`). One job per deployment and two per host can run concurrently.
+
+The daemon resolves the ID through discovery and reads `plugins["kit@kit"][0].installPath` from `~/.claude/plugins/installed_plugins.json` before each job. It launches `python3 -B <installPath>/skills/orbi/scripts/orbi_control.py` without a shell in `repo_dir`, followed by exactly one of:
+
+- `start|stop|update --repo-dir <repo_dir> --config <config> --json`
+- `set <config> slots <N> --json`
+
+`jobs.list({deploymentId?})` returns newest first: `{id, deploymentId, action, state, status, reason, mutated, startedAt, endedAt}`. Times are ISO UTC; `endedAt` is null while `running`. Only exit 0 and matching JSON action/status yield `succeeded`: `started`/`already-running`, `stopped`, `updated`/`up_to_date`/`unchanged`, or `applied` for `set`. Otherwise `failed` carries a bounded error code and mutation flag from exit 1/2, `unknown_status`, `exit_<code>` or `timeout`. No helper text or paths cross RPC. Completion invalidates discovery and inventory. History is in memory only (50 jobs, 24 hours); see [operating limits](docs/operator-guide.md#deployment-jobs).
 
 ---
 

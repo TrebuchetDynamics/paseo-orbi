@@ -26,7 +26,7 @@ explains the limits of these observations.
 
 Monitoring is read-only: no timer or unit mutation invented by this plugin, no
 merge, unapproved Orbi command, Git or shell execution, and no raw logs, prompts or reasoning.
-Service controls are unavailable. Offline checks cover
+Service Details runs Start, Stop, Update and Slots through the installed Kit helper. Offline checks cover
 the tabs and issue detail; the Linux Electron qualification lane is implemented but has
 not been executed, iOS/Android are deferred, and live installation, installed
 qualification and the [phone Services and action review (#91)](https://github.com/TrebuchetDynamics/paseo-orbi/blob/main/docs/testing/qualification.md#phone-services-and-work-review-issue-91) remain unperformed.

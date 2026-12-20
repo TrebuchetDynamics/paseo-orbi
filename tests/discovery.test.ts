@@ -39,7 +39,7 @@ it('discovers both path sources, folds insights and never publishes private path
   const catalog = DeploymentCatalog.parse(repo.catalog());
   expect(catalog.state).toBe('configured');
   expect(catalog.entries).toHaveLength(3);
-  expect(catalog.entries[2]).toMatchObject({ id: 'paseo-orbi-d83d9f85', label: 'paseo-orbi', repo: 'TrebuchetDynamics/paseo-orbi', status: 'available', adapter: 'orbi-0.7.93', controls: null });
+  expect(catalog.entries[2]).toMatchObject({ id: 'paseo-orbi-d83d9f85', label: 'paseo-orbi', repo: 'TrebuchetDynamics/paseo-orbi', status: 'available', adapter: 'orbi-0.7.93', capacity: 1, helperInstalled: expect.any(Boolean) });
   expect(repo.resolve(catalog.entries[2].id)).toMatchObject({ workspaceShortcut: null, capacity: 1, keepFailedWorktrees: true });
   expect(Object.keys(repo.resolve(catalog.entries[2].id).labels).length).toBeGreaterThan(0);
   const inventory = ServiceInventory.parse(await repo.services());

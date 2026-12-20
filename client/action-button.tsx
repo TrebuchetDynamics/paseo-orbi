@@ -4,8 +4,8 @@ import { Pressable, Text, type ViewStyle } from 'react-native';
 
 // One theme-aware action for Work and Services. It looks like a control before
 // it is tapped: a visible label, a 44x44 minimum target, a filled primary, a
-// soft-filled/outlined secondary and a danger outline used only for an
-// operator-granted destructive action. State (selected, expanded, disabled,
+// soft-filled/outlined secondary and a danger outline used only for a
+// destructive action. State (selected, expanded, disabled,
 // busy) is announced and drawn; a disabled or busy button ignores the press so
 // one service action can never be submitted twice.
 

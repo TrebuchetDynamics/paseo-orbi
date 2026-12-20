@@ -192,7 +192,9 @@ export class GitHubReader {
     const { labels } = this.repository.resolve(id);
     let dispatch = labels.queue;
     if (this.ports.orbi) {
-      const setting = (await effectiveConfig(this.repository, this.ports.orbi, id).catch(() => null))?.keys.dispatch_label;
+      // Only a missing override permits the role fallback. A failed config
+      // read could otherwise silently queue under the wrong label.
+      const setting = (await effectiveConfig(this.repository, this.ports.orbi, id)).keys.dispatch_label;
       if (setting && 'value' in setting && typeof setting.value === 'string' && setting.value) dispatch = setting.value;
     }
     if (!dispatch || !validIssueLabel(dispatch) || dispatch === '.' || dispatch === '..') throw new GitHubError('invalid_response');
@@ -215,9 +217,11 @@ export class GitHubReader {
     }
   }
   async relabel(id: string, issue: number, action: RelabelAction): Promise<RelabelResult> {
-    const { repo } = this.repository.resolve(id);
+    let repo: string | undefined;
     let removed = false;
     try {
+      const deployment = this.repository.resolve(id);
+      repo = deployment.repo;
       const labels = await this.workflow(id);
       const raw = await this.readIssue(id, issue);
       let reports: ReportSelection | undefined;
@@ -232,7 +236,7 @@ export class GitHubReader {
       const write = (change: 'add' | 'remove', label: string) => {
         if (this.now() < this.blockedUntil) throw new GitHubError('rate_limited');
         if (!this.ports.changeLabel) throw new GitHubError('network_failed');
-        return this.ports.changeLabel(id, repo, issue, change, label);
+        return this.ports.changeLabel(id, deployment.repo, issue, change, label);
       };
       let target = labels.dispatch;
       if (action === 'retry') {
@@ -251,7 +255,7 @@ export class GitHubReader {
       if (error instanceof LabelError) return { ok: false, reason: error.reason };
       const code = this.code(error);
       return { ok: false, reason: code === 'auth_denied' ? 'forbidden' : code === 'rate_limited' ? code : 'failed' };
-    } finally { this.invalidate(id, repo, issue); }
+    } finally { if (repo) this.invalidate(id, repo, issue); }
   }
   async getIssue(id: string, issue: number): Promise<Observation<IssueDetail>> {
     const { repo, trustedPublisherLogins } = this.repository.resolve(id), key = `${id}:${repo}:${trustedPublisherLogins.join(',')}:issue:${issue}`;

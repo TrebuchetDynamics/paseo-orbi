@@ -14,8 +14,8 @@ import { attentionList } from './shared/attention';
 import { AttentionReader } from './server/attention';
 import { BlockersReader } from './server/blockers';
 import { servicesInventory } from './shared/services';
-import { servicesControl } from './shared/service-control';
-import { createServiceControl, executeControl } from './server/service-control';
+import { deploymentsAct, jobsList } from './shared/jobs';
+import { Jobs } from './server/jobs';
 import { workspaceShortcutStatus } from './shared/workspace-shortcut';
 
 export default function contribute(server: PluginServerContext) {
@@ -37,15 +37,12 @@ export default function contribute(server: PluginServerContext) {
   });
   server.handle(deploymentsConfig, async input => readDeploymentConfig(await repository, (await ports).orbi, input.deploymentId, input.manualRefresh));
   server.handle(servicesInventory, async input => config.services(input.manualRefresh));
-  const control = Promise.all([repository, ports]).then(([config, reads]) => createServiceControl({
-    repository: config, signal: lifetime.signal, actor: null,
-    port: {
-      now: () => new Date(),
-      run: (argv, timeoutMs) => executeControl(argv, timeoutMs),
-      show: async (deploymentId, slot) => reads.process(deploymentId, { kind: 'systemctl-show', slot, unit: 'service' }),
-    },
-  }));
-  server.handle(servicesControl, async input => (await control)(input));
+  const jobs = new Jobs(config);
+  server.handle(deploymentsAct, async input => {
+    await config.refresh(false);
+    return jobs.act(input);
+  });
+  server.handle(jobsList, async input => jobs.list(input.deploymentId));
   server.handle(workspaceShortcutStatus, async input => (await repository).ports.shortcut(input.deploymentId));
   server.handle(issuesList, async input => (await github).listIssues(input.deploymentId, input.page, input.state, input.label ?? null));
   server.handle(issuesGet, async input => (await github).getIssue(input.deploymentId, input.issue));
@@ -65,5 +62,5 @@ export default function contribute(server: PluginServerContext) {
   server.handle(fleetRead, async input => readFleet(await repository, await ports, input));
   server.handle(runsList, async input => (await runs).list(input));
   server.handle(runsRead, async input => (await runs).read(input));
-  return async () => { lifetime.abort(); await (await ports).dispose(); };
+  return async () => { lifetime.abort(); jobs.shutdown(); await (await ports).dispose(); };
 }

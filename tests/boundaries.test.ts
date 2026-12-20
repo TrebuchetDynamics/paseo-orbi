@@ -187,7 +187,7 @@ describe('package_and_registration boundaries', () => {
     const nodeImports: Record<string, string[]> = {
       'node:fs': ['constants'], 'node:fs/promises': ['lstat', 'realpath', 'stat', 'open', 'opendir', 'statfs'],
       'node:path': ['basename', 'dirname', 'resolve', 'isAbsolute', 'normalize', 'relative', 'sep'],
-      'node:child_process': ['spawn'], 'node:crypto': ['createHash'],
+      'node:os': ['homedir'], 'node:child_process': ['spawn'], 'node:crypto': ['createHash'],
     };
     const rpcNames: string[] = [];
     for (const file of modules) {
@@ -224,7 +224,7 @@ describe('package_and_registration boundaries', () => {
       }
       visit(source);
     }
-    expect(rpcNames.sort()).toEqual(['attention.list', 'blockers.list', 'blockers.read', 'deployments.config', 'deployments.list', 'fleet.read', 'github.account', 'issues.explain', 'issues.get', 'issues.list', 'issues.relabel', 'runs.list', 'runs.read', 'services.control', 'services.inventory', 'workspace.shortcut']);
+    expect(rpcNames.sort()).toEqual(['attention.list', 'blockers.list', 'blockers.read', 'deployments.act', 'deployments.config', 'deployments.list', 'fleet.read', 'github.account', 'issues.explain', 'issues.get', 'issues.list', 'issues.relabel', 'jobs.list', 'runs.list', 'runs.read', 'services.inventory', 'workspace.shortcut']);
     const port = read('server/read-ports.ts');
     expect([...port.matchAll(/command = '([^']+)'/g)].map(m => m[1]).sort()).toEqual(['gh', 'journalctl', 'systemctl']);
     expect(port.match(/'(?:POST|DELETE|PATCH|PUT)'/g)).toEqual(["'POST'", "'DELETE'"]);
@@ -250,29 +250,30 @@ describe('package_and_registration boundaries', () => {
     expect(read('shared/workspace-shortcut.ts')).not.toMatch(/directory|target:|readlink/);
   });
   it('keeps the service-control mutation boundary narrow and separate from reads', async () => {
-    const adapter = read('server/service-control.ts');
+    const adapter = read('server/jobs.ts');
     // One child-execution site, no shell, no inherited stdio, no retained output.
     expect([...adapter.matchAll(/\bspawn\s*\(/g)]).toHaveLength(1);
     expect(adapter).toContain('shell: false');
-    expect(adapter).toContain("stdio: ['ignore', 'ignore', 'ignore']");
+    expect(adapter).toContain("stdio: ['ignore', 'pipe', 'ignore']");
     expect(adapter).toContain('detached: true');
     expect(adapter).toContain("process.kill(-child.pid, 'SIGKILL')");
-    expect(adapter).toContain('MAX_CONTROL_CHILDREN = 2');
-    expect(adapter).toContain('CONTROL_TIMEOUT_MS = 10000');
-    // The adapter runs only the operator-bound argv: it never names a unit,
-    // builds a systemctl mutation or parses command output.
+    expect(adapter).toContain("spawn('python3', ['-B', script, ...args]");
+    expect(adapter).toContain("manifest?.plugins?.['kit@kit']?.[0]?.installPath");
+    expect(adapter).toContain("resolve(path, 'skills/orbi/scripts/orbi_control.py')");
+    expect(adapter).toContain("['set', configPath, 'slots', String(input.slots), '--json']");
+    expect(adapter).toContain("[input.action, '--repo-dir', repoDir, '--config', configPath, '--json']");
     expect(adapter).not.toMatch(/'systemctl'|'journalctl'|'--user'|shell:\s*true/);
-    expect(imports('server/service-control.ts').filter(name => name.startsWith('node:'))).toEqual(['node:child_process']);
-    // The request contract carries a deployment, a slot and an action only.
-    const { servicesControl } = await import('../shared/service-control');
-    expect(Object.keys((servicesControl.input as unknown as { shape: Record<string, unknown> }).shape).sort())
-      .toEqual(['action', 'deploymentId', 'slot']);
-    expect(read('server/config.ts')).toContain('controls: null');
+    const { deploymentsAct } = await import('../shared/jobs');
+    for (const action of ['start', 'stop', 'update', 'slots', 'restart', 'create', 'prune', 'set']) {
+      const input = { deploymentId: 'demo', action, ...(action === 'slots' ? { slots: 3 } : {}) };
+      expect(deploymentsAct.input.safeParse(input).success).toBe(['start', 'stop', 'update', 'slots'].includes(action));
+      expect(deploymentsAct.input.safeParse({ ...input, argv: ['other'] }).success).toBe(false);
+    }
     expect(read('index.server.ts')).not.toContain('process.env');
     expect(read('server/config.ts')).not.toContain('process.env');
     expect(read('server/read-ports.ts')).toContain("['--user', 'show', unit, '-p', 'WorkingDirectory', '-p', 'Environment']");
     // Raw systemctl mutation is never assembled anywhere: the lifecycle command is
-    // the operator's, not something this plugin invents.
+    // Kit's, not something this plugin invents.
     for (const file of modules) expect(read(file), file).not.toMatch(/'--user',\s*'(?:start|stop|restart|enable|disable)'/);
   });
 
@@ -304,7 +305,7 @@ describe('package_and_registration boundaries', () => {
     expect(read(port).match(/\bspawn\s*\(/g)).toHaveLength(1);
     expect(read(port)).toContain('spawn(command, args, { shell: false');
     for (const file of modules) {
-      if (file !== port && file !== 'server/service-control.ts') expect(imports(file), file).not.toContain('node:child_process');
+      if (file !== port && file !== 'server/jobs.ts') expect(imports(file), file).not.toContain('node:child_process');
     }
   });
 
@@ -314,7 +315,7 @@ describe('package_and_registration boundaries', () => {
       expect(source).not.toMatch(/\b(writeFile|appendFile|mkdir|unlink|rename|exec|execFile|spawnSync|execSync)\s*\(/);
       // Exactly two child-execution sites exist: bounded reads and the separate
       // bounded mutation adapter. No other module can start a process.
-      if (!['server/read-ports.ts', 'server/service-control.ts'].includes(file)) expect(source).not.toMatch(/\bspawn\s*\(/);
+      if (!['server/read-ports.ts', 'server/jobs.ts'].includes(file)) expect(source).not.toMatch(/\bspawn\s*\(/);
       expect(source).not.toMatch(/console\.(log|error|warn)|shell:\s*true/);
     }
     expect(read('shared/common.ts')).not.toMatch(/configPath|engineSourcePath|repoDir|deployHome|orbiCli|trustedPublisherLogins/);
