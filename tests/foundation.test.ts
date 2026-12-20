@@ -413,7 +413,7 @@ describe('package_and_registration', () => {
         expect(screenText()).not.toContain('Selected host:');
       }
       await act(async () => renderer.root.findByProps({ accessibilityLabel: 'Open Home' }).props.onPress());
-      expect(openScreen).toHaveBeenLastCalledWith({ screenId: 'fleet', params: { surface: 'work' } });
+      expect(openScreen).toHaveBeenLastCalledWith({ screenId: 'fleet', params: screen.id === 'fleet' ? { deploymentId: 'demo', surface: 'work' } : { surface: 'work' } });
     }
     const renderer = await render(client, React.createElement(sidebar[0].Component, { ...props, currentScreen: null, openScreen, openPopover: vi.fn() }));
     const rows = renderer.root.findAll(node => node.type === ('SidebarRow' as any));

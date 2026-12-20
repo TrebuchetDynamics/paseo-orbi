@@ -351,6 +351,22 @@ describe('Work first screen', () => {
     expect(client.getQueryData(['paseo-orbi', 'host-a', 'demo', `issues.list:${repo}:open:ai-ready:1`])).toBeUndefined();
   });
 
+  it('keeps the linked repository on both Services actions while the catalog loads', async () => {
+    host.readCatalog.mockImplementationOnce(() => new Promise(() => {}));
+    const { press, openScreen } = await render({ deploymentId: 'second' });
+    for (const label of ['View services', 'Open Services']) {
+      await press(label);
+      expect(openScreen).toHaveBeenLastCalledWith({ screenId: 'services', params: { deploymentId: 'second' } });
+    }
+  });
+
+  it('falls back on Home when the requested repository is no longer available', async () => {
+    const { renderer, press, openScreen } = await render({ deploymentId: 'removed' });
+    expect(text(renderer)).toContain('Repository: Demo (Example/project)');
+    await press('Open Issues');
+    expect(openScreen).toHaveBeenLastCalledWith({ screenId: 'issues', params: { deploymentId: 'demo' } });
+  });
+
   it('carries the Home repository through Issues and Services', async () => {
     host.readCatalog.mockResolvedValue(catalog([demo, second]));
     const { renderer, press, switchTo, openScreen } = await render();

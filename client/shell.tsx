@@ -93,9 +93,10 @@ export function Shell({ route, openScreen, ...props }: PluginScreenProps & {
   // Setup guide are suppressed there, and stay on every other screen.
   const serviceDetail = route === 'services' && selectedService !== null;
   const selectableEntries = catalog?.entries.filter(entry => entry.status === 'available') ?? [];
-  // Default only an unscoped route. Never apply a stale detail link to another repository.
+  // Home can fall back to the first available repository, but never retarget a stale detail link.
   const requested = props.params.deploymentId;
-  const selectedDeployment = requested === undefined ? selectableEntries[0] : selectableEntries.find(entry => entry.id === requested);
+  const selectedDeployment = selectableEntries.find(entry => entry.id === requested)
+    ?? (requested === undefined || route === 'fleet' ? selectableEntries[0] : undefined);
   const featureKey = `${props.host.id}:${selectedDeployment?.id}:${selectedDeployment?.repo}`;
   const requestedIssue = props.params.issue !== undefined && /^[1-9][0-9]*$/.test(props.params.issue) ? Number(props.params.issue) : null;
   // The association's repository evidence: only a settled read confirms or rules
@@ -183,7 +184,7 @@ export function Shell({ route, openScreen, ...props }: PluginScreenProps & {
       onBack={() => { restoreList.current = true; setSelectedService(null); }} />
       : route === 'fleet' ? <>
         <Work key={featureKey} {...props} selected={selectedDeployment ?? null} openScreen={openScreen} catalog={catalog ?? null} catalogEvidence={catalogEvidence}
-          connected={connected} foreground={foreground} query={inventory} />
+          connected={connected} foreground={foreground} query={inventory} onViewServices={() => openScreen(target('services'))} />
         {catalog?.state === 'configured' && <View testID="orbi-fleet">
           <ConfiguredRepositories key={`${props.host.id}:${props.params.deploymentId ?? ''}`} {...props} entries={catalog.entries} observedIds={observedIds}
             openScreen={openScreen} connected={connected} foreground={foreground} />

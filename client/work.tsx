@@ -84,6 +84,7 @@ function serviceHealthSummary(observation: Observation<ServiceInventory> | undef
 export function Work(props: PluginScreenProps & {
   openScreen: PluginClientContext['openScreen'];
   catalog: DeploymentCatalog | null;
+  onViewServices: () => void;
   selected: DeploymentCatalog['entries'][number] | null;
   catalogEvidence: CatalogEvidence;
   connected: boolean; foreground: boolean;
@@ -134,7 +135,7 @@ export function Work(props: PluginScreenProps & {
     <View testID="orbi-work-services" style={{ gap: 8 }}>
       <Text testID="orbi-work-health" style={text}>{summary}</Text>
       <ActionButton label="View services" accessibilityName="View services" testID="orbi-work-view-services"
-        theme={props.theme} onPress={() => props.openScreen({ screenId: 'services', params: selected ? { deploymentId: selected.id } : {} })} />
+        theme={props.theme} onPress={props.onViewServices} />
     </View>
     {selected === null ? blocked !== null && <Text testID="orbi-work-blocked" style={text}>{blocked}</Text> : <>
       <Text accessibilityRole="header" testID="orbi-work-issues-heading" style={text}>{issueHeading(browseState)}</Text>
