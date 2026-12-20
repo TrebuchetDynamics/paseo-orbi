@@ -10,6 +10,9 @@ import type { WorkspaceShortcutStatus } from '../shared/workspace-shortcut';
 import { issueBrowseStates, validIssueLabel, type IssueBrowseState } from '../shared/issues';
 import { WorkspaceShortcutInspector } from './workspace-shortcut';
 
+export class GithubAccountError extends Error {
+  constructor(readonly code: 'not_installed' | 'auth_denied') { super(code); }
+}
 export class ReadError extends Error {
   constructor(public readonly code: 'unsafe_path' | 'read_failed' | 'read_limit' | 'disposed' | 'process_failed' | 'process_timeout' | 'process_limit' | 'rate_limited') { super(code); }
 }
@@ -109,10 +112,13 @@ class ChildOperations {
     const env = options.orbi ? { PATH: process.env.PATH, HOME: process.env.HOME, ORBI_CONFIG: options.orbi.configPath }
       : options.fixedLocale ? { ...process.env, LC_ALL: 'C', LANG: 'C', SYSTEMD_COLORS: '0' } : process.env;
     return new Promise((resolveResult, reject) => {
+      const account = command === 'gh' && (args[1] === 'user' || args[1] === 'rate_limit');
+      const spawnError = (error: unknown) => account && (error as NodeJS.ErrnoException)?.code === 'ENOENT'
+        ? new GithubAccountError('not_installed') : new ReadError('process_failed');
       let child: ChildProcess;
       try { child = spawn(command, args, { shell: false, detached: true, stdio: ['ignore', 'pipe', 'pipe'], env, cwd: options.orbi?.deployHome }); }
-      catch { reject(new ReadError('process_failed')); return; }
-      let failure: ReadError | undefined;
+      catch (error) { reject(spawnError(error)); return; }
+      let failure: Error | undefined;
       let length = 0;
       const output: Buffer[] = [], stderr: Buffer[] = [];
       const stop = (code: ReadError['code']) => {
@@ -131,7 +137,11 @@ class ChildOperations {
           if (failure) reject(failure);
           else {
             const text = Buffer.concat(output).toString('utf8');
-            const problem = options.orbi && orbiFailure(Buffer.concat(stderr).toString('utf8'));
+            const diagnosticText = Buffer.concat(stderr).toString('utf8');
+            if (account && code !== 0 && (code === 4 || /gh auth login|HTTP(?:\/[\d.]+)? 401\b/i.test(diagnosticText) || /^HTTP(?:\/[\d.]+)? 401\b/.test(text))) {
+              reject(new GithubAccountError('auth_denied')); return;
+            }
+            const problem = options.orbi && orbiFailure(diagnosticText);
             if (problem) { reject(new ReadError(problem)); return; }
             const diagnostic = options.orbi && args[0] === 'config' && policyExit(code, text);
             // gh exits nonzero for HTTP errors, but --include still supplies the
@@ -142,12 +152,12 @@ class ChildOperations {
         });
       });
       this.children.set(child, () => { stop('disposed'); return done; });
-      child.once('error', () => { failure = new ReadError('process_failed'); });
+      child.once('error', error => { failure ??= spawnError(error); });
       const collect = (stdout: boolean) => (chunk: Buffer) => {
         length += chunk.length;
         if (length > 1024 * 1024) stop('read_limit');
         else if (stdout && !failure) output.push(chunk);
-        else if (options.orbi && !failure) stderr.push(chunk);
+        else if ((options.orbi || account) && !failure) stderr.push(chunk);
       };
       child.stdout!.on('data', collect(true)); child.stderr!.on('data', collect(false));
     });
@@ -329,6 +339,11 @@ export class ReadPorts {
         '-H', 'Accept: application/vnd.github+json', '-H', 'X-GitHub-Api-Version: 2022-11-28', endpoint];
     } else throw new ReadError('unsafe_path');
     return this.operations.run(command, args, timeoutMs, { includeHttpError: operation.kind === 'gh-api-get' });
+  }
+  async githubAccount(endpoint: 'user' | 'rate_limit'): Promise<string> {
+    this.assertActive();
+    if (endpoint !== 'user' && endpoint !== 'rate_limit') throw new ReadError('unsafe_path');
+    return this.operations.run('gh', ['api', endpoint], 10000);
   }
   // Dedicated host-scoped inventory port: two fixed systemctl argv forms only.
   // It never resolves a deployment/config entry, so a name match can never

@@ -35,6 +35,7 @@ import { deploymentsList } from '../shared/common';
 import { deploymentsConfig, fleetRead } from '../shared/fleet';
 import { runsList, runsRead } from '../shared/runs';
 import { blockersList, blockersRead, waitGuidance } from '../shared/blockers';
+import { githubAccount } from '../shared/github-account';
 import { servicesInventory } from '../shared/services';
 import { servicesControl } from '../shared/service-control';
 import { workspaceShortcutStatus } from '../shared/workspace-shortcut';
@@ -533,7 +534,7 @@ describe('github_boundary_and_backoff', () => {
     const f = await fixture(); cleanups.push(f.cleanup); vi.stubEnv('PASEO_ORBI_CONFIG', f.authorization);
     const handlers = new Map<unknown, (input: any) => Promise<unknown>>();
     cleanups.push(contribute({ handle: (contract: unknown, handler: (input: any) => Promise<unknown>) => { handlers.set(contract, handler); } } as unknown as PluginServerContext));
-    expect([...handlers.keys()]).toEqual([attentionList, blockersList, blockersRead, deploymentsList, deploymentsConfig, servicesInventory, servicesControl, workspaceShortcutStatus, issuesList, issuesGet, issuesExplain, fleetRead, runsList, runsRead]);
+    expect([...handlers.keys()]).toEqual([githubAccount, attentionList, blockersList, blockersRead, deploymentsList, deploymentsConfig, servicesInventory, servicesControl, workspaceShortcutStatus, issuesList, issuesGet, issuesExplain, fleetRead, runsList, runsRead]);
     const process = vi.spyOn(ReadPorts.prototype, 'process').mockImplementation(async (_id, op) => response(op.kind === 'gh-api-get' && op.resource === 'issues' ? [rest.issue] : []));
     const result = issuesList.output.parse(await handlers.get(issuesList)!({ deploymentId: 'demo', page: 1 }));
     expect(result.data?.records[0].state).toBe('Blocked');

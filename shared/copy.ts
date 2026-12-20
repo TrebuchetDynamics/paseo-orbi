@@ -1,3 +1,4 @@
+import type { GithubAccount } from './github-account';
 import type { ReportSelection } from './issues';
 
 function lookup(table: Record<string, string>, code: string): string {
@@ -106,4 +107,16 @@ export const statusWord = (state: keyof typeof statusWords, reach = true) => rea
 export function freshnessText(claim: { state: keyof typeof statusWords; reach: boolean }, observedAt: string | null): string {
   const word = statusWord(claim.state, claim.reach);
   return observedAt ? `${word} · Updated ${observedAt}` : word;
+}
+
+export const refreshGithubText = 'Refresh GitHub';
+
+export function githubAccountText(account: GithubAccount, host: string) {
+  if (account.state === 'connected') return `GitHub: ${account.login}`;
+  if (account.state === 'logged_out') return `GitHub isn't connected on ${host}. Run gh auth login on that computer.`;
+  return account.reason === 'not_installed' ? `GitHub CLI (gh) isn't installed on ${host}.` : `GitHub account unavailable on ${host}.`;
+}
+
+export function githubBudgetText(name: 'REST' | 'GraphQL', remaining: number, limit: number, reset: string | null) {
+  return `${name} ${remaining.toLocaleString('en-US')} of ${limit.toLocaleString('en-US')}${reset ? `, resets ${reset}` : ''}`;
 }
