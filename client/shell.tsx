@@ -14,21 +14,18 @@ import { Runs } from './runs';
 import { Blockers } from './blockers';
 import { Work } from './work';
 
-// Screen ids stay stable: fleet/issues/runs/blockers keep every existing link
-// working, and services is the host-scoped service screen. The persistent
-// navigation offers Work, Services and Runs; Issues stays reachable from issue
-// rows and run links, and both Issues and Blockers keep their route ids for
-// deep links.
+// Runs and Blockers remain deep-link destinations with no selected tab.
 export const routes = ['fleet', 'services', 'issues', 'runs', 'blockers'] as const;
-export const navigation = ['fleet', 'services', 'runs'] as const;
-export const routeTitle = (route: string) => route === 'fleet' ? 'Work' : route[0].toUpperCase() + route.slice(1);
+export const navigation = ['fleet', 'issues', 'services'] as const;
+export const routeTitle = (route: string) => route === 'fleet' ? 'Home' : route[0].toUpperCase() + route.slice(1);
 const title = routeTitle;
 // An explicit Work navigation carries this param so the unconfigured landing
 // default can never override a deliberate Work choice.
 export const workSurface = 'work';
 
 export function Sidebar({ currentScreen, openScreen }: PluginSidebarItemProps) {
-  return <SidebarRow icon="LayoutDashboard" label="Orbi" active={routes.some(route => currentScreen?.screenId === route)} onPress={() => openScreen({ screenId: 'fleet' })} />;
+  const deploymentId = currentScreen?.params.deploymentId;
+  return <SidebarRow icon="LayoutDashboard" label="Orbi" active={routes.some(route => currentScreen?.screenId === route)} onPress={() => openScreen({ screenId: 'fleet', params: deploymentId ? { deploymentId } : undefined })} />;
 }
 function ConfiguredRepositories(props: React.ComponentProps<typeof Fleet>) {
   const [expanded, setExpanded] = useState(Boolean(props.params.deploymentId));
@@ -95,16 +92,12 @@ export function Shell({ route, openScreen, ...props }: PluginScreenProps & {
   // The service details view owns its own facts: the shared repository notice and
   // Setup guide are suppressed there, and stay on every other screen.
   const serviceDetail = route === 'services' && selectedService !== null;
-  const selectedDeployment = catalog?.entries.find(entry => entry.id === props.params.deploymentId && entry.status === 'available');
-  // Only a currently available entry, or a valid deployment deep link, is
-  // selectable: where the catalog offers no selection the fallback selector is
-  // an impossible prompt and the shared panel above already names the state.
   const selectableEntries = catalog?.entries.filter(entry => entry.status === 'available') ?? [];
-  const selectionPossible = selectableEntries.length > 0 || selectedDeployment !== undefined;
+  // Home can fall back to the first available repository, but never retarget a stale detail link.
+  const requested = props.params.deploymentId;
+  const selectedDeployment = selectableEntries.find(entry => entry.id === requested)
+    ?? (requested === undefined || route === 'fleet' ? selectableEntries[0] : undefined);
   const featureKey = `${props.host.id}:${selectedDeployment?.id}:${selectedDeployment?.repo}`;
-  // Work remounts on a host or catalog-identity change, so a repository choice
-  // never survives into another host or a reassigned catalog entry.
-  const workKey = `${props.host.id}:${catalog?.entries.map(entry => `${entry.id}:${entry.repo}:${entry.status}`).join(',') ?? ''}`;
   const requestedIssue = props.params.issue !== undefined && /^[1-9][0-9]*$/.test(props.params.issue) ? Number(props.params.issue) : null;
   // The association's repository evidence: only a settled read confirms or rules
   // out a link. Until then it is pending, so an in-flight catalog is never shown
@@ -116,7 +109,8 @@ export function Shell({ route, openScreen, ...props }: PluginScreenProps & {
   // names it for the operator.
   const catalogClaim = claimOf(query.observation, { connected, foreground });
   const catalogWord = statusWord(catalogClaim.state, connected);
-  const deploymentParams: Record<string, string> = selectedDeployment ? { deploymentId: selectedDeployment.id } : {};
+  const deploymentId = connected && catalogEvidence === 'pending' ? requested : selectedDeployment?.id;
+  const deploymentParams: Record<string, string> = deploymentId ? { deploymentId } : {};
   const catalogProblems = query.observation?.problems ?? [];
   const target = (next: string) => next === 'fleet'
     ? { screenId: 'fleet', params: { ...deploymentParams, surface: workSurface } }
@@ -175,6 +169,11 @@ export function Shell({ route, openScreen, ...props }: PluginScreenProps & {
       {navigation.map(next => <ActionButton key={next} label={title(next)} accessibilityName={`Open ${title(next)}`} selected={route === next}
         theme={props.theme} onPress={() => openScreen(target(next))} />)}
     </View>
+    {selectableEntries.length > 1 && <View testID="orbi-repositories" style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+      {selectableEntries.map(entry => <ActionButton key={entry.id} label={`${entry.label} (${entry.repo})`}
+        accessibilityName={`Select ${entry.label}`} selected={entry.id === selectedDeployment?.id} theme={props.theme}
+        onPress={() => openScreen({ screenId: route, params: { deploymentId: entry.id } })} />)}
+    </View>}
     {!servicesList && repositoryBlock}
     {route === 'services' ? <HostServices
       hostId={props.host.id} hostLabel={props.host.label} connected={connected} foreground={foreground}
@@ -184,29 +183,19 @@ export function Shell({ route, openScreen, ...props }: PluginScreenProps & {
       onSelect={label => setSelectedService(label)}
       onBack={() => { restoreList.current = true; setSelectedService(null); }} />
       : route === 'fleet' ? <>
-        <Work key={workKey} {...props} openScreen={openScreen} catalog={catalog ?? null} catalogEvidence={catalogEvidence}
-          connected={connected} foreground={foreground} query={inventory} />
+        <Work key={featureKey} {...props} selected={selectedDeployment ?? null} openScreen={openScreen} catalog={catalog ?? null} catalogEvidence={catalogEvidence}
+          connected={connected} foreground={foreground} query={inventory} onViewServices={() => openScreen(target('services'))} />
         {catalog?.state === 'configured' && <View testID="orbi-fleet">
           <ConfiguredRepositories key={`${props.host.id}:${props.params.deploymentId ?? ''}`} {...props} entries={catalog.entries} observedIds={observedIds}
             openScreen={openScreen} connected={connected} foreground={foreground} />
         </View>}
-      </> : !selectionPossible ? null : <>
-        <View testID={`orbi-${route}`} style={{ gap: 12 }}>
-          {/* A selection names the repository this screen shows; the list stays only
-              while another available repository can be switched to. */}
-          <Text style={text}>{selectedDeployment
-            ? `${title(route)} · ${selectedDeployment.label} (${selectedDeployment.repo})`
-            : `${title(route)} — select a repository to browse`}</Text>
-          {(!selectedDeployment || selectableEntries.length > 1) && selectableEntries.map(entry => <ActionButton key={entry.id}
-            label={`${entry.label} (${entry.repo})`} accessibilityName={`Select ${entry.label}`}
-            selected={entry.id === selectedDeployment?.id} theme={props.theme}
-            onPress={() => openScreen({ screenId: route, params: { deploymentId: entry.id } })} />)}
-          {selectedDeployment && (route === 'issues'
+      </> : selectedDeployment && <View testID={`orbi-${route}`} style={{ gap: 12 }}>
+          <Text style={text}>{`${title(route)} · ${selectedDeployment.label} (${selectedDeployment.repo})`}</Text>
+          {route === 'issues'
             ? <Issues key={`${featureKey}:${requestedIssue ?? ''}`} deploymentId={selectedDeployment.id} repo={selectedDeployment.repo} hostId={props.host.id} connected={connected} foreground={foreground} theme={props.theme} openScreen={openScreen} initialIssue={requestedIssue} />
             : route === 'runs' ? <Runs key={`${featureKey}:${props.params.issue ?? ''}:${props.params.runId ?? ''}`} repo={selectedDeployment.repo} deploymentId={selectedDeployment.id} hostId={props.host.id} connected={connected} foreground={foreground} theme={props.theme} params={props.params} />
             : route === 'blockers' ? <Blockers key={featureKey} repo={selectedDeployment.repo} deploymentId={selectedDeployment.id} hostId={props.host.id} connected={connected} foreground={foreground} theme={props.theme} openScreen={openScreen} />
-            : null)}
-        </View>
-      </>}
+            : null}
+        </View>}
   </ScrollView>;
 }

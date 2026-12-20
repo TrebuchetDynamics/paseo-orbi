@@ -995,8 +995,8 @@ describe('host states and authority', () => {
     expect(host.readFleet.mock.calls.map(([input]) => input.deploymentId)).toEqual(['demo']);
     await press('Show details for Second');
     expect(host.readFleet.mock.calls.map(([input]) => input.deploymentId)).toEqual(['demo', 'second']);
-    await press('Open Runs');
-    expect(openScreen).toHaveBeenCalledWith({ screenId: 'runs', params: { deploymentId: 'demo' } });
+    await press('Open Issues');
+    expect(openScreen).toHaveBeenCalledWith({ screenId: 'issues', params: { deploymentId: 'demo' } });
     expect(renderer.root.findByProps({ accessibilityLabel: 'Configured repositories' }).props.accessibilityState.expanded).toBe(true);
     await press('Configured repositories');
     expect(renderer.root.findByProps({ accessibilityLabel: 'Configured repositories' }).props.accessibilityState.expanded).toBe(false);

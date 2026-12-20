@@ -140,9 +140,9 @@ it('four_views_read_only_journey', async () => {
   // Mounting the detail is not an operator request: no shortcut inspection is made.
   expect(text()).toContain('Workspace shortcut: Not inspected');
   expect(host.readShortcut).not.toHaveBeenCalled();
-  // Persistent Work / Services / Runs navigation, then the configured Work
+  // Persistent Home / Issues / Services navigation, then the configured Work
   // surface. Host inventory is not opted in here, so no service row exists.
-  expect(text().startsWith('Work\nServices\nRuns\n')).toBe(true);
+  expect(text().startsWith('Home\nIssues\nServices\n')).toBe(true);
   expect(host.readInventory).toHaveBeenCalledTimes(1);
   // The persistent navigation already names the surface: no duplicate inner title.
   expect(text()).not.toContain('Work · Host A');
@@ -320,9 +320,9 @@ it('services_screen_shows_off_without_a_feature_read_or_enabling_action', async 
   expect(text()).toContain('PASEO_ORBI_HOST_INVENTORY=1');
   expect(text()).toContain('Refresh cannot enable access');
   expect(text()).not.toContain('View repository');
-  // Work / Services / Runs navigation stays available; Services is selected.
+  // Home / Issues / Services navigation stays available; Services is selected.
   expect(renderer.root.findByProps({ accessibilityLabel: 'Open Services' }).props.accessibilityState).toMatchObject({ selected: true });
-  expect(renderer.root.findByProps({ accessibilityLabel: 'Open Work' }).props.accessibilityState).toMatchObject({ selected: false });
+  expect(renderer.root.findByProps({ accessibilityLabel: 'Open Home' }).props.accessibilityState).toMatchObject({ selected: false });
   // No repository, GitHub or process read: only the opted-out inventory answer.
   expect(host.readInventory).toHaveBeenCalledTimes(1);
   expect(host.readFleet).not.toHaveBeenCalled();

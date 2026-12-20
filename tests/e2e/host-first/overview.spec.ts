@@ -247,7 +247,7 @@ test(titles[8], async ({ page, lease }) => {
   const host = lease.hosts[0];
   await setScenario(host, 'available'); await configureHost(host, 'available');
   await openWork(page, host);
-  await expect(page.getByTestId('plugin-surface-title')).toHaveText('Work');
+  await expect(page.getByTestId('plugin-surface-title')).toHaveText('Home');
   await expect(page.getByText(/host-a synthetic issue 42/).first()).toBeVisible();
   await expect(page.getByTestId('orbi-label-chip').first()).toBeVisible();
   // The service inventory is not embedded in Work: one readable health line and
@@ -267,16 +267,14 @@ test(titles[8], async ({ page, lease }) => {
     await expect(page.getByText('Repositories aren’t linked. Link repositories to see GitHub issues.', { exact: true })).toHaveCount(1);
     await expect(page.getByTestId('orbi-host-services')).toBeVisible();
     // Explicit Work navigation is preserved and still shows the single notice.
-    await openNav(page, 'Work');
-    await expect(page.getByTestId('plugin-surface-title')).toHaveText('Work');
+    await openNav(page, 'Home');
+    await expect(page.getByTestId('plugin-surface-title')).toHaveText('Home');
     await expect(page.getByTestId('orbi-work')).toBeVisible();
     await expect(page.getByText('Repositories aren’t linked. Link repositories to see GitHub issues.', { exact: true })).toHaveCount(1);
     await expect(page.getByTestId('orbi-work-issues')).toHaveCount(0);
-    // Runs shows its own one instruction with the one Setup guide: no
-    // GitHub-issues boilerplate and no selection prompt that cannot be satisfied.
-    await openNav(page, 'Runs');
-    await expect(page.getByText('Link a repository to see its runs.', { exact: true })).toHaveCount(1);
-    await expect(page.getByText('Repositories aren’t linked. Link repositories to see GitHub issues.', { exact: true })).toHaveCount(0);
+    // Issues has the same single setup notice and no impossible selector.
+    await openNav(page, 'Issues');
+    await expect(page.getByText('Repositories aren’t linked. Link repositories to see GitHub issues.', { exact: true })).toHaveCount(1);
     await expect(page.getByText(/select a repository to browse/)).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Select Demo', exact: true })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Setup guide', exact: true })).toHaveCount(1);
