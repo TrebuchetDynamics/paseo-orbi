@@ -8,7 +8,7 @@ import { assertState, cli, configure, menu, navigate, refresh, select, state } f
 // because they share the disposable profile, hosts and plugin lifecycle.
 test.describe.configure({ mode: 'serial' });
 const views = ['fleet', 'issues', 'runs', 'blockers'] as const;
-const detailControl = { fleet: 'Active work for Demo', issues: 'Inspect issue 42', runs: 'Inspect run 42 84360d31', blockers: 'Inspect blocker 43' } as const;
+const detailControl = { fleet: 'Active work for Demo', issues: /^#42 /, runs: 'Inspect run 42 84360d31', blockers: 'Inspect blocker 43' } as const;
 
 // The native app imports no URL: appearance is changed through the real settings UI.
 async function nativeTheme(page: Page, mode: 'light' | 'dark') {
@@ -96,8 +96,8 @@ test('[native] deployment detail, keyboard activation and nested scrolling stay 
     await navigate(page, view); await select(page, view);
     const control = page.getByRole('button', { name: detailControl[view], exact: true });
     await control.focus(); await page.keyboard.press('Enter');
-    await expect(page.getByText(view === 'fleet' ? /Page 1\./ : view === 'issues' ? /Dependencies: no open blockers observed/ : view === 'runs' ? /Detail evidence — loaded only on selection/ : /Artifact metadata only/).first()).toBeVisible({ timeout: 30000 });
-    const end = page.getByTestId(`orbi-${view === 'fleet' ? 'issues' : view}`).getByRole('button', { name: 'Refresh', exact: true }).last();
+    await expect(page.getByText(view === 'fleet' ? /^Page 1$/ : view === 'issues' ? /Dependencies: no open blockers observed/ : view === 'runs' ? /Detail evidence — loaded only on selection/ : /Artifact metadata only/).first()).toBeVisible({ timeout: 30000 });
+    const end = page.getByTestId(`orbi-${view === 'fleet' ? 'issues' : view}`).getByRole('button', { name: view === 'issues' ? 'Refresh selected issue' : view === 'fleet' ? 'Refresh issue page' : 'Refresh', exact: true }).last();
     await end.scrollIntoViewIfNeeded(); await expect(end).toBeInViewport();
     await capture(page, lease, { id: `${TARGET_ID}-${view}-detail-light`, view, theme: 'light', scenario: 'detail', tool, supplemental: true });
     // No control may request a mutation from this read-only surface.

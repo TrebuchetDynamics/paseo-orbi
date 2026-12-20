@@ -1,15 +1,18 @@
+import { ActionButton } from './action-button';
+import { LabeledInput, Row, Section } from './ui';
+import { labelText } from '../shared/copy';
 import { useState } from 'react';
 import { useIssueExplanation } from './issue-explanation';
-import { Pressable, Text, TextInput, View } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
 import { useRpc, type PluginClientContext, type PluginScreenProps } from '@getpaseo/plugin/client';
-import { issuesList, issuesGet, issueStates, issueBrowseStates, issueBrowseStateTitle, issueLabelShortcuts, validIssueLabel, type IssueBrowseState, type IssueDetail, type IssuePage } from '../shared/issues';
+import { issuesList, issuesGet, issueBrowseStates, issueBrowseStateTitle, issueLabelShortcuts, validIssueLabel, type IssueBrowseState, type IssueDetail, type IssuePage } from '../shared/issues';
 import { waitGuidance } from '../shared/blockers';
-import { ObservationView, useObservationQuery } from './observation';
+import { claimOf, ObservationView, repairGuidance, statusWord, useObservationQuery } from './observation';
 import { GitHubEvidenceLink } from './github-evidence-link';
 import { LabelChips } from './label-chip';
 import { formatLocalTime } from './time';
 
-type Props = { deploymentId: string; hostId: string; repo: string; connected: boolean; foreground: boolean; theme: PluginScreenProps['theme']; openScreen: PluginClientContext['openScreen'];
+type Props = { deploymentLabel: string; deploymentId: string; hostId: string; repo: string; connected: boolean; foreground: boolean; theme: PluginScreenProps['theme']; openScreen: PluginClientContext['openScreen'];
   // Work's Inspect action opens this screen with one exact issue already selected.
   initialIssue?: number | null };
 function Detail({ data, ...props }: Props & { data: IssueDetail }) {
@@ -46,87 +49,98 @@ function Detail({ data, ...props }: Props & { data: IssueDetail }) {
   </View>;
 }
 export function Issues(props: Props) {
-  const [page, setPage] = useState(1);
-  // Server-side browse filters: a new state or exact label starts a new page 1
-  // and discards the previous selection instead of reinterpreting one page.
-  const [browseState, setBrowseState] = useState<IssueBrowseState>('open');
-  const [label, setLabel] = useState<string | null>(null);
-  const [labelText, setLabelText] = useState('');
-  const [selected, select] = useState<number | null>(props.initialIssue ?? null);
-  const [issueText, setIssueText] = useState('');
-  const read = useRpc(issuesList);
-  const readDetail = useRpc(issuesGet);
-  const applyFilter = (nextState: IssueBrowseState, nextLabel: string | null) => {
-    setBrowseState(nextState); setLabel(nextLabel); setPage(1); select(null);
-  };
-  const query = useObservationQuery<IssuePage>({ ...props, selector: `issues.list:${props.repo}:${browseState}:${label ?? ''}:${page}`,
-    read: () => read({ deploymentId: props.deploymentId, page, state: browseState, ...(label === null ? {} : { label }) }) });
-  const explanation = useIssueExplanation(props, selected);
-  const detail = useObservationQuery<IssueDetail>({ ...props, connected: props.connected && selected !== null, selector: `issues.get:${props.repo}:${selected ?? 'none'}`,
-    read: () => readDetail({ deploymentId: props.deploymentId, issue: selected! }) });
-  const text = { color: props.theme.colors.foreground };
-  const lookup = /^[1-9][0-9]*$/.test(issueText) && Number.isSafeInteger(Number(issueText));
-  const labelApplicable = validIssueLabel(labelText);
-  // One shared detail observation, placed beside its row only while that exact number is
-  // on the observed page. Any other number stays an independent by-number result next to
-  // the field, so a loading or unavailable list never hides it.
-  const listed = selected !== null && query.observation?.data?.records.some(record => record.number === selected) === true;
-  const panel = selected === null ? null : <View>
-    <Text style={text}>Issue #{selected} — {listed ? 'selected row; detail below.' : 'detail read by number; not a browse-page membership claim.'}</Text>
-    <ObservationView connected={props.connected} foreground={props.foreground} {...detail} refresh={() => { void explanation.refresh(); return detail.refresh(); }} theme={props.theme} refreshLabel="Refresh selected issue" repair>{data => <Detail data={data} {...props} />}</ObservationView>
+  const issue = props.initialIssue ?? null;
+  const explanation = useIssueExplanation(props, issue);
+  const read = useRpc(issuesGet);
+  const detail = useObservationQuery<IssueDetail>({ ...props, connected: props.connected && issue !== null, selector: `issues.get:${props.repo}:${issue}`,
+    read: () => read({ deploymentId: props.deploymentId, issue: issue! }) });
+  if (issue === null) return <IssueList {...props} />;
+  return <View>
+    <Text style={{ color: props.theme.colors.foreground }}>Issue #{issue}</Text>
+    <ObservationView connected={props.connected} foreground={props.foreground} {...detail} refresh={() => { void explanation.refresh(); return detail.refresh(); }} theme={props.theme} refreshLabel="Refresh selected issue" repair>{data => <>
+      <Text style={{ color: props.theme.colors.foreground }}>{data.issue.title}</Text>
+      <GitHubEvidenceLink key={issue} repo={props.repo} kind="issues" number={issue} url={data.issue.url} theme={props.theme} />
+      <Detail data={data} {...props} />
+    </>}</ObservationView>
     {explanation.section}
   </View>;
-  return <View>
-    <Text style={text}>Ready candidate does not promise pickup. Dependency status is unknown until an issue is selected. Labels are evidence, not execution instructions.</Text>
-    <TextInput accessibilityLabel="Issue number to inspect" value={issueText} onChangeText={setIssueText} keyboardType="number-pad" style={{ ...text, borderColor: props.theme.colors.foreground, borderWidth: 1 }} />
-    <Pressable accessibilityRole="button" accessibilityLabel="Inspect issue by number" disabled={!lookup} onPress={() => { if (lookup) select(Number(issueText)); }}><Text style={text}>Inspect issue</Text></Pressable>
-    {!listed && panel}
-    <View testID="orbi-issue-filters" style={{ gap: 8 }}>
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-        {issueBrowseStates.map(next => <Pressable key={next} accessibilityRole="button" accessibilityLabel={`Browse ${next} issues`} accessibilityState={{ selected: browseState === next }}
-          style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 8, borderWidth: browseState === next ? 2 : 1, borderColor: props.theme.colors.foreground }}
-          onPress={() => applyFilter(next, label)}><Text style={text}>{issueBrowseStateTitle(next)}</Text></Pressable>)}
-      </View>
-      <Text style={text}>Filter: {browseState} issues; label: {label ?? 'all labels'}.</Text>
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-        {[null, ...issueLabelShortcuts].map(next => <Pressable key={next ?? 'all'} accessibilityRole="button" accessibilityLabel={next === null ? 'All labels' : `Filter by label ${next}`}
-          accessibilityState={{ selected: label === next }} style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 8, borderWidth: label === next ? 2 : 1, borderColor: props.theme.colors.foreground }}
-          onPress={() => { setLabelText(next ?? ''); applyFilter(browseState, next); }}><Text style={text}>{next ?? 'All labels'}</Text></Pressable>)}
-      </View>
-      <TextInput accessibilityLabel="Exact label filter" value={labelText} onChangeText={setLabelText} style={{ ...text, borderColor: props.theme.colors.foreground, borderWidth: 1 }} />
-      <Pressable accessibilityRole="button" accessibilityLabel="Apply label filter" disabled={!labelApplicable}
-        style={{ minHeight: 44, justifyContent: 'center' }} onPress={() => { if (labelApplicable) applyFilter(browseState, labelText); }}>
-        <Text style={text}>Apply label filter</Text>
-      </Pressable>
-      {labelText.length > 0 && !labelApplicable && <Text style={text}>A label filter is 1-100 printable characters and cannot contain commas.</Text>}
+}
+
+function stage(badge: string | null, state: string) {
+  if (!badge?.startsWith('ai-') || badge === 'ai-planning' || badge === 'ai-paused') return state;
+  return labelText(badge === 'ai-ready' ? 'queue' : badge.slice(3).replaceAll('-', '_'));
+}
+
+function IssueList(props: Props) {
+  const { theme, deploymentId } = props;
+  const [page, setPage] = useState(1);
+  const [browseState, setBrowseState] = useState<IssueBrowseState>('open');
+  const [label, setLabel] = useState<string | null>(null);
+  const [menu, setMenu] = useState<'state' | 'label' | 'other' | null>(null);
+  const [draft, setDraft] = useState('');
+  const [issueText, setIssueText] = useState('');
+  const read = useRpc(issuesList);
+  const query = useObservationQuery<IssuePage>({ ...props, selector: `issues.list:${props.repo}:${browseState}:${label ?? ''}:${page}`,
+    read: () => read({ deploymentId, page, state: browseState, ...(label === null ? {} : { label }) }) });
+  const applyFilter = (state: IssueBrowseState, next: string | null) => {
+    setBrowseState(state); setLabel(next); setPage(1); setMenu(null);
+  };
+  const open = (issue: number) => props.openScreen({ screenId: 'issues', params: { deploymentId, issue: String(issue) } });
+  const lookup = /^[1-9][0-9]*$/.test(issueText) && Number.isSafeInteger(Number(issueText));
+  const validDraft = validIssueLabel(draft);
+  const observation = query.observation;
+  const data = observation?.data;
+  const claim = claimOf(observation, props);
+  const limit = data?.hasNextPage && page === 10;
+  const status = statusWord(claim.state, props.connected);
+  const text = { color: theme.colors.foreground };
+  const line = { flexDirection: 'row', gap: 8 } as const;
+  const stateTitle = (state: IssueBrowseState) => state === 'all' ? 'All' : issueBrowseStateTitle(state);
+  return <Section title={`Issues · ${props.deploymentLabel} (${props.repo})`} theme={theme} claim={claim} observedAt={observation?.observedAt ?? null}
+    status={limit && status === 'Current' ? 'Limit' : status} refreshName="Refresh issue page" refreshing={query.refreshing}
+    refreshDisabled={!query.canRefresh} onRefresh={() => { void query.refresh(); }}>
+    <View style={line}>
+      <View style={{ flex: 1 }}><LabeledInput theme={theme} label="Issue number" value={issueText} onChangeText={setIssueText} keyboardType="number-pad" /></View>
+      <ActionButton theme={theme} label="Open" accessibilityName="Open" disabled={!lookup} style={{ alignSelf: 'flex-end' }} onPress={() => open(Number(issueText))} />
     </View>
-    <ObservationView connected={props.connected} foreground={props.foreground} {...query} theme={props.theme} refreshLabel="Refresh issue page" repair>{data => <View>
-      <Text style={text}>{data.repo} — Page {data.page}. This displayed page is not the complete active scope.</Text>
-      {data.records.length === 0 && <Text style={text}>{data.hasNextPage
+    <View testID="orbi-issue-filters" style={line}>
+      <ActionButton theme={theme} label={`${stateTitle(browseState)} ▾`} accessibilityName={`State: ${stateTitle(browseState)}`} expanded={menu === 'state'} onPress={() => setMenu(menu === 'state' ? null : 'state')} />
+      <ActionButton theme={theme} label={`${label ?? 'All labels'} ▾`} accessibilityName={`Label: ${label ?? 'All labels'}`} style={{ flexShrink: 1 }} expanded={menu === 'label'} onPress={() => setMenu(menu === 'label' ? null : 'label')} />
+    </View>
+    {menu === 'state' && <View style={{ ...line, flexWrap: 'wrap' }}>
+      {issueBrowseStates.map(next => <ActionButton key={next} theme={theme} label={stateTitle(next)} accessibilityName={`Browse ${next} issues`} selected={browseState === next} onPress={() => applyFilter(next, label)} />)}
+    </View>}
+    {menu === 'label' && <View style={{ ...line, flexWrap: 'wrap' }}>
+      {[null, ...issueLabelShortcuts].map(next => <ActionButton key={next ?? 'all'} theme={theme} label={next ?? 'All labels'} accessibilityName={next === null ? 'All labels' : `Filter by label ${next}`} selected={label === next} onPress={() => applyFilter(browseState, next)} />)}
+      <ActionButton theme={theme} label="Other label…" accessibilityName="Other label…" onPress={() => { setDraft(label ?? ''); setMenu('other'); }} />
+    </View>}
+    {menu === 'other' && <>
+      <LabeledInput theme={theme} label="Exact label filter" value={draft} onChangeText={setDraft} autoCapitalize="none" />
+      {draft && !validDraft ? <Text accessibilityRole="alert" style={text}>A label filter is 1-100 printable characters and cannot contain commas.</Text> : null}
+      <ActionButton theme={theme} label="Apply" accessibilityName="Apply label filter" disabled={!validDraft} onPress={() => applyFilter(browseState, draft)} />
+    </>}
+    {!!observation?.problems.length && <Text accessibilityRole="alert" style={text}>{observation.problems.map(p => `${p.source}: ${p.code}`).join('; ')}</Text>}
+    {[...new Set(observation?.problems.flatMap(({ code }) => repairGuidance[code] ?? []))].map(message => <Text key={message} style={text}>{message}</Text>)}
+    {data && <>
+      {!data.records.length && <Text style={text}>{data.hasNextPage
         ? 'No issues on this observed page. Pull-request entries are excluded; continue to the next page.'
         : 'No issues on this observed page.'}</Text>}
-      {issueStates.map(state => {
-        const records = data.records.map(issue => {
-          const observed = detail.observation?.data?.issue;
-          return observed?.number === issue.number && observed.updatedAt >= issue.updatedAt ? observed : issue;
-        }).filter(issue => issue.state === state);
-        return records.length ? <View key={state}><Text style={text}>{state}</Text>{records.map(issue => {
-          const isSelected = issue.number === selected;
-          return <View key={issue.number}><Pressable accessibilityRole="button" accessibilityLabel={`Inspect issue ${issue.number}`} accessibilityState={{ selected: isSelected }} onPress={() => select(issue.number)}>
-          <Text style={text}>#{issue.number} {issue.title} — {issue.badge ?? 'no lifecycle label'} ({issue.provenance})</Text>
-          <Text style={text}>{issue.url}; updated {formatLocalTime(issue.updatedAt)}; dependencies unknown</Text>
-          {issue.warning && <Text style={text}>Evidence warning: conflicting lifecycle labels.</Text>}
-          {isSelected && <Text style={text}>Selected; detail below this row.</Text>}
-        </Pressable>
-          <LabelChips labels={issue.labelDetails} />
-          <GitHubEvidenceLink key={JSON.stringify([props.hostId, props.deploymentId, props.repo, 'issues', issue.number])}
-            repo={props.repo} kind="issues" number={issue.number} url={issue.url} theme={props.theme} />
-          {isSelected && panel}
-        </View>; })}</View> : null;
-      })}
-      {data.hasNextPage && page === 10 && <Text style={text}>Safety page limit reached; historical scope is incomplete.</Text>}
-      <Pressable accessibilityRole="button" accessibilityLabel="Previous page" disabled={page === 1} onPress={() => { select(null); setPage(page - 1); }}><Text style={text}>Previous page</Text></Pressable>
-      <Pressable accessibilityRole="button" accessibilityLabel="Next page" disabled={!data.hasNextPage || page >= 10} onPress={() => { select(null); setPage(page + 1); }}><Text style={text}>Next page</Text></Pressable>
-    </View>}</ObservationView>
-  </View>;
+      {data.records.map(issue => <View key={issue.number} style={{ gap: 4 }}>
+        <Row theme={theme} title={`#${issue.number} ${issue.title}`} meta={`${stage(issue.badge, issue.state)} · ${updatedAge(issue.updatedAt)}`} onPress={() => open(issue.number)} />
+        <LabelChips labels={issue.labelDetails} />
+        {issue.warning && <Text style={text}>Evidence warning: conflicting lifecycle labels.</Text>}
+      </View>)}
+      <View style={{ ...line, alignItems: 'center', flexWrap: 'wrap' }}>
+        <ActionButton theme={theme} label="Previous" accessibilityName="Previous page" disabled={page === 1} onPress={() => setPage(page - 1)} />
+        <Text style={text}>Page {page}</Text>
+        <ActionButton theme={theme} label="Next" accessibilityName="Next page" disabled={!data.hasNextPage || page >= 10} onPress={() => setPage(page + 1)} />
+      </View>
+    </>}
+  </Section>;
+}
+
+function updatedAge(updatedAt: string, now = Date.now()) {
+  const minutes = Math.max(0, Math.floor((now - Date.parse(updatedAt)) / 60000));
+  if (!Number.isFinite(minutes)) return 'unknown';
+  return minutes < 1 ? 'just now' : minutes < 60 ? `${minutes}m ago` : minutes < 1440 ? `${Math.floor(minutes / 60)}h ago` : `${Math.floor(minutes / 1440)}d ago`;
 }

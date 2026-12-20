@@ -152,17 +152,25 @@ it('four_views_read_only_journey', async () => {
   await press('Open Issues'); expect(openScreen).toHaveBeenCalledWith({ screenId: 'issues', params: { deploymentId: 'demo' } });
   await act(async () => renderer.update(tree('issues'))); await settle();
   expect(text()).toContain('#42 Issue 42');
-  await press('Inspect issue 42'); expect(text()).toContain('Dependencies: no open blockers observed'); expect(text()).toContain('Reported run: 22222222; reports complete');
+  const openIssue = async (hostProps: PluginScreenProps, lookup = false) => {
+    const button = renderer.root.findByProps({ testID: 'orbi-issues' }).find(node => node.type === ('Pressable' as any) &&
+      (lookup ? node.props.accessibilityLabel === 'Open' : node.props.accessibilityLabel.startsWith('#42 ')));
+    await act(async () => button.props.onPress());
+    expect(openScreen).toHaveBeenLastCalledWith({ screenId: 'issues', params: { deploymentId: 'demo', issue: '42' } });
+    await act(async () => renderer.update(tree('issues', { ...hostProps, params: openScreen.mock.lastCall![0].params }))); await settle();
+  };
+  await openIssue(props); expect(text()).toContain('Dependencies: no open blockers observed'); expect(text()).toContain('Reported run: 22222222; reports complete');
   // Same deployment ID on another online host must remount local selection,
   // while a cancelled old-host detail cannot publish late into either generation.
   expect(host.readCatalog).toHaveBeenCalledTimes(2); // initial + the 30-second poll, no second owner on Issues
+  await act(async () => renderer.update(tree('issues'))); await settle();
   expect(renderer.root.findByProps({ accessibilityLabel: 'Next page' }).props.disabled).toBe(false);
-  await press('Next page'); expect(text()).toContain('Page 2.');
+  await press('Next page'); expect(text()).toContain('Page 2');
   // Issue 42 is not on this page; a by-number lookup keeps one local detail
   // observation that the host switch below must discard with the whole surface.
-  await act(async () => renderer.root.findByProps({ accessibilityLabel: 'Issue number to inspect' }).props.onChangeText('42'));
-  await press('Inspect issue by number');
-  expect(text()).toContain('Issue #42 — detail read by number; not a browse-page membership claim.');
+  await act(async () => renderer.root.findByProps({ accessibilityLabel: 'Issue number' }).props.onChangeText('42'));
+  await openIssue(props, true);
+  expect(text()).toContain('Issue #42');
   const oldDetail = query.getQueryData(['paseo-orbi', 'host-a', 'demo', 'issues.get:Example/project:42']);
   expect(oldDetail).toMatchObject({ data: { issue: { number: 42 }, reports: { selectedRunId: '22222222' } } });
   expect(text()).toContain('Dependencies: no open blockers observed');
@@ -174,17 +182,18 @@ it('four_views_read_only_journey', async () => {
   host.hosts.push({ serverId: 'host-b', label: 'Host A', status: 'online' });
   const otherHost = { ...props, host: { id: 'host-b', label: 'Host A' } } as PluginScreenProps;
   await act(async () => renderer.update(tree('issues', otherHost))); await settle();
-  expect(text()).toContain('Page 1.'); expect(text()).not.toContain('Page 2.'); expect(text()).not.toContain('Dependencies: no open blockers observed');
+  expect(text()).toContain('Page 1'); expect(text()).not.toContain('Page 2'); expect(text()).not.toContain('Dependencies: no open blockers observed');
   expect(host.readCatalog).toHaveBeenCalledTimes(3);
   await act(async () => { finishDetail(result); await pending; }); await settle();
   expect(text()).not.toContain('Dependencies: no open blockers observed');
   expect(query.getQueryData(['paseo-orbi', 'host-a', 'demo', 'issues.get:Example/project:42'])).toEqual(oldDetail);
   expect(query.getQueryData(['paseo-orbi', 'host-b', 'demo', 'issues.get:Example/project:42'])).toBeUndefined();
-  await press('Inspect issue 42'); expect(text()).toContain('Dependencies: no open blockers observed');
+  await openIssue(otherHost); expect(text()).toContain('Dependencies: no open blockers observed');
   await act(async () => renderer.update(tree('issues', { ...otherHost, params: { deploymentId: 'second' } }))); await settle();
   expect(text()).not.toContain('Dependencies: no open blockers observed');
   await act(async () => renderer.update(tree('issues', otherHost))); await settle();
-  await press('Inspect issue 42'); expect(text()).toContain('Dependencies: no open blockers observed');
+  await openIssue(otherHost); expect(text()).toContain('Dependencies: no open blockers observed');
+  await act(async () => renderer.update(tree('issues', otherHost))); await settle();
   // Catalog reassignment is a client seam, not a server startup reconfiguration.
   // Supply distinguishable B data at the typed transport seam with B pending.
   const aPage = query.getQueryData<any>(['paseo-orbi', 'host-b', 'demo', 'issues.list:Example/project:open::1']);
@@ -208,7 +217,7 @@ it('four_views_read_only_journey', async () => {
   expect(host.readIssues).toHaveBeenLastCalledWith(issuesList.input.parse({ deploymentId: 'demo', page: 1 }));
   await act(async () => finishRepositoryList(bPage)); await settle();
   expect(text()).toContain('Reassigned issue 42');
-  await press('Inspect issue 42');
+  await openIssue(otherHost);
   expect(host.readIssue).toHaveBeenCalledTimes(issueCalls + 1);
   expect(host.readIssue).toHaveBeenLastCalledWith(issuesGet.input.parse({ deploymentId: 'demo', issue: 42 }));
   expect(text()).not.toContain('Reported run: 22222222');

@@ -80,7 +80,7 @@ it('prioritizes operator action and occupied slots, then waiting, ready, five me
   host.readIssues.mockResolvedValue(observed({ records: [] }));
   await switchTo('host-a', detail.screenId, detail.params);
   expect(host.readIssue).toHaveBeenCalledWith({ deploymentId: 'demo', issue: 5 });
-  expect(text(renderer)).toContain('Issue #5 — detail read by number');
+  expect(text(renderer)).toContain('Issue #5\nUnavailable');
 });
 it('groups idle slots and uses plain label copy when a report is missing', async () => {
   host.readAttention.mockResolvedValue({ complete: true, records: [{ ...blocked, failure: null, label: 'ai-needs-detail', questionUrl: 'https://example.org' }], problems: [] });

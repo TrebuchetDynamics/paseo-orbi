@@ -559,10 +559,11 @@ const themedTexts = (renderer: ReactTestRenderer) => renderer.root.findAllByType
   for (let current: typeof node | null = node; current; current = current.parent) if (current.props?.testID === 'orbi-label-chip') return false;
   return true;
 });
-async function renderIssues() {
+const issueRoute = (issue: number) => ({ ...screenProps, params: { deploymentId: 'demo', issue: String(issue) } });
+async function renderIssues(initial = screenProps) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   let renderer!: ReactTestRenderer;
-  await act(async () => { renderer = create(<QueryClientProvider client={client}><Shell {...screenProps} /></QueryClientProvider>); });
+  await act(async () => { renderer = create(<QueryClientProvider client={client}><Shell {...initial} /></QueryClientProvider>); });
   const settle = async () => { await act(async () => { await vi.advanceTimersByTimeAsync(2); }); };
   await settle(); await settle();
   cleanups.push(async () => { await act(async () => renderer.unmount()); client.clear(); });
@@ -594,19 +595,15 @@ describe('Issues user journey', () => {
     const link = (kind: 'issue' | 'pull request', number: number, selectedRepo = repo) => links().find(node => node.props.accessibilityLabel === `Open ${selectedRepo} ${kind} ${number} on GitHub`)!;
     const rpcCounts = () => [host.readCatalog.mock.calls.length, host.readIssues.mock.calls.length, host.readIssue.mock.calls.length, f.process.mock.calls.length];
     expect(host.openExternalUrl).not.toHaveBeenCalled();
+    await rerender(issueRoute(4));
     const issueLink = link('issue', 4);
     expect(issueLink).toBeDefined();
     expect(issueLink.props.accessibilityRole).toBe('link');
     expect(issueLink.findByType('Text' as any).props.style.color).toBe('#eee');
-    // The host link is a sibling, never inside the inspect press target.
-    const inspect = renderer.root.findByProps({ accessibilityLabel: 'Inspect issue 4' });
-    expect(inspect.findAll(node => node.type === ('ExternalLink' as any))).toHaveLength(0);
     const beforeOpen = rpcCounts();
     await act(async () => issueLink.props.onPress());
     expect(host.openExternalUrl).toHaveBeenLastCalledWith(`https://github.com/${repo}/issues/4`);
     expect(rpcCounts()).toEqual(beforeOpen);
-    expect(JSON.stringify(renderer.toJSON())).not.toContain('PR identity:');
-    await act(async () => inspect.props.onPress()); await settle(); await settle();
     expect(host.readIssue).toHaveBeenLastCalledWith({ deploymentId: 'demo', issue: 4 });
     const prLink = link('pull request', 42);
     expect(prLink).toBeDefined();
@@ -617,20 +614,18 @@ describe('Issues user journey', () => {
     expect(rpcCounts()).toEqual(beforePr);
     expect(JSON.stringify(renderer.toJSON())).toContain('(scene)');
     expect(JSON.stringify(renderer.toJSON())).toContain('Merge evidence: ');
+    await rerender(screenProps);
     await act(async () => renderer.root.findByProps({ accessibilityLabel: 'Next page' }).props.onPress()); await settle(); await settle();
     expect(host.readIssues).toHaveBeenLastCalledWith({ deploymentId: 'demo', page: 2, state: 'open' });
     expect(link('pull request', 42)).toBeUndefined();
     expect(host.openExternalUrl).toHaveBeenCalledTimes(2);
     await act(async () => renderer.root.findByProps({ accessibilityLabel: 'Previous page' }).props.onPress()); await settle(); await settle();
     expect(host.readIssues).toHaveBeenCalledWith({ deploymentId: 'demo', page: 1, state: 'open' });
-    await act(async () => renderer.root.findByProps({ accessibilityLabel: 'Inspect issue 4' }).props.onPress()); await settle(); await settle();
-
-    const listKey = (hostId = 'host-a', id = 'demo', selectedRepo = repo) => ['paseo-orbi', hostId, id, `issues.list:${selectedRepo}:open::1`];
-    const detailKey = ['paseo-orbi', 'host-a', 'demo', `issues.get:${repo}:4`];
-    const page = issuesList.output.parse(client.getQueryData(listKey()));
-    const detail = issuesGet.output.parse(client.getQueryData(detailKey));
-    const setPage = async (url: string, hostId = 'host-a', selectedRepo = repo, id = 'demo') => {
-      await act(async () => { client.setQueryData(listKey(hostId, id, selectedRepo), issuesList.output.parse({ ...page, data: { ...page.data!, repo: selectedRepo, records: [{ ...page.data!.records[0], url }] } })); });
+    const detailKey = (hostId = 'host-a', selectedRepo = repo) => ['paseo-orbi', hostId, 'demo', `issues.get:${selectedRepo}:1`];
+    await rerender(issueRoute(1));
+    const detail = issuesGet.output.parse(client.getQueryData(detailKey()));
+    const setIssue = async (url: string, hostId = 'host-a', selectedRepo = repo) => {
+      await act(async () => { client.setQueryData(detailKey(hostId, selectedRepo), issuesGet.output.parse({ ...detail, data: { ...detail.data!, issue: { ...detail.data!.issue, url }, reports: { ...detail.data!.reports, prIdentity: { status: 'missing' } } } })); });
       await settle();
     };
     // Both issue URLs and available PR identities must be exact canonical destinations.
@@ -642,29 +637,24 @@ describe('Issues user journey', () => {
       `http://github.com/${repo}/${kind}/${number}`, `https://github.com:443/${repo}/${kind}/${number}`,
       `https://github.com.evil/${repo}/${kind}/${number}`, 'javascript:alert(1)', '', 'not a URL',
     ];
-    // Remove the detail override when checking list destinations.
-    await act(async () => renderer.root.findByProps({ accessibilityLabel: 'Next page' }).props.onPress()); await settle(); await settle();
-    await act(async () => renderer.root.findByProps({ accessibilityLabel: 'Previous page' }).props.onPress()); await settle(); await settle();
     for (const url of invalidUrls('issues', 1)) {
-      await setPage(url);
+      await setIssue(url);
       expect(links()).toHaveLength(0);
-      expect(JSON.stringify(renderer.toJSON())).toContain('Inspect issue 1');
+      expect(JSON.stringify(renderer.toJSON())).toContain('Issue #');
     }
-    await setPage(`https://github.com/${repo}/issues/1`);
-    await act(async () => { client.setQueryData(listKey(), { ...client.getQueryData<object>(listKey()), state: 'stale' }); }); await settle();
+    await setIssue(`https://github.com/${repo}/issues/1`);
+    await act(async () => { client.setQueryData(detailKey(), { ...client.getQueryData<object>(detailKey()), state: 'stale' }); }); await settle();
     expect(link('issue', 1)).toBeDefined(); // retained evidence still belongs to selected repo
     expect(JSON.stringify(renderer.toJSON())).toContain('Stale');
     expect(host.openExternalUrl).toHaveBeenCalledTimes(2);
-    await act(async () => renderer.root.findByProps({ accessibilityLabel: 'Inspect issue 1' }).props.onPress()); await settle(); await settle();
-    const currentDetailKey = ['paseo-orbi', 'host-a', 'demo', `issues.get:${repo}:1`];
     for (const url of invalidUrls('pull', 42)) {
-      await act(async () => { client.setQueryData(currentDetailKey, issuesGet.output.parse({ ...detail, data: { ...detail.data!, reports: { ...detail.data!.reports, prIdentity: { status: 'available', number: 42, url, source: 'scene', runId: run } } } })); });
+      await act(async () => { client.setQueryData(detailKey(), issuesGet.output.parse({ ...detail, data: { ...detail.data!, reports: { ...detail.data!.reports, prIdentity: { status: 'available', number: 42, url, source: 'scene', runId: run } } } })); });
       await settle();
       expect(link('pull request', 42)).toBeUndefined();
       expect(JSON.stringify(renderer.toJSON())).toContain('PR identity: ');
     }
     for (const status of ['missing', 'invalid', 'conflict'] as const) {
-      await act(async () => { client.setQueryData(currentDetailKey, issuesGet.output.parse({ ...detail, data: { ...detail.data!, reports: { ...detail.data!.reports, prIdentity: { status } } } })); });
+      await act(async () => { client.setQueryData(detailKey(), issuesGet.output.parse({ ...detail, data: { ...detail.data!, reports: { ...detail.data!.reports, prIdentity: { status } } } })); });
       await settle();
       expect(link('pull request', 42)).toBeUndefined();
       expect(JSON.stringify(renderer.toJSON())).toContain(status);
@@ -687,20 +677,21 @@ describe('Issues user journey', () => {
       await settle();
     };
     const oldControl = link('issue', 1);
+    host.readIssue.mockResolvedValue({ ...detail, data: null, state: 'unavailable', lastSuccessfulAt: null });
     await setCatalog('Other/project');
-    await setPage(`https://github.com/${repo}/issues/1`, 'host-a', 'Other/project');
-    expect(JSON.stringify(renderer.toJSON())).toContain('Inspect issue 1');
+    await setIssue(`https://github.com/${repo}/issues/1`, 'host-a', 'Other/project');
+    expect(JSON.stringify(renderer.toJSON())).toContain('Issue #');
     expect(links()).toHaveLength(0); // foreign evidence cannot navigate a different selected repo
     expect(JSON.stringify(renderer.toJSON())).not.toContain(safeMessage);
     for (const invalidRepo of ['owner/..', 'owner/.', 'owner/name/extra', 'owner%2fname/repo', 'owner/repo\n', '/repo', 'owner/', '-owner/repo', 'é/repo']) {
-      await setCatalog(invalidRepo); await setPage(`https://github.com/${invalidRepo}/issues/1`, 'host-a', invalidRepo);
-      expect(JSON.stringify(renderer.toJSON())).toContain('Inspect issue 1');
+      await setCatalog(invalidRepo); await setIssue(`https://github.com/${invalidRepo}/issues/1`, 'host-a', invalidRepo);
+      expect(JSON.stringify(renderer.toJSON())).toContain('Issue #');
       expect(links()).toHaveLength(0);
     }
     await setCatalog(repo, 'invalid_config');
     expect(links()).toHaveLength(0);
     await setCatalog(repo);
-    await setPage(`https://github.com/${repo}/issues/1`);
+    await setIssue(`https://github.com/${repo}/issues/1`);
     expect(link('issue', 1)).not.toBe(oldControl);
     expect(JSON.stringify(renderer.toJSON())).not.toContain(safeMessage);
     // Reused deployment/issue IDs on a different host/repo: activate ONLY newly mounted control.
@@ -708,10 +699,10 @@ describe('Issues user journey', () => {
     host.hosts = [{ serverId: 'host-b', label: 'Host B', status: 'online' }];
     cleanups.push(() => { host.hosts = originalHosts; });
     host.readCatalog.mockResolvedValue(catalog('Other/project'));
-    await rerender({ ...screenProps, host: { ...screenProps.host, id: 'host-b' } });
+    await rerender({ ...issueRoute(1), host: { ...screenProps.host, id: 'host-b' } });
     expect(links()).toHaveLength(0);
-    await setPage('https://github.com/Other/project/issues/1', 'host-b', 'Other/project');
-    expect(JSON.stringify(renderer.toJSON())).toContain('Inspect issue 1');
+    await setIssue('https://github.com/Other/project/issues/1', 'host-b', 'Other/project');
+    expect(JSON.stringify(renderer.toJSON())).toContain('Issue #');
     const newControl = link('issue', 1, 'Other/project');
     expect(newControl).toBeDefined(); expect(newControl).not.toBe(oldControl);
     expect(JSON.stringify(renderer.toJSON())).not.toContain(safeMessage);
@@ -721,9 +712,9 @@ describe('Issues user journey', () => {
     expect(rpcCounts()).toEqual(beforeNewOpen);
     expect(host.openExternalUrl).toHaveBeenCalledTimes(5); // no render/selection/error-handler navigation
     // SDK does not revoke retained callbacks or cancel already-dispatched opens; no such claim here.
-    for (const text of themedTexts(renderer)) expect(text.props.style.color).toBe('#eee');
+    for (const text of themedTexts(renderer)) expect(['#eee', '#aaa']).toContain(text.props.style.color);
   });
-  it('opens safe selected repository, groups lifecycle evidence, paginates and inspects dependency/report uncertainty', async () => {
+  it('opens safe selected repository, shows lifecycle evidence, paginates and inspects dependency/report uncertainty', async () => {
     vi.useFakeTimers();
     const f = fakeReader();
     f.process.mockImplementation(async (_id, op) => {
@@ -737,21 +728,22 @@ describe('Issues user journey', () => {
     host.readCatalog.mockResolvedValue({ state: 'configured', entries: [{ id: 'demo', label: 'Demo', repo, adapter: 'orbi-0.7.41-release', status: 'available', problems: [] }, { id: 'rejected', label: 'Rejected', repo: 'Other/repo', status: 'invalid_config', problems: [{ source: 'config', code: 'config_mismatch' }] }], problems: [] });
     host.readIssues.mockImplementation(input => f.reader.listIssues(input.deploymentId, input.page));
     host.readIssue.mockImplementation(input => f.reader.getIssue(input.deploymentId, input.issue));
-    const { renderer, settle } = await renderIssues();
+    const { renderer, settle, rerender } = await renderIssues();
     let visible = JSON.stringify(renderer.toJSON());
     expect(visible).toContain('Blocked'); expect(visible).toContain('conflicting lifecycle labels');
-    expect(visible).toContain('does not promise pickup'); expect(visible).toContain('Page ');
+    expect(visible).not.toContain('does not promise pickup'); expect(visible).toContain('Page ');
     expect(visible).toContain('config_mismatch');
     expect(renderer.root.findAll(node => node.props.accessibilityLabel === 'Select Rejected')).toHaveLength(0);
-    await act(async () => renderer.root.findByProps({ accessibilityLabel: 'Inspect issue 4' }).props.onPress()); await settle(); await settle();
+    await rerender(issueRoute(4));
     visible = JSON.stringify(renderer.toJSON());
     expect(visible).toContain('unknown / incomplete or unavailable'); expect(visible).toContain('Reported run: '); expect(visible).toContain(run);
     expect(visible).not.toMatch(/TARGET_CANARY|PROSE_CANARY|BODY_CANARY/);
+    await rerender(screenProps);
     await act(async () => renderer.root.findByProps({ accessibilityLabel: 'Next page' }).props.onPress()); await settle(); await settle();
     expect(JSON.stringify(renderer.toJSON())).toContain('#');
     expect(host.readIssues).toHaveBeenCalledWith({ deploymentId: 'demo', page: 2, state: 'open' });
     expect(renderer.root.findByProps({ accessibilityLabel: 'Next page' }).props.disabled).toBe(true);
-    for (const text of themedTexts(renderer)) expect(text.props.style.color).toBe('#eee');
+    for (const text of themedTexts(renderer)) expect(['#eee', '#aaa']).toContain(text.props.style.color);
   });
   it('filters server-side state and one exact label, resets paging and renders literal wrapping label chips', async () => {
     vi.useFakeTimers(); vi.setSystemTime('2026-11-14T23:00:00Z');
@@ -772,9 +764,9 @@ describe('Issues user journey', () => {
     const text = () => renderer.root.findAllByType('Text' as any).map(node => node.children.join('')).join('\n');
     // Open issues and all labels by default, requested server-side as state=open.
     expect(host.readIssues).toHaveBeenLastCalledWith({ deploymentId: 'demo', page: 1, state: 'open' });
-    expect(renderer.root.findByProps({ accessibilityLabel: 'Browse open issues' }).props.accessibilityState).toEqual({ selected: true });
+    expect(renderer.root.findByProps({ accessibilityLabel: 'State: Open' }).props.accessibilityState.expanded).toBe(false);
     expect(text()).toContain('OPEN_ALL_PAGE_1');
-    expect(text()).toContain('Filter: open issues; label: all labels.');
+    expect(text()).toContain('All labels');
     // GitHub-style chips: wrapping pills, literal names, validated colors and
     // contrast-derived foregrounds, never a theme-colored or translated name.
     const chips = renderer.root.findAll(node => node.props.testID === 'orbi-label-chip');
@@ -788,30 +780,31 @@ describe('Issues user journey', () => {
     await press('Next page');
     expect(host.readIssues).toHaveBeenLastCalledWith({ deploymentId: 'demo', page: 2, state: 'open' });
     expect(text()).toContain('OPEN_ALL_PAGE_2');
-    await press('Browse closed issues');
+    await press('State: Open'); await press('Browse closed issues');
     expect(host.readIssues).toHaveBeenLastCalledWith({ deploymentId: 'demo', page: 1, state: 'closed' });
     expect(text()).toContain('CLOSED_ALL_PAGE_1'); expect(text()).not.toContain('OPEN_ALL_PAGE_2');
-    await press('Browse all issues');
+    await press('State: Closed'); await press('Browse all issues');
     expect(host.readIssues).toHaveBeenLastCalledWith({ deploymentId: 'demo', page: 1, state: 'all' });
-    await press('Browse closed issues');
+    await press('State: All'); await press('Browse closed issues');
     // One exact label shortcut and one exact literal label, both server-side only.
-    await press('Filter by label ai-ready');
+    await press('Label: All labels'); await press('Filter by label ai-ready');
     expect(host.readIssues).toHaveBeenLastCalledWith({ deploymentId: 'demo', page: 1, state: 'closed', label: 'ai-ready' });
     expect(text()).toContain('CLOSED_ai-ready_PAGE_1');
-    expect(renderer.root.findByProps({ accessibilityLabel: 'Filter by label ai-ready' }).props.accessibilityState).toEqual({ selected: true });
+    await press('Label: ai-ready'); await press('Other label…');
     await setLabelText('good first issue');
     await press('Apply label filter');
     expect(host.readIssues).toHaveBeenLastCalledWith({ deploymentId: 'demo', page: 1, state: 'closed', label: 'good first issue' });
     expect(text()).toContain('CLOSED_good first issue_PAGE_1');
     // An invalid exact label disables Apply and issues no read at all.
+    const before = host.readIssues.mock.calls.length;
+    await press('Label: good first issue'); await press('Other label…');
     await setLabelText('bad,label');
     expect(renderer.root.findByProps({ accessibilityLabel: 'Apply label filter' }).props.disabled).toBe(true);
     expect(text()).toContain('cannot contain commas');
-    const before = host.readIssues.mock.calls.length;
     await act(async () => renderer.root.findByProps({ accessibilityLabel: 'Apply label filter' }).props.onPress()); await settle();
     expect(host.readIssues).toHaveBeenCalledTimes(before);
     const filteredReads = host.readIssues.mock.calls.length;
-    await press('All labels');
+    await press('Label: good first issue'); await press('All labels');
     expect(text()).toContain('CLOSED_ALL_PAGE_1');
     expect(host.readIssues).toHaveBeenCalledTimes(filteredReads);
     // Cache/observation identity includes state, label and page, so switching back
@@ -820,7 +813,7 @@ describe('Issues user journey', () => {
     expect(client.getQueryData(['paseo-orbi', 'host-a', 'demo', `issues.list:${repo}:closed:ai-ready:1`])).toBeDefined();
     expect(client.getQueryData(['paseo-orbi', 'host-a', 'demo', `issues.list:${repo}:open::2`])).toBeDefined();
     const reads = host.readIssues.mock.calls.length;
-    await press('Browse open issues');
+    await press('State: Closed'); await press('Browse open issues');
     expect(text()).toContain('OPEN_ALL_PAGE_1');
     expect(host.readIssues).toHaveBeenCalledTimes(reads);
     // A retained page without issues still offers the pager for PR-heavy pages.
@@ -844,8 +837,8 @@ describe('Issues user journey', () => {
     host.readCatalog.mockResolvedValue({ state: 'configured', entries: [{ id: 'demo', label: 'Demo', repo, status: 'available', problems: [] }], problems: [] });
     host.readIssues.mockImplementation(input => f.reader.listIssues(input.deploymentId, input.page));
     host.readIssue.mockImplementation(input => f.reader.getIssue(input.deploymentId, input.issue));
-    const { renderer, settle } = await renderIssues();
-    await act(async () => renderer.root.findByProps({ accessibilityLabel: 'Inspect issue 4' }).props.onPress()); await settle(); await settle();
+    const { renderer, settle, rerender } = await renderIssues();
+    await rerender(issueRoute(4));
     expect(JSON.stringify(renderer.toJSON())).toContain('auth_denied');
     expect(JSON.stringify(renderer.toJSON())).toContain("daemon user's existing gh authentication");
     expect(JSON.stringify(renderer.toJSON())).toContain('incomplete — current run not established');
@@ -866,8 +859,7 @@ describe('Issues user journey', () => {
     expect(JSON.stringify(renderer.toJSON())).not.toContain('No issues on this observed page');
     f.advance(); f.process.mockResolvedValue(response([rest.issue]));
     await act(async () => renderer.root.findByProps({ testID: 'orbi-issues' }).findByProps({ accessibilityLabel: 'Refresh issue page' }).props.onPress()); await settle(); await settle();
-    expect(JSON.stringify(renderer.toJSON())).toContain('Browse issue evidence');
-    expect(renderer.root.findByProps({ accessibilityLabel: 'Inspect issue 4' })).toBeDefined();
+    expect(JSON.stringify(renderer.toJSON())).toContain('#4 Browse issue evidence');
   });
   it('shows no GitHub repair step when every issue read succeeded', async () => {
     vi.useFakeTimers(); vi.setSystemTime('2026-11-14T23:00:00Z');
@@ -880,12 +872,12 @@ describe('Issues user journey', () => {
       lastSuccessfulAt: '2026-11-14T23:00:00Z', problems: [], data: { issue: record,
         reports: selectReports(repo, 4, [comment(1, `${marker()}\n${block('progress', reports.progress)}`)], ['runner'], true),
         dependencies: { complete: true, observedAt: '2026-11-14T23:00:00Z', records: [], problems: [] }, mergeEvidence: 'unknown' } }));
-    const { renderer, settle } = await renderIssues();
+    const { renderer, settle, rerender } = await renderIssues();
     const text = () => renderer.root.findAllByType('Text' as any).map(node => node.children.join('')).join('\n');
     // A clean page read leaves no failure suggestion; the sentence belongs to a reported code.
     expect(text()).toContain('CLEAN_ROW_TITLE');
     expect(text()).not.toMatch(/auth_denied|rate_limited|gh authentication|reset gate/);
-    await act(async () => renderer.root.findByProps({ accessibilityLabel: 'Inspect issue 4' }).props.onPress()); await settle(); await settle();
+    await rerender(issueRoute(4));
     expect(text()).toContain('Example/project#4');
     expect(text()).not.toMatch(/auth_denied|rate_limited|gh authentication|reset gate/);
   });
@@ -911,26 +903,26 @@ describe('Issues user journey', () => {
     // Only the detail read is denied; the page read that succeeded must stay free of repair copy.
     host.readIssue.mockReset().mockResolvedValue(issuesGet.output.parse({ state: 'unavailable', observedAt: '2026-11-14T23:00:00Z',
       lastSuccessfulAt: null, problems: [{ source: 'github', code: 'auth_denied' }], data: null }));
-    const { renderer, settle } = await renderIssues();
+    const { renderer, settle, rerender } = await renderIssues();
     const lines = () => renderer.root.findAllByType('Text' as any).map(node => node.children.join(''));
     const auth = "Ask the operator to repair the daemon user's existing gh authentication or permissions, then Refresh.";
     expect(lines().join('\n')).not.toMatch(/auth_denied|gh authentication/);
-    await act(async () => renderer.root.findByProps({ accessibilityLabel: 'Inspect issue 4' }).props.onPress()); await settle(); await settle();
+    await rerender(issueRoute(4));
     const visible = lines();
     expect(visible.join('\n')).toContain('github: auth_denied');
     expect(visible.filter(line => line === auth)).toHaveLength(1);
-    expect(visible.indexOf(auth)).toBeGreaterThan(visible.indexOf('Issue #4 — selected row; detail below.'));
+    expect(visible.indexOf(auth)).toBeGreaterThan(visible.indexOf('Issue #4'));
     expect(visible.join('\n')).not.toContain('Wait for GitHub');
   });
 });
 
-it('looks_up_an_issue_number_without_changing_browse_rows_or_page_limit', async () => {
+it('shows compact issues, bounds paging and routes rows and exact numbers to standalone detail', async () => {
   vi.useFakeTimers(); vi.setSystemTime('2026-11-14T23:00:00Z');
   const catalog = { state: 'configured', entries: [{ id: 'demo', label: 'Demo', repo, status: 'available', problems: [] }], problems: [] };
   const record = (number: number, title: string) => ({ number, title, url: `https://github.com/${repo}/issues/${number}`,
     githubState: 'open' as const, updatedAt: '2026-10-15T06:20:00Z', labels: ['ai-blocked'], ...classifyIssue('open', ['ai-blocked']) });
   const pageFor = (page: number) => issuesList.output.parse({ state: 'available', observedAt: '2026-11-14T23:00:00Z', lastSuccessfulAt: '2026-11-14T23:00:00Z', problems: [],
-    data: { repo, page, hasNextPage: true, dependencyStatus: 'unknown', records: [record(page, `PAGE_${page}_TITLE`)] } });
+    data: { repo, page, hasNextPage: true, dependencyStatus: 'unknown', records: Array.from({ length: 10 }, (_, i) => record(i + 1, `PAGE_${page}_TITLE`)) } });
   const detailFor = (number: number, title: string) => issuesGet.output.parse({ state: 'available', observedAt: '2026-11-14T23:00:00Z', lastSuccessfulAt: '2026-11-14T23:00:00Z', problems: [],
     data: { issue: record(number, title),
       reports: selectReports(repo, number, [comment(1, `${marker()}\n${block('progress', reports.progress)}`)], ['runner'], true),
@@ -939,17 +931,36 @@ it('looks_up_an_issue_number_without_changing_browse_rows_or_page_limit', async 
   host.readIssues.mockReset().mockImplementation(async input => pageFor(input.page));
   host.readIssue.mockReset();
   host.readIssue.mockImplementation(async input => input.issue === 999 ? Promise.reject(new Error('NETWORK_SECRET')) : detailFor(input.issue, `DETAIL_${input.issue}_TITLE`));
-  const { renderer, settle } = await renderIssues();
+  const { renderer, settle, rerender } = await renderIssues();
   const press = async (label: string) => { await act(async () => renderer.root.findByProps({ accessibilityLabel: label }).props.onPress()); await settle(); await settle(); };
-  const input = () => renderer.root.findByProps({ accessibilityLabel: 'Issue number to inspect' });
-  const inspect = () => renderer.root.findByProps({ accessibilityLabel: 'Inspect issue by number' });
+  const input = () => renderer.root.findByProps({ accessibilityLabel: 'Issue number' });
+  const inspect = () => renderer.root.findByProps({ accessibilityLabel: 'Open' });
   const setInput = async (value: string) => { await act(async () => input().props.onChangeText(value)); await settle(); };
   const text = () => renderer.root.findAllByType('Text' as any).map(n => n.children.join('')).join('\n');
-  const pageRows = () => renderer.root.findAll(node => typeof node.props.accessibilityLabel === 'string' && /^Inspect issue \d+$/.test(node.props.accessibilityLabel)).map(node => node.props.accessibilityLabel);
-  const selectedRows = () => renderer.root.findAll(node => typeof node.props.accessibilityLabel === 'string' && /^Inspect issue \d+$/.test(node.props.accessibilityLabel) && node.props.accessibilityState?.selected === true).map(node => node.props.accessibilityLabel);
+  const list = () => renderer.root.findByProps({ testID: 'orbi-issues' });
+  const lines = list().findAllByType('Text' as any).map(node => node.children.join(''));
+  expect(lines.slice(0, lines.indexOf('#1 PAGE_1_TITLE') + 1)).toEqual([
+    `Issues · Demo (${repo})`, 'Current', 'Refresh', 'Issue number', 'Open', 'Open ▾', 'All labels ▾', '#1 PAGE_1_TITLE',
+  ]);
+  expect(text()).toContain('Blocked · 30d ago');
+  expect(text()).not.toMatch(/does not promise pickup|complete active scope|dependencies unknown/);
+  expect(list().findByProps({ testID: 'orbi-issue-filters' }).props.style.flexDirection).toBe('row');
+  expect(list().findAllByType('TextInput' as any)).toHaveLength(1);
+  const buttons = list().findAllByType('Pressable' as any);
+  expect(buttons.filter(node => node.props.accessibilityLabel.startsWith('#'))).toHaveLength(10);
+  for (const button of buttons) {
+    const style = button.props.style({ pressed: false });
+    expect(style.minHeight).toBeGreaterThanOrEqual(44);
+    expect(style.minWidth).toBeGreaterThanOrEqual(44);
+  }
+  await press('#1 PAGE_1_TITLE, Blocked · 30d ago');
+  expect(screenProps.openScreen).toHaveBeenLastCalledWith({ screenId: 'issues', params: { deploymentId: 'demo', issue: '1' } });
+  expect(host.readIssue).not.toHaveBeenCalled();
+  expect(text()).not.toContain('Merge evidence');
   for (let index = 0; index < 9; index++) await press('Next page');
-  expect(text()).toContain('Safety page limit reached; historical scope is incomplete.');
-  expect(pageRows()).toEqual(['Inspect issue 10']);
+  expect(text()).toContain('Limit');
+  expect(renderer.root.findByProps({ accessibilityLabel: 'Next page' }).props.disabled).toBe(true);
+  const calls = vi.mocked(screenProps.openScreen).mock.calls.length;
   // Invalid numbers disable the control and never issue a read, even if activated.
   for (const value of ['', '0', '007', '-1', '4.5', 'abc', String(Number.MAX_SAFE_INTEGER + 1)]) {
     await setInput(value);
@@ -958,100 +969,18 @@ it('looks_up_an_issue_number_without_changing_browse_rows_or_page_limit', async 
     await act(async () => inspect().props.onPress()); await settle();
     expect(host.readIssue).toHaveBeenCalledTimes(before);
   }
-  await setInput('10');
-  expect(inspect().props.disabled).toBe(false);
-  await press('Inspect issue 10');
-  const rowDetail = text();
-  expect(rowDetail).toContain('Example/project#10');
-  expect(selectedRows()).toEqual(['Inspect issue 10']); // the listed row owns the inline panel
-  // A listed issue renders the same detail through the lookup as through its row.
-  await setInput('11');
-  await press('Inspect issue by number');
-  expect(host.readIssue).toHaveBeenLastCalledWith({ deploymentId: 'demo', issue: 11 });
-  expect(text()).toContain('Issue #11 — detail read by number; not a browse-page membership claim.');
-  expect(text()).toContain('Example/project#11');
-  expect(selectedRows()).toEqual([]); // an absent number marks no row as selected
-  expect(pageRows()).toEqual(['Inspect issue 10']);
-  expect(text()).toContain('Safety page limit reached; historical scope is incomplete.');
-  // A failed lookup keeps the unavailable observation and its problem code, never stale evidence.
-  await setInput('999');
-  await press('Inspect issue by number');
-  expect(host.readIssue).toHaveBeenLastCalledWith({ deploymentId: 'demo', issue: 999 });
-  expect(text()).toContain('refresh_failed');
-  expect(text()).not.toContain('Example/project#11');
+  expect(screenProps.openScreen).toHaveBeenCalledTimes(calls);
+  await setInput('42'); await press('Open');
+  expect(screenProps.openScreen).toHaveBeenLastCalledWith({ screenId: 'issues', params: { deploymentId: 'demo', issue: '42' } });
+  expect(host.readIssue).not.toHaveBeenCalled();
+  await rerender(issueRoute(42));
+  expect(text()).toContain('Issue #42');
+  expect(text()).toContain('Merge evidence');
+  expect(text()).not.toMatch(/PAGE_|Issue number|Next page/);
+  expect(host.readIssues).toHaveBeenCalledTimes(10);
+  await rerender(issueRoute(999));
+  expect(text()).toContain('Unavailable');
   expect(text()).not.toContain('NETWORK_SECRET');
-  expect(selectedRows()).toEqual([]);
-  expect(pageRows()).toEqual(['Inspect issue 10']);
-  expect(text()).toContain('Safety page limit reached; historical scope is incomplete.');
-  await setInput('10');
-  await press('Inspect issue by number');
-  expect(text()).toBe(rowDetail);
-});
-
-it('places_the_selected_issue_detail_beside_its_row_on_a_full_page', async () => {
-  vi.useFakeTimers(); vi.setSystemTime('2026-11-14T23:00:00Z');
-  const catalog = { state: 'configured', entries: [{ id: 'demo', label: 'Demo', repo, status: 'available', problems: [] }], problems: [] };
-  const record = (number: number) => ({ number, title: `ROW_${number}_TITLE`, url: `https://github.com/${repo}/issues/${number}`,
-    githubState: 'open' as const, updatedAt: '2026-10-15T06:20:00Z', labels: ['ai-blocked'], ...classifyIssue('open', ['ai-blocked']) });
-  const detailFor = (number: number) => issuesGet.output.parse({ state: 'available', observedAt: '2026-11-14T23:00:00Z', lastSuccessfulAt: '2026-11-14T23:00:00Z', problems: [],
-    data: { issue: record(number),
-      reports: selectReports(repo, number, [comment(1, `${marker()}\n${block('progress', reports.progress)}`)], ['runner'], true),
-      dependencies: { complete: true, observedAt: '2026-11-14T23:00:00Z', records: [], problems: [] }, mergeEvidence: 'unknown' } });
-  const listKey = ['paseo-orbi', 'host-a', 'demo', `issues.list:${repo}:open::1`];
-  host.readCatalog.mockResolvedValue(catalog);
-  host.readIssues.mockReset().mockResolvedValue(issuesList.output.parse({ state: 'available', observedAt: '2026-11-14T23:00:00Z', lastSuccessfulAt: '2026-11-14T23:00:00Z', problems: [],
-    data: { repo, page: 1, hasNextPage: true, dependencyStatus: 'unknown', records: Array.from({ length: 100 }, (_, index) => record(index + 1)) } }));
-  host.readIssue.mockReset().mockImplementation(async input => detailFor(input.issue));
-  const { renderer, settle, client } = await renderIssues();
-  const press = async (label: string) => { await act(async () => renderer.root.findByProps({ accessibilityLabel: label }).props.onPress()); await settle(); await settle(); };
-  const setInput = async (value: string) => { await act(async () => renderer.root.findByProps({ accessibilityLabel: 'Issue number to inspect' }).props.onChangeText(value)); await settle(); };
-  const lines = () => renderer.root.findAllByType('Text' as any).map(node => node.children.join(''));
-  const index = (line: string) => lines().indexOf(line);
-  const rows = () => renderer.root.findAll(node => typeof node.props.accessibilityLabel === 'string' && /^Inspect issue \d+$/.test(node.props.accessibilityLabel));
-  const selectedRows = () => rows().filter(node => node.props.accessibilityState?.selected === true).map(node => node.props.accessibilityLabel);
-  const detailLine = (number: number) => `#${number}: Blocked — ai-blocked (github)`;
-  const refreshes = () => renderer.root.findByProps({ testID: 'orbi-issues' }).findAll(node => typeof node.props.accessibilityLabel === 'string' && /^Refresh /.test(node.props.accessibilityLabel));
-  const absentHeader = 'Issue #999 — detail read by number; not a browse-page membership claim.';
-  expect(rows()).toHaveLength(100);
-  expect(selectedRows()).toEqual([]);
-  expect(refreshes().map(node => node.props.accessibilityLabel)).toEqual(['Refresh issue page']); // no stale detail control before selection
-  await press('Inspect issue 1');
-  // Exactly one detail, directly after its own row: after row 1, before row 2 and the pager.
-  expect(lines().filter(line => line === detailLine(1))).toHaveLength(1);
-  expect(index('Selected; detail below this row.')).toBeGreaterThan(index('#1 ROW_1_TITLE — ai-blocked (github)'));
-  expect(index(detailLine(1))).toBeGreaterThan(index('#1 ROW_1_TITLE — ai-blocked (github)'));
-  expect(index(detailLine(1))).toBeLessThan(index('#2 ROW_2_TITLE — ai-blocked (github)'));
-  expect(index(detailLine(1))).toBeLessThan(index('Previous page'));
-  expect(selectedRows()).toEqual(['Inspect issue 1']);
-  // Both controls still say Refresh but expose distinguishable accessible labels.
-  expect(refreshes().map(node => node.props.accessibilityLabel).sort()).toEqual(['Refresh issue page', 'Refresh selected issue']);
-  for (const control of refreshes()) {
-    expect(control.props.accessibilityRole).toBe('button');
-    expect(control.findByType('Text' as any).children).toEqual(['Refresh']);
-  }
-  // Selecting another row moves the one panel and the selected state; nothing is left behind.
-  await press('Inspect issue 2');
-  expect(lines().filter(line => line === detailLine(2))).toHaveLength(1);
-  expect(lines()).not.toContain(detailLine(1));
-  expect(index(detailLine(2))).toBeLessThan(index('#3 ROW_3_TITLE — ai-blocked (github)'));
-  expect(renderer.root.findByProps({ accessibilityLabel: 'Inspect issue 1' }).props.accessibilityState).toEqual({ selected: false });
-  expect(renderer.root.findByProps({ accessibilityLabel: 'Inspect issue 2' }).props.accessibilityState).toEqual({ selected: true });
-  expect(selectedRows()).toEqual(['Inspect issue 2']);
-  // A number absent from the page keeps one result beside the field, with no row selected.
-  await setInput('999'); await press('Inspect issue by number');
-  expect(index(absentHeader)).toBeGreaterThan(-1);
-  expect(index(absentHeader)).toBeLessThan(index(`${repo} — Page 1. This displayed page is not the complete active scope.`));
-  expect(lines().some(line => line.includes('Example/project#999'))).toBe(true);
-  expect(lines()).not.toContain(detailLine(2));
-  expect(selectedRows()).toEqual([]);
-  expect(rows()).toHaveLength(100);
-  // That result is not hidden behind a readable list: an unavailable page keeps it visible.
-  await act(async () => { client.setQueryData(listKey, issuesList.output.parse({ state: 'unavailable', observedAt: '2026-11-14T23:00:00Z', lastSuccessfulAt: null,
-    problems: [{ source: 'github', code: 'auth_denied' }], data: null })); }); await settle();
-  expect(lines()).toContain(absentHeader);
-  expect(lines().some(line => line.includes('Example/project#999'))).toBe(true);
-  expect(rows()).toHaveLength(0);
-  expect(selectedRows()).toEqual([]);
 });
 
 it('ignores a late detail response for a previous issue number', async () => {
@@ -1069,12 +998,10 @@ it('ignores a late detail response for a previous issue number', async () => {
   host.readIssue.mockReset();
   let finishFour!: (value: unknown) => void;
   host.readIssue.mockImplementationOnce(() => new Promise(resolve => { finishFour = resolve; })).mockResolvedValueOnce(detailFor(5, 'DETAIL_FIVE_TITLE'));
-  const { renderer, settle } = await renderIssues();
-  const setInput = async (value: string) => { await act(async () => renderer.root.findByProps({ accessibilityLabel: 'Issue number to inspect' }).props.onChangeText(value)); await settle(); };
-  const inspect = async () => { await act(async () => renderer.root.findByProps({ accessibilityLabel: 'Inspect issue by number' }).props.onPress()); await settle(); await settle(); };
+  const { renderer, settle, rerender } = await renderIssues();
   const text = () => renderer.root.findAllByType('Text' as any).map(n => n.children.join('')).join('\n');
-  await setInput('4'); await inspect();
-  await setInput('5'); await inspect();
+  await rerender(issueRoute(4));
+  await rerender(issueRoute(5));
   expect(text()).toContain('Example/project#5');
   await act(async () => finishFour(detailFor(4, 'LATE_FOUR_TITLE'))); await settle(); await settle();
   expect(text()).toContain('Example/project#5');
@@ -1103,14 +1030,14 @@ it('repository_change_separates_pending_lists_details_and_late_reads', async () 
     reports: { ...bIdentity.data.reports, selectedRunId: 'bbbbbbbb' } } });
   const catalog = (repo: string) => ({ state: 'configured', entries: [{ id: 'demo', label: 'Demo', repo, status: 'available', problems: [] }], problems: [] });
   host.readCatalog.mockResolvedValue(catalog(repo)); host.readIssues.mockReset().mockResolvedValue(aPage); host.readIssue.mockReset().mockResolvedValue(aDetail);
-  const { renderer, settle, client } = await renderIssues();
+  const { renderer, settle, client, rerender } = await renderIssues();
   const text = () => renderer.root.findAllByType('Text' as any).map(n => n.children.join('')).join('\n');
-  const press = async (label: string) => { await act(async () => renderer.root.findByProps({ accessibilityLabel: label }).props.onPress()); await settle(); await settle(); };
-  await press('Inspect issue 4');
+  await rerender(issueRoute(4));
   expect(text()).toContain('A_ISSUE_TITLE'); expect(text()).toContain('Reported run: aaaaaaaa');
   let finishA!: (value: unknown) => void;
   host.readIssue.mockImplementationOnce(() => new Promise(resolve => { finishA = resolve; }));
   await act(async () => { renderer.root.findByProps({ testID: 'orbi-issues' }).findByProps({ accessibilityLabel: 'Refresh selected issue' }).props.onPress(); }); await settle();
+  await rerender(screenProps);
   let finishList!: (value: unknown) => void, rejectDetail!: (error: Error) => void;
   host.readIssues.mockImplementationOnce(() => new Promise(resolve => { finishList = resolve; }));
   host.readIssue.mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectDetail = reject; }));
@@ -1123,7 +1050,7 @@ it('repository_change_separates_pending_lists_details_and_late_reads', async () 
   expect(renderer.root.findAll(node => node.type === ('ExternalLink' as any))).toHaveLength(0);
   await act(async () => finishList(bPage)); await settle(); await settle();
   expect(text()).toContain('B_ISSUE_TITLE');
-  await press('Inspect issue 4');
+  await rerender(issueRoute(4));
   // B must start even while A's same-issue transport is still pending.
   expect(host.readIssue).toHaveBeenCalledTimes(3);
   expect(host.readIssue).toHaveBeenLastCalledWith(issuesGet.input.parse({ deploymentId: 'demo', issue: 4 }));
@@ -1158,11 +1085,10 @@ it('opens_a_complete_reported_run_in_runs_and_keeps_incomplete_reports_as_text',
   host.readIssue.mockImplementation(input => f.reader.getIssue(input.deploymentId, input.issue));
   const openScreen = vi.fn(), client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   let renderer!: ReactTestRenderer;
-  await act(async () => { renderer = create(<QueryClientProvider client={client}><Shell {...screenProps} openScreen={openScreen} /></QueryClientProvider>); });
+  await act(async () => { renderer = create(<QueryClientProvider client={client}><Shell {...issueRoute(4)} openScreen={openScreen} /></QueryClientProvider>); });
   cleanups.push(async () => { await act(async () => renderer.unmount()); client.clear(); });
   const settle = async () => { await act(async () => { await vi.advanceTimersByTimeAsync(2); }); };
   await settle(); await settle();
-  await act(async () => renderer.root.findByProps({ accessibilityLabel: 'Inspect issue 4' }).props.onPress()); await settle(); await settle();
   const controls = () => renderer.root.findAll(node => node.props.accessibilityLabel === `Inspect run ${run} in Runs`);
   const text = () => renderer.root.findAllByType('Text' as any).map(n => n.children.join('')).join('\n');
   expect(controls()).toHaveLength(1);
@@ -1213,9 +1139,9 @@ it('renders recorded base-CI, scene round and receipt values only while their st
   host.readCatalog.mockResolvedValue({ state: 'configured', entries: [{ id: 'demo', label: 'Demo', repo, status: 'available', problems: [] }], problems: [] });
   host.readIssues.mockImplementation(input => f.reader.listIssues(input.deploymentId, input.page));
   host.readIssue.mockImplementation(input => f.reader.getIssue(input.deploymentId, input.issue));
-  const { renderer, settle, client } = await renderIssues();
+  const { renderer, settle, client, rerender } = await renderIssues();
   const text = () => renderer.root.findAllByType('Text' as any).map(n => n.children.join('')).join('\n');
-  await act(async () => renderer.root.findByProps({ accessibilityLabel: 'Inspect issue 4' }).props.onPress()); await settle(); await settle();
+  await rerender(issueRoute(4));
   const reads = () => [host.readCatalog.mock.calls.length, host.readIssues.mock.calls.length, host.readIssue.mock.calls.length, f.process.mock.calls.length];
   const before = reads();
   // The validated base-CI, scene and receipt values arrive in issues.get and are rendered from there.
@@ -1275,19 +1201,18 @@ it('explains only on selection and refresh, retaining attempts on scoped failure
   host.readIssues.mockResolvedValue(available({ repo, page: 1, records: [issue] }));
   host.readIssue.mockResolvedValue(available({ issue, reports: select([]), dependencies: { complete: true, records: [] }, mergeEvidence: 'unknown' }));
   host.explain.mockClear().mockResolvedValueOnce(available(explain));
-  const { renderer, settle, rerender } = await renderIssues();
+  const { renderer, settle, rerender } = await renderIssues(issueRoute(4));
   const press = async (accessibilityLabel: string) => { await act(async () => renderer.root.findByProps({ accessibilityLabel }).props.onPress()); await settle(); await settle(); };
   const text = () => renderer.root.findAllByType('Text' as any).map(n => n.children.join('')).join('\n');
-  await rerender({ ...screenProps, params: { deploymentId: 'demo', issue: '4' } });
   expect(text()).toContain('Merge evidence: unknown');
   expect(host.explain).not.toHaveBeenCalled();
   await rerender(screenProps);
-  await press('Inspect issue 4');
+  await rerender(issueRoute(4));
   expect(host.explain).toHaveBeenCalledWith({ deploymentId: 'demo', issue: 4 });
   expect(text()).toMatch(/not claimable.*blocked by #12/is);
   expect(text()).toMatch(/alice.*11111111.*failed.*checks_failed.*bob.*22222222.*merged.*review rounds: 2/is);
   for (const attempt of explain.attempts) expect(renderer.root.findAll(n => n.props.href === attempt.pr_url).length).toBeGreaterThan(0);
-  await press('Inspect issue 4');
+  await rerender(issueRoute(4));
   await act(async () => { await vi.advanceTimersByTimeAsync(31000); });
   expect(host.explain).toHaveBeenCalledTimes(1);
   for (const code of ['rate_limited', 'unsupported_version']) {
