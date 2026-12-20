@@ -91,6 +91,12 @@ type ControlFeedback = Readonly<{
 function feedbackText(feedback: ControlFeedback): string {
   if (feedback.transport) return `${actionText[feedback.action]} outcome unknown · Slot ${feedback.slot} · the request did not complete. Nothing is reported as success; recheck the slot before trying again.`;
   if (feedback.outcome === 'pending') return reasonText.busy;
+  // The daemon also refuses restart when it cannot confirm idle or failed.
+  const observed = feedback.observed;
+  if (feedback.reason === 'active_delivery' && observed && observed.activeState !== 'activating'
+    && !(observed.activeState === 'active' && observed.subState === 'running')) {
+    return `Restart refused · Slot ${feedback.slot} · ${observedText(observed)}. Recheck the slot before using Stop then Start.`;
+  }
   if (feedback.outcome === 'denied') return feedback.reason === null ? 'Not sent.' : reasonText[feedback.reason];
   const state = observedText(feedback.observed);
   const reason = feedback.reason === null ? '' : ` ${reasonText[feedback.reason]}`;

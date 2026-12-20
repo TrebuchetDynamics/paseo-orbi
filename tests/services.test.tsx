@@ -1114,7 +1114,8 @@ describe('operator-authorized service controls on the diagnostic view', () => {
   });
 
   it.each([
-    ['denied active delivery', { outcome: 'denied', reason: 'active_delivery', observed: null, finishedAt: null }, 'Restart refused: this slot is running or starting. Use Stop then Start'],
+    ['denied active delivery', { action: 'restart', outcome: 'denied', reason: 'active_delivery' }, 'Restart refused: this slot is running or starting. Use Stop then Start'],
+    ['denied restart while stopping', { action: 'restart', outcome: 'denied', reason: 'active_delivery', observed: { loadState: 'loaded', activeState: 'deactivating', subState: 'stop' } }, 'Restart refused · Slot 1 · deactivating/stop. Recheck the slot before using Stop then Start'],
     ['denied unapproved action', { outcome: 'denied', reason: 'action_not_approved', observed: null, finishedAt: null }, 'Not approved: the operator has not granted this action'],
     ['unknown timeout', { outcome: 'unknown', reason: 'process_timeout' }, 'Outcome unknown: the lifecycle command did not finish in time'],
     ['failed command', { outcome: 'failed', reason: 'process_failed', observed: { loadState: 'loaded', activeState: 'failed', subState: 'failed' } }, 'Start failed · Slot 1 · Failed.'],
