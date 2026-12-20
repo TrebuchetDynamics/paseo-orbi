@@ -4,8 +4,9 @@ import { isAbsolute, resolve } from 'node:path';
 import { boundedFile, readBytes } from './read-ports';
 import { prepare, checkout } from './create-deployment';
 import type { ConfigRepository } from './config';
+import type { GitHubReader } from './github';
+import { suggestions, jobMinutes, type Job, type Request, type CommandRequest, type TicketCommand } from '../shared/jobs';
 import { z } from 'zod';
-import { suggestions, jobMinutes, type Job, type Request } from '../shared/jobs';
 
 export async function installedHelper() {
   try {
@@ -23,7 +24,7 @@ const suggestionDocument = z.object({
   version: z.literal(1), repo: z.string(), base_sha: z.string().min(1), session_dir: z.string().min(1),
   suggestions: suggestions.shape.items,
 });
-type Action = Exclude<Job['action'], 'create' | 'suggest'>;
+type Action = Exclude<Job['action'], 'create' | 'suggest' | 'ticket'>;
 const statuses: Record<Action, NonNullable<Job['status']>[]> = {
   start: ['started', 'already-running'], stop: ['stopped'], update: ['updated', 'up_to_date', 'unchanged'], slots: ['applied'],
 };
@@ -41,9 +42,31 @@ function receipt(action: Action, code: number | null, stdout: string): Pick<Job,
   return failure;
 }
 
-type Result = Pick<Job, 'status' | 'reason' | 'mutated'>;
-type Run = (step: Action | 'clone' | 'suggest', args: string[], cwd?: string, childOptions?: { orbiCli: string; env: NodeJS.ProcessEnv }) => Promise<{ code: number | null; stdout: string }>;
+type Result = Pick<Job, 'status' | 'reason' | 'mutated'> & { state?: 'rejected'; changes?: string[] };
+type Run = (step: Action | 'clone' | 'suggest' | 'ticket', args: string[], cwd?: string, childOptions?: { orbiCli: string; env?: NodeJS.ProcessEnv }) => Promise<{ code: number | null; stdout: string }>;
 const failed = (reason: string): Result => ({ status: null, reason, mutated: false });
+
+type Snapshot = Awaited<ReturnType<GitHubReader['ticketSnapshot']>>;
+function ticketResult(command: TicketCommand, code: number | null, before: Snapshot, after?: Snapshot): Result {
+  const lastId = Math.max(0, ...before.comments.map(c => c.id));
+  const marker = /^<!-- orbi-(amend|split|fix_base)-command(-rejected|-failed step=([a-zA-Z_][a-zA-Z_0-9 -]{0,79}))? comment=[^>\n]+ -->$/;
+  for (const comment of after?.comments ?? []) {
+    if (comment.id <= lastId) continue;
+    const lines = comment.body.trimEnd().replace(/\r?\n<!-- runner=[^>]+ -->$/, '').trimEnd().split(/\r?\n/);
+    const match = lines.pop()?.match(marker);
+    if (match?.[1] !== command) continue;
+    if (code === 1 && match[2] === '-rejected') return { state: 'rejected', status: null, reason: null, mutated: false };
+    if (code === 1 && match[3]) return failed(match[3]);
+    if (code === 0 && !match[2] && command !== 'amend') {
+      const changes = lines.flatMap(line => line.match(/^(?:-|created|reused|已创建|已复用) (#[1-9]\d*)\b/)?.[1] ?? []);
+      return { status: null, reason: null, mutated: false, changes };
+    }
+    break;
+  }
+  if (code !== 0) return failed(`exit_${code ?? 1}`);
+  const section = command === 'amend' && after?.body.match(/^## (?:Acceptance|验收)\r?\n(?:- [^\n]+\n)+\s*<!-- orbi:acceptance:v1 -->/m);
+  return { status: null, reason: null, mutated: false, changes: section ? section[0].split(/\r?\n/).filter(line => /^#|^- /.test(line)) : [] };
+}
 
 export class Jobs {
   private cards = new Map<string, { repo: string; home: string; result: z.infer<typeof suggestions> }>();
@@ -75,7 +98,7 @@ export class Jobs {
     try { deployment = this.config.resolve(deploymentId); }
     catch { return { refused: 'deployment_unavailable' } as const; }
     const { configPath, repo, deployHome, orbiCli } = deployment;
-    return this.launch(deploymentId, deploymentId, 'suggest', async (run, job) => {
+    return this.launch(deploymentId, { deploymentId, action: 'suggest' }, async (run, job) => {
       const { env, privateValues } = await this.config.ports.suggestEnvironment(deployment);
       const { code, stdout } = await run('suggest', ['suggest', '--config', configPath, '--repo', repo, '--json', '--count', String(count)], deployHome, { orbiCli, env });
       if (code !== 0 || job.state !== 'running') return failed('suggest_failed');
@@ -104,7 +127,7 @@ export class Jobs {
       const choice = await prepare(this.config, input);
       if (typeof choice === 'string') return { refused: choice } as const;
       const { dir, provider, model, path } = choice;
-      return this.launch(dir.toLowerCase(), null, 'create', async (run, job) => {
+      return this.launch(dir.toLowerCase(), { deploymentId: null, action: 'create' }, async (run, job) => {
         if (choice.clone) {
           job.phase = 'clone';
           const { code } = await run('clone', ['repo', 'clone', input.repo, dir]);
@@ -138,23 +161,43 @@ export class Jobs {
     if (this.running.has(repoDir.toLowerCase())) return { refused: 'busy' } as const;
     const args = input.action === 'slots' ? ['set', configPath, 'slots', String(input.slots), '--json']
       : [input.action, '--repo-dir', repoDir, '--config', configPath, '--json'];
-    return this.launch(deploymentId, deploymentId, action, async run => {
+    return this.launch(deploymentId, { deploymentId, action }, async run => {
       const { code, stdout } = await run(action, ['-B', script, ...args], repoDir);
       return receipt(action, code, stdout);
     });
   }
 
-  private launch(key: string, deploymentId: string | null, action: Job['action'], work: (run: Run, job: Job) => Promise<Result>) {
+  async ticket({ deploymentId, issue, command, expected }: CommandRequest, github: GitHubReader) {
+    try {
+      const { deployHome, orbiCli, configPath, repo } = this.config.resolve(deploymentId);
+      const key = `ticket:${repo.toLowerCase()}:${issue}`;
+      if (this.running.has(key)) return { refused: 'busy' } as const;
+      const before = await github.ticketSnapshot(deploymentId, issue);
+      if (before.changed || before.ticket?.command !== command || (expected &&
+        (expected.commentId !== before.ticket.commentId || expected.updatedAt !== before.ticket.updatedAt))) return { refused: 'stale' } as const;
+      const result = this.launch(key, { deploymentId, action: 'ticket', kind: 'ticket', issue, command }, async run => {
+        const verb = command === 'fix_base' ? 'fix-base' : command;
+        const { code } = await run('ticket', [verb, '--config', configPath, '--repo', repo, '--issue', String(issue)], deployHome, { orbiCli });
+        const after = await github.ticketSnapshot(deploymentId, issue).catch(() => undefined);
+        return ticketResult(command, code, before, after);
+      });
+      return result.jobId ? result : { refused: 'busy' } as const;
+    } catch { return { refused: 'stale' } as const; }
+  }
+
+  private launch(key: string, identity: { deploymentId: string | null; action: Request['action'] | 'suggest' }
+    | { deploymentId: string; action: 'ticket'; kind: 'ticket'; issue: number; command: TicketCommand },
+    work: (run: Run, job: Job) => Promise<Result>) {
     if (this.disposed) return { refused: 'disposed' } as const;
     if (this.running.has(key) || this.running.size >= 2) return { refused: 'busy' } as const;
-    const job: Job = { id: `job-${++this.sequence}`, deploymentId, action, state: 'running',
+    const job: Job = { id: `job-${++this.sequence}`, ...identity, state: 'running',
       status: null, reason: null, mutated: false, startedAt: new Date().toISOString(), endedAt: null };
     this.history.unshift(job);
     let kill: (() => void) | undefined;
     const finish = (result: Result) => {
       if (job.state !== 'running') return;
       this.running.delete(key);
-      Object.assign(job, result, { state: result.reason ? 'failed' : 'succeeded', endedAt: new Date().toISOString() });
+      Object.assign(job, result, { state: result.state ?? (result.reason ? 'failed' : 'succeeded'), endedAt: new Date().toISOString() });
       this.config.invalidate();
     };
     const terminate = (reason: 'timeout' | 'interrupted') => {
@@ -177,7 +220,7 @@ export class Jobs {
           try { process.kill(-child.pid, 'SIGKILL'); } catch { /* group already gone */ }
         }
       };
-      let stdout: string | null = '';
+      let stdout: string | null = step === 'ticket' ? null : '';
       child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
         stdout = stdout !== null && stdout.length + chunk.length <= 1048576 ? stdout + chunk : null;
       });
@@ -189,7 +232,7 @@ export class Jobs {
         done({ code, stdout: stdout ?? '' });
       });
     });
-    void work(run, job).then(finish, () => finish(failed(action === 'suggest' ? 'suggest_failed' : 'process_failed')));
+    void work(run, job).then(finish, () => finish(failed(job.action === 'suggest' ? 'suggest_failed' : 'process_failed')));
     return { jobId: job.id };
   }
   shutdown() {

@@ -22,10 +22,10 @@ const text = () => renderer.root.findAllByType('Text' as any).map(n => n.childre
 async function press(accessibilityLabel: string) {
   await act(async () => renderer.root.findByProps({ accessibilityLabel }).props.onPress()); await settle();
 }
-async function open(route: string, reports: object = {}, focus?: string, labels = ['ai-blocked'], actions: string[] = []) {
+async function open(route: string, reports: object = {}, focus?: string, labels = ['ai-blocked'], actions: string[] = [], ticket?: object) {
   vi.useFakeTimers();
   host.readCatalog.mockResolvedValue({ state: 'configured', entries: [{ id: 'demo', label: 'Demo', repo, status: 'available', problems: [] }], problems: [] });
-  host.readIssue.mockResolvedValue(available({ actions, canCancel: labels.includes('ai-blocked'), issue: { number: 42, title: 'Restore builds', url, labels, ...classifyIssue('open', labels) },
+  host.readIssue.mockResolvedValue(available({ ticket, actions, canCancel: labels.includes('ai-blocked'), issue: { number: 42, title: 'Restore builds', url, labels, ...classifyIssue('open', labels) },
     reports: { ...selectReports(repo, 42, [], [], true), selectedRunId: runId, ...reports }, dependencies: { complete: true, records: [] }, mergeEvidence: 'unknown' }));
   host.readRun.mockImplementation(async ({ runId }) => available({ summary: { runId, observations: [], sessions: [{ sessionId: `session-${runId}`, kind: 'edit', at: now }], problems: [] },
     events: [{ at: now, event: 'run_start', runId, issue: 42 }], pr: { number: 15, checksState: runId === '11111111' ? 'failed' : 'pending', checks: [] } }));
@@ -163,4 +163,30 @@ it.each([
   expect(host.relabel).toHaveBeenCalledWith({ deploymentId: 'demo', issue: 42, action });
   expect(text()).toContain('This issue changed. Refreshing.');
   expect(host.readIssue).toHaveBeenCalledTimes(2); expect(host.explain).toHaveBeenCalledTimes(2);
+});
+
+it.each([
+  ['succeeded', null, 'Added the criteria.'],
+  ['failed', 'exit_1', "Couldn't add the criteria (exit_1)."],
+  ['rejected', null, "Orbi didn't apply it."],
+])('shows the proposal, runs amend and refreshes after %s', async (state, reason, message) => {
+  const ticket = { command: 'amend', commentId: 7, updatedAt: now, lines: ['- Find by tag', '- Reload'] };
+  await open('issues', {}, undefined, ['ai-needs-detail'], [], ticket);
+  expect(text()).toContain('- Find by tag\n- Reload');
+  host.command.mockResolvedValue({ jobId: 'job-3' });
+  host.jobs.mockResolvedValue([{ id: 'job-3', issue: 42, action: 'ticket', command: 'amend', state, reason,
+    changes: state === 'succeeded' ? ['## Acceptance', ...ticket.lines] : [] }]);
+  if (state === 'succeeded') {
+    const old = await host.readIssue.mock.results.at(-1)!.value;
+    host.readIssue.mockResolvedValue(available({ ...old.data, ticket: undefined, issue: { ...old.data.issue, labels: [] } }));
+  }
+  await press('Add these criteria and start'); await settle(); await settle();
+  expect(host.command).toHaveBeenCalledExactlyOnceWith({ deploymentId: 'demo', issue: 42, command: 'amend', expected: { commentId: 7, updatedAt: now } });
+  expect(host.explain).toHaveBeenCalledTimes(2);
+  expect(host.readIssue).toHaveBeenCalledTimes(2);
+  expect(text()).toContain(message);
+  if (state === 'succeeded') {
+    expect(text()).toContain('## Acceptance');
+    expect(text()).not.toContain('Add these criteria and start');
+  } else expect(text()).not.toContain('Added the criteria.');
 });

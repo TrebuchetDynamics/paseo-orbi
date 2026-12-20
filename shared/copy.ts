@@ -198,8 +198,23 @@ const jobReasons: Record<string, string> = {
   prerequisite_missing: 'a required tool is missing',
   unknown_status: 'the helper returned an unexpected status',
 };
+export const ticketText = {
+  amend: { label: 'Add these criteria and start', verb: 'add the criteria', success: 'Added the criteria.' },
+  split: { label: 'Create these issues', verb: 'create the issues', success: 'Child issues:' },
+  fix_base: { label: 'Fix the base branch', verb: 'request a base fix', success: 'Base fix issues:' },
+  rejected: "Orbi didn't apply it.", running: 'Running Orbi…', stale: 'The issue may have changed. Refresh it before trying again.',
+  busy: 'Another job is running. Try again when it finishes.', unavailable: 'Could not check the result. Refresh the issue.',
+  unverified: 'Orbi finished, but the changes could not be verified. Refresh the issue.',
+};
+
 export function jobText(job: Job, slots?: number, now = Date.now()) {
   const { action, state, status, reason } = job;
+  if (action === 'ticket') {
+    const copy = ticketText[job.command];
+    if (state === 'running' || state === 'rejected') return ticketText[state];
+    if (state === 'failed') return `Couldn't ${copy.verb} (${reason}).`;
+    return job.changes?.length ? [copy.success, ...job.changes].join('\n') : ticketText.unverified;
+  }
   if (state === 'running') {
     if (action === 'create') return job.phase === 'clone' ? creation.clone : job.phase === 'slots' ? creation.setup : creation.starting;
     const progress = { suggest: 'Reading the repository', start: 'Starting', stop: 'Stopping', update: 'Updating', slots: 'Setting slots' };

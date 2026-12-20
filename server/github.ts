@@ -5,10 +5,10 @@ import type { ConfigRepository } from './config';
 import { effectiveConfig } from './fleet';
 import { GithubAccountError, LabelError, ReadError, type ReadPorts, type ProcessOperation } from './read-ports';
 import { githubLogin } from './github-account';
-import { Comment, selectReports } from './reports';
+import { Comment, selectReports, trustedComments } from './reports';
 
 const positive = z.number().int().positive();
-const RawIssue = z.object({ number: positive, title: z.string().max(1024), state: z.enum(['open', 'closed']), updated_at: z.iso.datetime(), labels: z.array(z.object({ name: z.string().max(100), color: z.string().max(20).optional() })), pull_request: z.unknown().optional() });
+const RawIssue = z.object({ body: z.string().nullish(), number: positive, title: z.string().max(1024), state: z.enum(['open', 'closed']), updated_at: z.iso.datetime(), labels: z.array(z.object({ name: z.string().max(100), color: z.string().max(20).optional() })), pull_request: z.unknown().optional() });
 const sha = z.string().regex(/^[0-9a-f]{40}$/);
 const Pull = z.object({ number: positive, html_url: z.string(), merged_at: z.iso.datetime().nullable(), state: z.enum(['open', 'closed']), head: z.object({ sha }), base: z.object({ repo: z.object({ full_name: z.string() }) }) });
 const Check = z.object({ head_sha: sha.optional(), html_url: z.string().nullable().optional(), id: positive, name: z.string().max(1024), status: z.enum(['queued', 'in_progress', 'completed', 'waiting', 'requested', 'pending']), conclusion: z.enum(['success', 'failure', 'neutral', 'notice', 'cancelled', 'skipped', 'timed_out', 'action_required', 'stale', 'startup_failure']).nullable() });
@@ -17,6 +17,19 @@ class GitHubError extends Error { constructor(readonly code: Problem['code']) { 
 const problem = (code: Problem['code']): Problem => ({ source: 'github', code });
 type Port = Pick<ReadPorts, 'process' | 'clock'> & Partial<Pick<ReadPorts, 'orbi' | 'changeLabel' | 'changeState' | 'postAnswer' | 'createIssue'>>;
 type CacheValue = { at: number; value: unknown };
+
+const acceptanceMarker = '<!-- orbi:acceptance:v1 -->';
+function ticketFor(raw: z.infer<typeof RawIssue>, labels: Readonly<Record<string, string>>, reports: ReportSelection): IssueDetail['ticket'] {
+  if (!reports.complete || raw.state !== 'open') return;
+  const { proposal, failure, baseCi } = reports;
+  const has = (role: string) => raw.labels.some(label => label.name === labels?.[role]);
+  if (has('needs_detail') && proposal && (proposal.command === 'split' || !raw.body?.includes(acceptanceMarker))) return proposal;
+  if (has('blocked') && failure.status === 'available' && failure.data.reason_code === 'base_ci_red'
+    && baseCi.status === 'available' && baseCi.data.state === 'waiting') {
+    const { commentId, updatedAt } = failure.attribution;
+    return { command: 'fix_base', lines: baseCi.data.failing_checks, commentId, updatedAt };
+  }
+}
 
 const excludesQueue = ['in_progress', 'pr_opened', 'fix_needed', 'awaiting_merge', 'merged', 'needs_detail', 'human_review', 'blocked', 'epic'];
 function availableActions(raw: z.infer<typeof RawIssue>, labels: Readonly<Record<string, string>>, reports?: ReportSelection, explanation?: Explanation | null): RelabelAction[] {
@@ -162,12 +175,28 @@ export class GitHubReader {
       }
     });
   }
+  private comments(id: string, key: string, issue: number) {
+    return this.collect(id, `${key}:comments`, page => ({ kind: 'gh-api-get', resource: 'comments', issue, page }), value => {
+      const records = z.array(Comment).parse(value); return { records, count: records.length };
+    }, comment => comment.id);
+  }
+  // Mutations bypass the observation cache, both for authorization and for receipts.
+  async ticketSnapshot(id: string, issue: number) {
+    const { repo, trustedPublisherLogins, labels } = this.repository.resolve(id);
+    const prefix = `${id}:${repo}:${trustedPublisherLogins.join(',')}`;
+    const previous = this.cache.get(`${prefix}:issue:${issue}`)?.value as Observation<IssueDetail> | undefined;
+    this.invalidate(id, repo, issue);
+    const raw = await this.readIssue(id, issue);
+    const comments = await this.comments(id, `${prefix}:reports:${issue}`, issue);
+    const reports = selectReports(repo, issue, comments.records, trustedPublisherLogins, comments.complete);
+    const ticket = ticketFor(raw, labels, reports);
+    return { ticket, changed: previous && JSON.stringify(previous.data?.ticket) !== JSON.stringify(ticket),
+      body: raw.body ?? '', comments: comments.complete ? trustedComments(comments.records, trustedPublisherLogins) : [] };
+  }
   async readIssueReports(id: string, issue: number): Promise<ReportSelection> {
     const deployment = this.repository.resolve(id), key = `${id}:${deployment.repo}:${deployment.trustedPublisherLogins.join(',')}:reports:${issue}`;
     return this.coalesce(key, async () => {
-      const comments = await this.collect(id, `${key}:comments`, page => ({ kind: 'gh-api-get', resource: 'comments', issue, page }), value => {
-        const records = z.array(Comment).parse(value); return { records, count: records.length };
-      });
+      const comments = await this.comments(id, key, issue);
       if (comments.complete) {
         const result = selectReports(deployment.repo, issue, comments.records, deployment.trustedPublisherLogins, true);
         this.remember(this.complete, key, result); return result;
@@ -402,6 +431,7 @@ export class GitHubReader {
         const stage = this.answerStages.get(stageKey);
         if (stage && !summary.labels.includes(stage)) this.answerStages.delete(stageKey);
         const data: IssueDetail = {
+          ticket: ticketFor(raw, labels, reports),
           canCancel: summary.labels.includes(labels?.blocked),
           answerPending: !!stage && summary.labels.includes(stage) && reports.answer.status === 'available',
           actions: workflow ? availableActions(raw, workflow, reports, explanation?.data) : [], issue: { ...summary, ...classifyIssue(raw.state, summary.labels, verified) }, reports, dependencies,

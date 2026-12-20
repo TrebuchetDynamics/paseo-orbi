@@ -3,7 +3,7 @@ import { Progress, Failure, StopAction, StopQuestion, Answer, Scene, BaseCi, Rec
 
 // Contracts checked against Orbi v0.7.48: public-contracts, journal, progress_summary,
 // comment_kind, failure, scene, base_ci_red and delivery_comment. No prose fallback.
-export const Comment = z.object({ html_url: z.string().optional(), id: z.number().int().positive(), updated_at: z.iso.datetime(), user: z.object({ login: z.string() }), body: z.string() });
+export const Comment = z.object({ created_at: z.iso.datetime().optional(), html_url: z.string().optional(), id: z.number().int().positive(), updated_at: z.iso.datetime(), user: z.object({ login: z.string() }), body: z.string() });
 export type Comment = z.infer<typeof Comment>;
 const RunId = z.string().regex(/^[0-9a-f]{8}$/);
 const SceneInput = z.object({ schema: z.literal(1), run_id: RunId, base_branch: z.string().min(1), base_sha: z.string().min(1), pr_url: z.string().min(1), external: z.string(), review_round: z.number().int().nonnegative(), base_advance_round: z.number().int().nonnegative().optional(), verdict_head_unknown_round: z.number().int().nonnegative().optional() }).strict();
@@ -81,15 +81,49 @@ function reportTail(record: Formal) {
     .replace(/\n\n<!-- runner=[^>\n]+ -->$/, '');
   return record.kind === 'failure' ? tail.replace(/\n\n(?:Need help\? Join the Orbi community: |需要帮助？加入 Orbi 用户群：)https:\/\/t\.me\/\+kJRTTpFGBRU0M2Y9$/, '') : tail;
 }
+// Stop authority follows creation, not the edit timestamps used by run reports.
+function proposal(comments: Comment[]): ReportSelection['proposal'] {
+  const stop = comments.find(c => /^(?:@\S+\r?\n)?<!-- orbi:run=[0-9a-f]{8} -->\r?\n<!-- orbi:clarify-stop:[0-9a-f]{64} -->/.test(c.body));
+  if (!stop) return;
+  const body = stop.body.split(/\r?\n/);
+  const start = body.findIndex(line => line.trim().startsWith('<!-- orbi:suggestion:'));
+  const kind = body[start]?.trim().match(/^<!-- orbi:suggestion:v1 kind=(criteria|split) -->$/)?.[1];
+  const end = body.findIndex((line, i) => i > start && line.trim() === '<!-- /orbi/suggestion -->');
+  if (!kind || end < 0) return;
+  const lines = body.slice(start + 1, end).filter(line => line.trim());
+  if (!lines.length) return;
+  if (kind === 'criteria') {
+    if (!lines.every(line => /^- \S/.test(line.trim()))) return;
+  } else {
+    const seen = new Set<number>();
+    for (let i = 0; i < lines.length; i += 2) {
+      const item = lines[i].trim().match(/^(\d+)\. \S/);
+      const after = lines[i].trim().match(/(?:\(after |（等第 )(\d+)(?:\)| 条）)$/);
+      if (!item || seen.has(+item[1]) || (after && !seen.has(+after[1]))
+        || !/^   (?:Acceptance: |验收：)\S/.test(lines[i + 1] ?? '')) return;
+      seen.add(+item[1]);
+    }
+  }
+  return { command: kind === 'criteria' ? 'amend' : 'split', lines, commentId: stop.id, updatedAt: stop.updated_at };
+}
+
+export function trustedComments(raw: unknown[], trusted: readonly string[]) {
+  return raw.flatMap(value => {
+    const parsed = Comment.safeParse(value);
+    return parsed.success && trusted.some(login => login.toLowerCase() === parsed.data.user.login.toLowerCase()) ? [parsed.data] : [];
+  }).sort((a, b) => (a.created_at && b.created_at ? Date.parse(b.created_at) - Date.parse(a.created_at) : 0) || b.id - a.id);
+}
+
 export function selectReports(repo: string, issue: number, raw: unknown[], trusted: readonly string[], complete: boolean): ReportSelection {
   const missing = () => ({ status: 'missing' as const, attribution: null });
   const result: ReportSelection = { selectedRunId: null, attribution: null, complete, problems: complete ? [] : [{ source: 'github', code: 'incomplete' }], progress: missing(), failure: missing(), question: missing(), questionUrl: null, answer: missing(), scene: missing(), baseCi: missing(), mergedReceipt: missing(), prIdentity: { status: 'missing' } };
   // Initial incomplete reads cannot establish a current run.
   if (!complete) return result;
-  const records = raw.flatMap(value => {
-    const parsed = Comment.safeParse(value);
-    if (!parsed.success || !trusted.some(login => login.toLowerCase() === parsed.data.user.login.toLowerCase())) return [];
-    const record = formal(parsed.data); return record ? [record] : [];
+  const comments = trustedComments(raw, trusted);
+  const suggestion = proposal(comments);
+  if (suggestion) result.proposal = suggestion;
+  const records = comments.flatMap(comment => {
+    const record = formal(comment); return record ? [record] : [];
   }).sort((a, b) => Date.parse(b.comment.updated_at) - Date.parse(a.comment.updated_at) || b.comment.id - a.comment.id);
   const latest = records.find(r => r.run);
   if (!latest) return result;
