@@ -24,7 +24,14 @@ export const deploymentsAct = defineRpc({ name: 'deployments.act', input, output
   z.object({ jobId: id }).strict(),
   z.object({ refused: z.enum(['busy', 'helper_missing', 'deployment_unavailable', 'disposed', 'checkout_conflict', 'push_required', 'already_deployed', 'model_unavailable']) }).strict(),
 ]) });
-const job = z.object({
+export const ticketCommand = z.enum(['amend', 'split', 'fix_base']);
+export type TicketCommand = z.infer<typeof ticketCommand>;
+const issue = z.number().int().positive();
+export const issuesCommand = defineRpc({ name: 'issues.command',
+  input: z.object({ deploymentId: DeploymentId, issue, command: ticketCommand }).strict(),
+  output: z.union([z.object({ jobId: id }).strict(), z.object({ refused: z.enum(['stale', 'busy']) }).strict()]),
+});
+const deploymentJob = z.object({
   id, deploymentId: DeploymentId.nullable(), phase: z.enum(['clone', 'start', 'slots']).optional(),
   action: z.enum(['create', 'start', 'stop', 'update', 'slots']),
   state: z.enum(['running', 'succeeded', 'failed']),
@@ -32,6 +39,11 @@ const job = z.object({
   reason: z.string().regex(/^(?:[a-z_]{1,64}|exit_\d+)$/).nullable(), mutated: z.boolean(),
   startedAt: z.iso.datetime(), endedAt: z.iso.datetime().nullable(),
 }).strict();
+const job = z.union([deploymentJob, deploymentJob.extend({
+  deploymentId: DeploymentId, action: z.literal('ticket'), kind: z.literal('ticket'), issue, command: ticketCommand,
+  state: z.enum(['running', 'succeeded', 'failed', 'rejected']), status: z.null(),
+  reason: z.string().regex(/^[a-zA-Z_][a-zA-Z_0-9 -]{0,79}$/).nullable(), changes: z.array(z.string()).optional(),
+})]);
 export type Job = z.infer<typeof job>;
 export const jobsList = defineRpc({ name: 'jobs.list', input: z.object({ deploymentId: DeploymentId.optional() }).strict(), output: z.array(job) });
-export const jobMinutes = { clone: 10, start: 20, stop: 15, update: 20, slots: 35 };
+export const jobMinutes = { ticket: 10, clone: 10, start: 20, stop: 15, update: 20, slots: 35 };

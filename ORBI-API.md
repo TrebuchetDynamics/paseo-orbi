@@ -51,6 +51,14 @@ The only label writes are `gh api --method POST repos/R/issues/N/labels -f 'labe
 
 On `{ok:true, issue:N}`, invalidate issue lists and open issue N. On `{ok:false, reason}`, keep the draft. `forbidden` means check repository permissions, `logged_out` means sign in on the host, `rate_limited` pauses GitHub requests for 60 seconds, and `failed` means check GitHub before retrying to avoid duplicates.
 
+### Ticket commands
+
+`issues.get` can include `ticket: {command, lines, commentId, updatedAt}`. The lines are read-only. On an open issue with `needs_detail`, only the newest trusted clarification stop in creation order counts (optional mention, run marker, `orbi:clarify-stop:<digest>`). A missing or invalid suggestion there supersedes older proposals. `kind=criteria` offers `amend` unless the body already contains `<!-- orbi:acceptance:v1 -->`; `kind=split` offers `split`. For `blocked`, `fix_base` requires the current trusted failure to be `base_ci_red` with a `waiting` base CI block.
+
+`issues.command({deploymentId, issue, command: 'amend' | 'split' | 'fix_base'})` re-reads the issue and comments. It returns `{refused: 'stale' | 'busy'}` or `{jobId}`. The daemon runs `<deploy_home>/.orbi/bin/orbi <amend|split|fix-base> --config <config> --repo <R> --issue <N>` in `deploy_home`, never a slash comment. One ticket job per issue, ten-minute timeout.
+
+Follow the ID in `jobs.list({deploymentId})` (`kind: 'ticket'`, `issue`, `command`). Only exit 0 means `succeeded`. On exit 1 a new trusted `orbi-<command>-command-rejected` receipt means `rejected`; `-failed step=<step>` means `failed` with that step, otherwise `failed` with `exit_1`. `changes` lists the observed marked Acceptance section or child/fix issue numbers from the new receipt, not process output. Refresh issue detail on completion.
+
 ### Stop answers
 
 `issues.answer({deploymentId, issue, questionId, action, value?, reason?})` answers the latest unanswered `orbi:question:v1` from `issues.get`. Confirm once in issue detail. For `accept`, send the exact option label, free text (up to 2,000 characters), or `true` for Yes. No and Decline require `decline` plus a nonblank `reason`, copied to both `value` and `reason`. Only a blocked issue permits `cancel` (`value: true`). This does not answer draft questions or change labels.
@@ -82,7 +90,7 @@ The daemon resolves the ID through discovery and reads `plugins["kit@kit"][0].in
 - `start` (20 minutes): the same Kit helper with `start --repo-dir <dir> --pi-providers <path> --pi-provider <provider> --pi-model <model> [--allow-metered] --json`.
 - `slots` (only for 2–5, 35 minutes): `set <config> slots <N> --json`, using `preparation.target` or a freshly discovered repository match. Failure here leaves the successful start visible as a partial result.
 
-`jobs.list({deploymentId?})` returns newest first: `{id, deploymentId, action, phase?, state, status, reason, mutated, startedAt, endedAt}`. Times are ISO UTC; `endedAt` is null while `running`. Only exit 0 and matching JSON action/status yield `succeeded`: `started`/`already-running`, `stopped`, `updated`/`up_to_date`/`unchanged`, or `applied` for `set`. Otherwise `failed` carries a bounded error code and mutation flag from exit 1/2, `unknown_status`, `exit_<code>` or `timeout`. No helper text or paths cross RPC. Completion invalidates discovery and inventory. History is in memory only (50 jobs, 24 hours); see [operating limits](docs/operator-guide.md#deployment-jobs).
+`jobs.list({deploymentId?})` returns newest first: `{id, deploymentId, action, phase?, state, status, reason, mutated, startedAt, endedAt}`. Times are ISO UTC; `endedAt` is null while `running`. For deployment jobs, only exit 0 and matching JSON action/status yield `succeeded`: `started`/`already-running`, `stopped`, `updated`/`up_to_date`/`unchanged`, or `applied` for `set`. Otherwise `failed` carries a bounded error code and mutation flag from exit 1/2, `unknown_status`, `exit_<code>` or `timeout`. No helper text or paths cross RPC. Completion invalidates discovery and inventory. History is in memory only (50 jobs, 24 hours); see [operating limits](docs/operator-guide.md#deployment-jobs).
 
 ---
 
@@ -201,9 +209,9 @@ check
 setup [--repo] [--installed-dir] [--json]
 milestone set <title>                             # manual active_milestone advance
 notify <subcommand>                               # send / check notification setup
-fix-base <issue>                                  # ticket command, same receipt as the comment
-amend <issue>
-split <issue>
+fix-base --config <path> --repo <R> --issue <N>   # ticket command, same receipt as the comment
+amend --config <path> --repo <R> --issue <N>
+split --config <path> --repo <R> --issue <N>
 ```
 
 Global flags: `-h/--help`, `--version`, `--config <path>` (default from

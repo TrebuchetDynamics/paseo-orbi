@@ -15,7 +15,7 @@ import { AttentionReader } from './server/attention';
 import { BlockersReader } from './server/blockers';
 import { servicesInventory } from './shared/services';
 import { candidates } from './server/create-deployment';
-import { deploymentsCandidates, deploymentsAct, jobsList } from './shared/jobs';
+import { deploymentsCandidates, deploymentsAct, jobsList, issuesCommand } from './shared/jobs';
 import { Jobs } from './server/jobs';
 import { workspaceShortcutStatus } from './shared/workspace-shortcut';
 
@@ -51,6 +51,7 @@ export default function contribute(server: PluginServerContext) {
   server.handle(workspaceShortcutStatus, async input => (await repository).ports.shortcut(input.deploymentId));
   server.handle(issuesList, async input => (await github).listIssues(input.deploymentId, input.page, input.state, input.label ?? null));
   server.handle(issuesGet, async input => (await github).getIssue(input.deploymentId, input.issue));
+  server.handle(issuesCommand, async input => jobs.ticket(input, await github));
   server.handle(issuesAnswer, async input => (await github).answer(input));
   server.handle(issuesCreate, async input => (await github).create(input));
   server.handle(issuesRelabel, async ({ deploymentId, issue, action }) => (await github).relabel(deploymentId, issue, action));

@@ -56,7 +56,7 @@ function FamilyActions({ hostId, hostLabel, entry, group, theme, stale, reachabl
   const [submitted, setSubmitted] = useState<{ id: string; slots?: number } | null>(null);
   const { data, refetch, isError, dataUpdatedAt } = useQuery({
     queryKey: ['paseo-orbi', hostId, deploymentId, 'jobs.list'],
-    queryFn: () => list({ deploymentId }), enabled: reachable, retry: false,
+    queryFn: async () => (await list({ deploymentId })).filter(job => job.action !== 'ticket'), enabled: reachable, retry: false,
     refetchInterval: ({ state }) => state.error || state.data?.[0]?.state === 'running' ? 5000 : false,
   });
   const job = data?.[0];

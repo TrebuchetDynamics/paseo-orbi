@@ -1,10 +1,12 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { issuesCommand, jobsList } from '../shared/jobs';
 import { Text, View } from 'react-native';
 import { useRpc, type PluginClientContext, type PluginScreenProps } from '@getpaseo/plugin/client';
 import { issuesGet, issuesAnswer, type AnswerRequest, type StopQuestion, issuesExplain, issuesRelabel, type RelabelAction, type Explanation, type IssueDetail as Detail } from '../shared/issues';
 import { runsRead, type RunDetails } from '../shared/runs';
 import { ActionButton } from './action-button';
-import { answerText, controlWarning, relabelMessage, relabelText, explainReasonText, failureGuidance, attemptReasonText, questionClassText, stageText } from '../shared/copy';
+import { ticketText, jobText, answerText, controlWarning, relabelMessage, relabelText, explainReasonText, failureGuidance, attemptReasonText, questionClassText, stageText } from '../shared/copy';
 import { waitGuidance } from '../shared/blockers';
 import { claimOf, ObservationView, sessionWriterGuidance, useObservationQuery, type Reach } from './observation';
 import { GitHubEvidenceLink } from './github-evidence-link';
@@ -40,6 +42,48 @@ function StatusSentence({ data, theme, deploymentId, openScreen }: Props & { dat
 }
 
 type AnswerControls = Pick<Props, 'deploymentId' | 'issue' | 'theme'> & { enabled: boolean; refresh: () => Promise<unknown> };
+function TicketAction({ deploymentId, issue, hostId, theme, enabled, refresh, ticket }: AnswerControls & {
+  hostId: string; ticket?: Detail['ticket'];
+}) {
+  const command = useRpc(issuesCommand), list = useRpc(jobsList);
+  const [sending, setSending] = useState(false);
+  const [jobId, setJobId] = useState<string>();
+  const [notice, setNotice] = useState('');
+  const job = useQuery({
+    queryKey: ['paseo-orbi', hostId, deploymentId, 'ticket', issue, jobId], enabled: !!jobId, retry: false,
+    queryFn: async () => (await list({ deploymentId })).find(j => j.id === jobId && j.action === 'ticket' && j.issue === issue) ?? null,
+    refetchInterval: ({ state }) => state.data?.state === 'running' && !state.error ? 2000 : false,
+  });
+  useEffect(() => {
+    if (!jobId || (!job.isError && (!job.isSuccess || job.data?.state === 'running'))) return;
+    setNotice(job.isError || !job.data ? ticketText.unavailable : jobText(job.data));
+    setJobId(undefined);
+    void refresh();
+  }, [jobId, job.data, job.isError, job.isSuccess, refresh]);
+  async function submit() {
+    if (!ticket || sending || jobId) return;
+    setSending(true);
+    setNotice('');
+    try {
+      const result = await command({ deploymentId, issue, command: ticket.command });
+      if ('jobId' in result) setJobId(result.jobId);
+      else {
+        setNotice(ticketText[result.refused]);
+        if (result.refused === 'stale') await refresh();
+      }
+    } catch { setNotice(ticketText.unavailable); }
+    setSending(false);
+  }
+  const text = { color: theme.colors.foreground };
+  const label = ticket && ticketText[ticket.command].label;
+  return <>
+    {ticket?.lines.map((line, i) => <Text key={i} style={text}>{line}</Text>)}
+    {label && <ActionButton theme={theme} variant="primary" label={label} accessibilityName={label}
+      disabled={!enabled} busy={sending || !!jobId} onPress={() => void submit()} />}
+    {(sending || jobId || notice) && <Text accessibilityLiveRegion="polite" style={text}>{notice || ticketText.running}</Text>}
+  </>;
+}
+
 function AnswerForm({ deploymentId, issue, theme, enabled, refresh, q, canCancel }: AnswerControls & {
   q: StopQuestion; canCancel: boolean;
 }) {
@@ -240,6 +284,8 @@ export function IssueDetail(props: Props) {
     <ObservationView {...props} {...explanation}>{value => <StatusSentence {...props} data={value} />}</ObservationView>
     <IssueActions key={`${props.hostId}:${deploymentId}:${repo}:${issue}`} {...props} actions={data?.actions ?? []} enabled={detail.canRefresh && !explanation.refreshing}
       refresh={() => Promise.all([detail.refresh(), explanation.refresh()])} />
+    <TicketAction key={`ticket:${props.hostId}:${deploymentId}:${repo}:${issue}`} {...props} ticket={data?.ticket}
+      enabled={detail.canRefresh} refresh={detail.refresh} />
     {data && <NeedsYou {...props} data={data} enabled={detail.canRefresh} refresh={detail.refresh} />}
     {heading('Progress')}
     <Text style={text}>{progress ? stageText(progress.step) : 'Progress unavailable'}</Text>
