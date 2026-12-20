@@ -35,7 +35,7 @@ function progress(runs: RunSummary[]) {
 function waitingReason(item: DeploymentStatus['active'][number], runs: RunSummary[]) {
   if (item.labels.includes('ai-awaiting-merge')) return labelText('awaiting_merge');
   if (item.state === 'checks_pending' || runs.some(run => run.issue === item.number && run.stage === 'checks')) return explainReasonText('checks_pending');
-  return explainReasonText('waiting_for_idle_runner');
+  return 'No worker holds this issue. The reason is unknown.';
 }
 
 export function Home({ theme, hostId, selected, inventory, openScreen, ...reach }: Reach & {
@@ -66,6 +66,7 @@ export function Home({ theme, hostId, selected, inventory, openScreen, ...reach 
   const section = (observation?: Observation<unknown>) => ({ theme, claim: claimOf(observation, reach), observedAt: observation?.lastSuccessfulAt ?? null });
   const text = { color: theme.colors.foreground };
   const attentionSection = section(attention.observation);
+  const attentionProblem = attention.observation?.problems[0];
   const attentionData = attention.observation?.data;
   const needs = attentionData?.records.filter(row => row.class === 'needs_you') ?? [];
   const recovering = attentionData?.records.filter(row => row.class === 'recovering') ?? [];
@@ -85,12 +86,14 @@ export function Home({ theme, hostId, selected, inventory, openScreen, ...reach 
   const dispatch = config.data?.keys.dispatch_label;
   return <View testID="orbi-home" style={{ gap: 16 }}>
     <Text style={text}>{`Repository: ${selected.label} (${repo})`}</Text>
-    <Section title="Needs you" {...attentionSection}>
+    <Section title="Needs you" {...attentionSection} onRefresh={attentionProblem ? () => { void attention.refresh(); } : undefined}
+      refreshDisabled={!attention.canRefresh} refreshing={attention.refreshing}>
       {needs.map(item => <View key={item.number} style={{ gap: 4 }}>
         {row(item, reason(item))}
         <GitHubEvidenceLink theme={theme} repo={repo} number={item.number} kind="issues" url={item.url} questionUrl={item.questionUrl} />
       </View>)}
       {attentionData?.complete === false && <Text style={text}>Some issues could not be read</Text>}
+      {attentionProblem && <Text style={text}>{`${attentionProblem.source}: ${attentionProblem.code} ${repairGuidance[attentionProblem.code] ?? 'Try Refresh again later.'}`}</Text>}
       {attentionData?.complete && !needs.length && attentionSection.claim.reach && attentionSection.claim.state === 'available' && <Text style={text}>Nothing needs you.</Text>}
     </Section>
     <Section title="Running now" {...section(fleet.observation)} onRefresh={() => { void fleet.refresh(); void runs.refresh(); }}

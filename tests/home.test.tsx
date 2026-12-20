@@ -109,6 +109,17 @@ it('keeps questions and links on partial reads without claiming absence', async 
   expect(text(renderer)).not.toContain('Nothing needs you.');
   expect(text(renderer)).toContain('Some issues could not be read');
 });
+it('explains denied attention reads and retries without guessing why an unheld issue waits', async () => {
+  host.readAttention.mockResolvedValueOnce({ complete: false, records: [], problems: [{ source: 'github', code: 'auth_denied' }] });
+  host.readRuns.mockResolvedValue(observed([]));
+  const { renderer, press } = await render();
+  expect(text(renderer)).toContain('github: auth_denied Ask the operator');
+  expect(text(renderer)).not.toContain('Nothing needs you.');
+  expect(text(renderer)).toContain('#7 Issue 7\nNo worker holds this issue. The reason is unknown.');
+  await press('Refresh Needs you');
+  expect(text(renderer)).toContain('#5 Deploy');
+  expect(text(renderer)).not.toContain('auth_denied');
+});
 it('keeps attention independent when status is rate limited', async () => {
   host.readFleet.mockResolvedValue({ ...fleet, state: 'stale', lastSuccessfulAt: '2026-11-19T17:58:00Z', problems: [{ source: 'orbi', code: 'rate_limited' }] });
   const { renderer, press } = await render();
