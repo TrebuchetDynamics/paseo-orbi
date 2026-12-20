@@ -186,6 +186,18 @@ If controls are disabled and Kit's helper is missing, install or repair Kit for 
 
 Progress refreshes every five seconds. A busy response means this deployment or both host job slots are occupied; wait for completion. Start and Update time out after 20 minutes, Stop after 15, Slots after 35. A timeout kills the helper process group and can leave scheduling paused. If changes may have been applied, Refresh and check timers and configuration before acting again. Disabling, updating or reloading the plugin or stopping the daemon kills running jobs and logs them as failed (`interrupted`); job history does not survive a restart.
 
+### Remove and restore a deployment
+
+In **Services → Details**, choose **Remove deployment** at the bottom. Check the repository and host, type the repository name shown (without the owner), then choose **Remove**. This stops Orbi and archives the setup, leaving the checkout and GitHub alone. Allow up to 40 minutes. On success, Services shows **Removed. The archive can restore it.**
+
+Wait for other jobs and insights to finish. The checkout must be outside the deploy home, and the deploy home and `~/.local/state` must share a filesystem. For `stop_unverified`, check the host’s workers and timers and resolve the stop failure before retrying. If archiving or reloading failed, check both the original locations and the archive for a partial move first.
+
+Restore manually as the same user on that host. In `~/.local/state/orbi-removed-<UTC YYYYMMDD-HHMMSS>-<id>/`:
+
+1. Move `.config/systemd/user/*` back under `~/.config/systemd/user/`. Merge links into existing `.wants/` directories, preserving symlinks and drop-ins. Do not overwrite another installation.
+2. Move `.local/share/<deploy home>` back to `~/.local/share/<deploy home>` (use the original location for a custom deploy home).
+3. Run `systemctl --user daemon-reload`, then `systemctl --user enable --now <timer>` for each name in `enabled-timers.txt`. Leave unlisted timers disabled. Refresh Services.
+
 ## Authorized installation (not performed here)
 
 Plugins are trusted, unsandboxed host code. Obtain explicit operator approval before enabling plugins or installing. Once approved, inspect the target daemon's root `pluginsEnabled` switch. If absent/false, obtain separate explicit consent before enabling it; do not assume plugin installation grants that consent. Use the [official direct-Git flow](https://paseo.sh/docs/plugins/publishing.md#share-through-github-or-git):

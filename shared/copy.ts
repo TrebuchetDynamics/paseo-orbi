@@ -286,8 +286,18 @@ export function jobText(job: Job, slots?: number, now = Date.now()) {
   const settings = { model: 'Changing model', milestone: 'Setting milestone', update_all: 'Updating all deployments' };
   if (state === 'running') {
     if (action === 'create') return job.phase === 'clone' ? creation.clone : job.phase === 'slots' ? creation.setup : creation.starting;
-    const progress = { ...settings, health: 'Checking health', notify: 'Sending test message', prune: 'Checking cleanup', suggest: 'Reading the repository', start: 'Starting', stop: 'Stopping', update: 'Updating', slots: 'Setting slots' };
+    const progress = { ...settings, remove: 'Removing', health: 'Checking health', notify: 'Sending test message', prune: 'Checking cleanup', suggest: 'Reading the repository', start: 'Starting', stop: 'Stopping', update: 'Updating', slots: 'Setting slots' };
     return `${progress[action]}… ${Math.max(0, Math.floor((now - Date.parse(job.startedAt)) / 60000))} min`;
+  }
+  if (action === 'remove') {
+    if (state === 'succeeded') return 'Removed. The archive can restore it.';
+    if (reason === 'checkout_inside_deploy_home') return "Couldn't remove: the checkout is inside the deploy home. Separate them first.";
+    if (reason === 'cross_device') return "Couldn't remove: the deploy home and archive must be on the same filesystem.";
+    if (reason === 'insights_running') return "Couldn't remove: insights are running. Wait for them to finish.";
+    if (reason === 'archive_failed' || reason === 'reload_failed' || reason === 'timeout' || reason === 'interrupted')
+      return `Removal incomplete (${reason}). Check the archive and service timers before retrying.`;
+    if (reason === 'process_failed' || reason === 'deployment_unavailable') return `Couldn't remove (${reason}). Refresh services and check the deployment.`;
+    return `Couldn't remove: stopping didn't finish (${reason}).`;
   }
   if (action === 'health') return job.health ? healthText(job.health) : `Couldn't check health (${reason}).`;
   if (action === 'notify') return state === 'succeeded' ? 'Test message sent' : `Couldn't send (${reason}). Check the chat settings in orbi.toml.`;

@@ -17,7 +17,7 @@ export const deploymentsMilestones = defineRpc({ name: 'deployments.milestones',
 });
 const slots = z.number().int().min(1).max(5);
 const id = z.string().regex(/^job-\d+$/);
-const verbs = z.enum(['start', 'stop', 'update', 'health', 'notify']);
+const verbs = z.enum(['start', 'stop', 'remove', 'update', 'health', 'notify']);
 const input = z.union([
   z.strictObject({ action: z.literal('prune'), previewId: id.optional() }),
   z.strictObject({ action: z.literal('update_all') }),
@@ -63,7 +63,7 @@ export const updateRow = z.strictObject({ deploymentId: DeploymentId.nullable(),
 });
 const deploymentJob = z.object({
   id, deploymentId: DeploymentId.nullable(), phase: z.enum(['clone', 'start', 'slots']).optional(),
-  action: z.enum(['create', 'start', 'stop', 'update', 'slots', 'suggest', 'model', 'milestone', 'update_all', 'health', 'notify', 'prune']),
+  action: z.enum(['create', 'start', 'stop', 'remove', 'update', 'slots', 'suggest', 'model', 'milestone', 'update_all', 'health', 'notify', 'prune']),
   model: z.string().max(401).optional(), title: milestoneTitle.optional(), deployments: z.array(updateRow).optional(),
   health: health.optional(), candidates: candidates.optional(),
   removed: z.strictObject({ units: z.int().nonnegative(), worktrees: z.int().nonnegative() }).optional(),
@@ -79,7 +79,7 @@ const job = z.union([deploymentJob, deploymentJob.extend({
 })]);
 export type Job = z.infer<typeof job>;
 export const jobsList = defineRpc({ name: 'jobs.list', input: z.object({ deploymentId: DeploymentId.optional() }).strict(), output: z.array(job) });
-export const jobMinutes = { health: 3, prune: 15, notify: 1, ticket: 10, suggest: 20, clone: 10, start: 20, stop: 15, update: 20, slots: 35, model: 35, milestone: 2, update_all: 60 };
+export const jobMinutes = { remove: 40, health: 3, prune: 15, notify: 1, ticket: 10, suggest: 20, clone: 10, start: 20, stop: 15, update: 20, slots: 35, model: 35, milestone: 2, update_all: 60 };
 
 export const issuesSuggest = defineRpc({ name: 'issues.suggest',
   input: z.object({ deploymentId: DeploymentId, count: z.number().int().min(1).max(3) }).strict(),

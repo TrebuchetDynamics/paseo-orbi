@@ -717,3 +717,34 @@ export default async function globalSetup() {
   process.env.PASEO_E2E_LEASE = path;
   return running.cleanup;
 }
+
+// Separate from the approval-gated daemon lanes: only fixture executables on PATH.
+export async function controlHost(home: string) {
+  const bin = join(home, 'bin'), units = join(home, '.config/systemd/user');
+  const script = join(home, 'skills/orbi/scripts/orbi_control.py');
+  const stub = await readFile(new URL('./fixtures/control.py', import.meta.url), 'utf8');
+  for (const dir of [bin, units, dirname(script), join(home, '.claude/plugins')]) await mkdir(dir, { recursive: true });
+  await writeFile(join(home, '.claude/plugins/installed_plugins.json'), JSON.stringify({ plugins: { 'kit@kit': [{ installPath: home }] } }));
+  await writeFile(script, stub);
+  await symlink('/usr/bin/python3', join(bin, 'python3'));
+  const install = (file: string) => writeFile(file, `#!/usr/bin/python3 -I\n${stub}`, { mode: 0o700 });
+  for (const name of ['gh', 'git', 'systemctl', 'journalctl']) await install(join(bin, name));
+  const cli = (id: string) => join(home, `orbi-${id}/.orbi/bin/orbi`);
+  for (const id of ['alpha', 'beta', 'new']) {
+    if (id !== 'new') {
+      await mkdir(join(home, 'git', id), { recursive: true });
+      await writeFile(join(units, `orbi-${id}@.service`), '');
+    }
+    await mkdir(dirname(cli(id)), { recursive: true });
+    await install(cli(id));
+    await writeFile(join(home, `orbi-${id}/.orbi/env`), 'API_KEY=CONTROL_TOKEN\n');
+    await writeFile(join(home, `${id}.toml`), `repo_dir = "${home}/git/${id}"
+deploy_home = "${home}/orbi-${id}"
+source_repos = ["Acme/${id}"]
+unit_name = "${id}"
+pi_provider = "example"
+pi_model = "${id === 'beta' ? 'large' : 'small'}"
+pi_providers = "models.json"\n`);
+  }
+  return { bin, script, cli, calls: async () => (await readFile(join(home, 'calls'), 'utf8')).trim().split('\n').map(line => JSON.parse(line)) };
+}

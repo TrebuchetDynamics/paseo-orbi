@@ -31,7 +31,7 @@ check the workers on the selected host and change how many can run at once.
 | Manage deliveries | Stop work, hold a merge, approve a checklist, change priority, close or reopen an issue. | Available |
 | Amend, split and fix-base | Apply proposed criteria, split work into issues or request a fix for failing base checks. | Available |
 | Deployment settings and bulk updates | Change the model or active milestone, or update all deployments. | Available |
-| Health and cleanup | Check deployment health and preview finished worktrees before removing them. | Available |
+| Health and cleanup | Check deployment health, send a test message and preview worktree cleanup. | Available |
 | Remove a deployment | Stop a deployment and keep a restorable archive on the host. | Available |
 
 ## How it works
@@ -69,7 +69,7 @@ paseo plugin logs paseo-orbi
 ```
 
 Check that `paseo plugin ls` shows `paseo-orbi` as `running`.
-Select the same host in Paseo.
+Select the same host in Paseo. Check the host and repository before confirming any action.
 Open Orbi in the sidebar or press Ctrl+K and search Orbi.
 
 **Try it:** On Home, choose an issue under **Needs you** or **Running now**.
@@ -84,13 +84,13 @@ path, then choose **Refresh services**. See [Failure and repair](docs/operator-g
 ## Requirements and compatibility
 
 The plugin requires Paseo `>0.15.0` on Linux; this is an installation requirement, not a tested version list.
-Orbi engine updates need no plugin release while the [public documents](ORBI-API.md#0-public-read-only-documents) stay compatible.
+Orbi engine updates need no plugin release while the [public documents](ORBI-API.md#0-control-reference) stay compatible.
 
 ## Security and permissions
 
 Anyone with access to the plugin on a host can act on its deployments using the daemon user's permissions.
 The server reads systemd units, journal entries, Orbi configuration and GitHub data.
-It can run [documented commands](ORBI-API.md), including GitHub writes through `gh`, Orbi commands and Kit deployment jobs.
+It can run [documented commands](ORBI-API.md#0-control-reference), including GitHub writes through `gh`, Orbi commands and Kit deployment jobs.
 It sends no local paths, PIDs, tokens or raw logs to clients.
 
 ## FAQ

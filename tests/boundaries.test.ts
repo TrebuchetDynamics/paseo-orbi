@@ -186,10 +186,12 @@ describe('package_and_registration boundaries', () => {
   it('limits transitive runtime capabilities to approved named imports and fixed RPCs', () => {
     const nodeImports: Record<string, string[]> = {
       'node:fs': ['constants'], 'node:fs/promises': ['lstat', 'realpath', 'stat', 'open', 'opendir', 'statfs'],
-      'node:path': ['basename', 'dirname', 'resolve', 'isAbsolute', 'normalize', 'relative', 'sep'],
+      'node:path': ['join', 'basename', 'dirname', 'resolve', 'isAbsolute', 'normalize', 'relative', 'sep'],
       'node:os': ['homedir'], 'node:child_process': ['spawn'], 'node:crypto': ['createHash'],
     };
     const rpcNames: string[] = [];
+    const contracts = new Map<string, string>();
+    const registered: string[] = [];
     for (const file of modules) {
       const source = ts.createSourceFile(file, read(file), ts.ScriptTarget.Latest, true);
       function visit(node: ts.Node) {
@@ -203,7 +205,9 @@ describe('package_and_registration boundaries', () => {
             expect(node.importClause?.name, `${file}: no default capability import`).toBeUndefined();
             const bindings = node.importClause?.namedBindings;
             expect(bindings && ts.isNamedImports(bindings), `${file}: no namespace capability import`).toBe(true);
-            const allowed = name.startsWith('node:') ? nodeImports[name] : name === '@getpaseo/plugin/client' ? ['useRpc', 'useHosts'] : name === '@getpaseo/plugin' ? ['defineRpc'] : [];
+            const allowed = file === 'server/remove-deployment.ts' && name === 'node:fs/promises'
+              ? ['mkdir', 'readdir', 'realpath', 'rename', 'stat', 'writeFile']
+              : name.startsWith('node:') ? nodeImports[name] : name === '@getpaseo/plugin/client' ? ['useRpc', 'useHosts'] : name === '@getpaseo/plugin' ? ['defineRpc'] : [];
             expect(allowed, `${file}: bounded node module`).toBeDefined();
             if (bindings && ts.isNamedImports(bindings)) for (const binding of bindings.elements.filter(b => !b.isTypeOnly)) expect(allowed).toContain((binding.propertyName ?? binding.name).text);
           }
@@ -211,12 +215,16 @@ describe('package_and_registration boundaries', () => {
         if (ts.isCallExpression(node)) {
           expect(node.expression.kind, `${file}: no dynamic import`).not.toBe(ts.SyntaxKind.ImportKeyword);
           expect(node.expression.getText(source), `${file}: no dynamic capability loader`).not.toMatch(/^(require|eval|Function)$/);
+          if (file === 'index.server.ts' && node.expression.getText(source) === 'server.handle') registered.push(node.arguments[0].getText(source));
           if (node.expression.getText(source) === 'defineRpc') {
             const arg = node.arguments[0]; expect(ts.isObjectLiteralExpression(arg)).toBe(true);
             if (ts.isObjectLiteralExpression(arg)) {
               const name = arg.properties.find(p => ts.isPropertyAssignment(p) && p.name.getText(source) === 'name');
               expect(name && ts.isPropertyAssignment(name) && ts.isStringLiteral(name.initializer)).toBe(true);
-              if (name && ts.isPropertyAssignment(name) && ts.isStringLiteral(name.initializer)) rpcNames.push(name.initializer.text);
+              if (name && ts.isPropertyAssignment(name) && ts.isStringLiteral(name.initializer)) {
+                rpcNames.push(name.initializer.text);
+                if (ts.isVariableDeclaration(node.parent)) contracts.set(node.parent.name.getText(source), name.initializer.text);
+              }
             }
           }
         }
@@ -224,6 +232,9 @@ describe('package_and_registration boundaries', () => {
       }
       visit(source);
     }
+    const reference = read('ORBI-API.md').split('## 0. Control reference')[1]?.split('\n## ')[0] ?? '';
+    const documented = [...reference.matchAll(/^\| `([\w.]+)`/gm)].map(m => m[1]);
+    expect([...new Set(documented)].sort(), 'Control reference vs server.handle').toEqual(registered.map(id => contracts.get(id)).sort());
     expect(rpcNames.sort()).toEqual(['attention.list', 'blockers.list', 'blockers.read', 'deployments.act', 'deployments.candidates', 'deployments.config', 'deployments.list', 'deployments.milestones', 'fleet.read', 'github.account', 'home.overview', 'issues.answer', 'issues.command', 'issues.create', 'issues.explain', 'issues.get', 'issues.list', 'issues.relabel', 'issues.search', 'issues.suggest', 'issues.suggestions', 'jobs.list', 'runs.list', 'runs.read', 'services.inventory', 'workspace.shortcut']);
     const port = read('server/read-ports.ts');
     expect([...port.matchAll(/command = '([^']+)'/g)].map(m => m[1]).sort()).toEqual(['gh', 'journalctl', 'systemctl']);
@@ -265,7 +276,7 @@ describe('package_and_registration boundaries', () => {
     expect(adapter).toContain("stdio: ['ignore', 'pipe', 'ignore']");
     expect(adapter).toContain('detached: true');
     expect(adapter).toContain("process.kill(-child.pid, 'SIGKILL')");
-    expect(adapter).toContain("spawn(childOptions?.orbiCli ?? (step === 'clone' ? 'gh' : 'python3'), args");
+    expect(adapter).toContain("spawn(childOptions?.orbiCli ?? (step === 'remove' ? 'systemctl' : step === 'clone' ? 'gh' : 'python3'), args");
     expect(adapter).toContain("['suggest', '--config', configPath, '--repo', repo, '--json', '--count', String(count)]");
     expect(read('server/read-ports.ts')).toContain("envFor && path === resolve(root, '.orbi/env')");
     expect(adapter).toContain("run('ticket', [verb, '--config', configPath, '--repo', repo, '--issue', String(issue)], deployHome, { orbiCli })");
@@ -282,7 +293,7 @@ describe('package_and_registration boundaries', () => {
     expect(adapter).toContain("resolve(path, 'skills/orbi/scripts/orbi_control.py')");
     expect(adapter).toContain("['set', configPath, 'slots', String(input.slots), '--json']");
     expect(adapter).toContain("[input.action, '--repo-dir', repoDir, '--config', configPath, '--json']");
-    expect(adapter).not.toMatch(/'systemctl'|'journalctl'|'--user'|shell:\s*true/);
+    expect(adapter).not.toMatch(/'journalctl'|'--user'|shell:\s*true/);
     const { deploymentsAct } = await import('../shared/jobs');
     expect(adapter).toContain("['-B', script, 'update', 'all', '--wait-minutes', '50', '--json']");
     expect(adapter).toContain("['milestone', 'set', '--config', configPath, title]");
@@ -307,17 +318,26 @@ describe('package_and_registration boundaries', () => {
     expect(deploymentsAct.input.safeParse({ action: 'prune', previewId: 'job-1' }).success).toBe(true);
     for (const extra of [{ apply: true }, { config: '/x' }, { repoDir: '/x' }])
       expect(deploymentsAct.input.safeParse({ action: 'prune', ...extra }).success).toBe(false);
-    for (const action of ['start', 'stop', 'update', 'slots', 'health', 'notify', 'restart', 'create', 'prune', 'set']) {
+    for (const action of ['start', 'stop', 'remove', 'update', 'slots', 'health', 'notify', 'restart', 'create', 'prune', 'set']) {
       const input = { deploymentId: 'demo', action, ...(action === 'slots' ? { slots: 3 } : {}) };
-      expect(deploymentsAct.input.safeParse(input).success).toBe(['start', 'stop', 'update', 'slots', 'health', 'notify'].includes(action));
+      expect(deploymentsAct.input.safeParse(input).success).toBe(['start', 'stop', 'remove', 'update', 'slots', 'health', 'notify'].includes(action));
       expect(deploymentsAct.input.safeParse({ ...input, argv: ['other'] }).success).toBe(false);
     }
     expect(read('index.server.ts')).not.toContain('process.env');
     expect(read('server/config.ts')).not.toContain('process.env');
     expect(read('server/read-ports.ts')).toContain("['--user', 'show', unit, '-p', 'WorkingDirectory', '-p', 'Environment']");
-    // Raw systemctl mutation is never assembled anywhere: the lifecycle command is
-    // Kit's, not something this plugin invents.
-    for (const file of modules) expect(read(file), file).not.toMatch(/'--user',\s*'(?:start|stop|restart|enable|disable)'/);
+    const removal = 'server/remove-deployment.ts';
+    expect(read(removal).match(/ctl\(\['--user'.*?\]\)/g)).toEqual([
+      "ctl(['--user', 'list-units', `${prefix}-insights@*.service`, '--state=active,activating', ...flags])",
+      "ctl(['--user', 'list-unit-files', `${prefix}*`, '--state=enabled', ...flags])",
+      "ctl(['--user', 'disable', '--now', name])",
+      "ctl(['--user', 'daemon-reload'])",
+      "ctl(['--user', 'reset-failed', `${prefix}@*`, `${prefix}-insights@*`])",
+    ]);
+    expect(read(removal)).toContain('if (name.startsWith(`${prefix}-insights@`))');
+    for (const file of modules) if (file !== removal) {
+      expect(read(file), file).not.toMatch(/run\('remove'|'--user',\s*'(?:start|stop|restart|enable|disable|daemon-reload|reset-failed)'/);
+    }
   });
 
   it('allows only the four read-only Orbi argv forms through the bounded child runner', () => {
@@ -360,10 +380,11 @@ describe('package_and_registration boundaries', () => {
     }
   });
 
-  it('has no filesystem write, unapproved Orbi execution, arbitrary Git, raw path RPC, or unconstrained command capability', () => {
+  it('limits filesystem writes to removal and has no unapproved Orbi execution, arbitrary Git, raw path RPC, or unconstrained command capability', () => {
     for (const file of ['index.server.ts', ...files('server')]) {
       const source = read(file);
-      expect(source).not.toMatch(/\b(writeFile|appendFile|mkdir|unlink|rename|exec|execFile|spawnSync|execSync)\s*\(/);
+      expect(source).not.toMatch(/\b(appendFile|unlink|rm|rmdir|exec|execFile|spawnSync|execSync)\s*\(/);
+      if (file !== 'server/remove-deployment.ts') expect(source).not.toMatch(/\b(writeFile|mkdir|rename)\s*\(/);
       // Exactly two child-execution sites exist: bounded reads and the separate
       // bounded mutation adapter. No other module can start a process.
       if (!['server/read-ports.ts', 'server/jobs.ts'].includes(file)) expect(source).not.toMatch(/\bspawn\s*\(/);
@@ -425,4 +446,109 @@ describe('documented_phone_services_and_work_review', () => {
     expect(section, 'a desktop viewport is never phone proof').toContain('never phone proof');
     expect(read('OVERVIEW.md'), 'overview keeps the phone review unperformed').toContain('phone Services and action review');
   });
+});
+
+it('allows only the enumerated host programs and subcommands, including unexercised branches', async () => {
+  // Count sites, not just distinct verbs: an extra call to an existing verb also needs review.
+  const allowed = {
+    gh: ['api endpoint', 'api endpoint', 'api endpoint', 'api GET', 'api GET', 'api POST', 'api DELETE', 'api PATCH', 'api PATCH', 'api POST', 'api POST', 'repo clone'],
+    git: ['-C dir remote get-url origin'],
+    journalctl: ['--user -u'],
+    systemctl: ['--user show', '--user show', '--user list-units', '--user list-unit-files',
+      '--user list-units', '--user list-unit-files', '--user is-enabled', '--user disable --now', '--user daemon-reload', '--user reset-failed'],
+    orbi: ['--version', 'status', 'status', 'config', 'explain', 'notify test', 'milestone set', 'suggest', 'amend', 'split', 'fix-base'],
+    python3: ['-B script start', '-B script stop', '-B script update all', '-B script set slots', '-B script set model',
+      '-B script set slots', '-B script start', '-B script stop', '-B script update', '-B script health', '-B script prune', '-B script prune --apply'],
+  };
+  const { ticketCommand, deploymentsAct } = await import('../shared/jobs');
+  const actual: string[] = [];
+  const forwarded: string[] = [];
+  // The two spawn sites and their read forwarding calls are pinned above. Count
+  // forwarded args as well as both branches of each builder, even on error paths.
+  function record(node: ts.Expression, program?: string) {
+    if (ts.isConditionalExpression(node)) {
+      record(node.whenTrue, program); record(node.whenFalse, program); return;
+    }
+    // Only these adapters forward previously checked argv without adding a verb.
+    if (program === 'systemctl' && ts.isIdentifier(node) && node.text === 'args') { forwarded.push(program); return; }
+    if (program === 'python3' && node.getText() === "['-B', script, ...args]") { forwarded.push(program); return; }
+    if (!ts.isArrayLiteralExpression(node)) throw new Error(`Unexpected argv: ${node.getText()}`);
+    const words = node.elements.map(e => ts.isStringLiteral(e) ? e.text : e.getText());
+    const [first, second, third, , fifth] = words;
+    if (node.elements[0].getText() === 'verb') {
+      for (const verb of ticketCommand.options) actual.push(`${program} ${verb.replace('_', '-')}`);
+    } else if (node.elements[0].getText() === 'input.action') {
+      // Remove and Notify return before the generic Kit invocation.
+      for (const { shape: { action } } of deploymentsAct.input.options) {
+        if ('options' in action) for (const verb of action.options) {
+          if (verb !== 'remove' && verb !== 'notify') actual.push(`python3 -B script ${verb}`);
+        }
+      }
+    } else if (first === 'api') {
+      const method = second === '--hostname' ? fifth : second === '--method' ? third : second;
+      actual.push(`${program ?? 'gh'} api ${method}`);
+    } else if (first === '--user') {
+      const command = program ?? (second === '-u' ? 'journalctl' : 'systemctl');
+      actual.push(`${command} ${words.slice(0, second === 'disable' ? 3 : 2).join(' ')}`);
+    } else if (first === '-B' || first === 'prune' || first === 'set') {
+      const [verb, arg, subcommand] = first === '-B' ? words.slice(2) : words;
+      const prefix = first === '-B' ? `${first} ${second}` : '-B script';
+      const suffix = verb === 'set' ? ` ${subcommand}` : verb === 'update' || arg === '--apply' ? ` ${arg}` : '';
+      actual.push(`${program ?? 'python3'} ${prefix} ${verb}${suffix}`);
+    } else {
+      const length = first === '-C' ? 5 : ['repo', 'notify', 'milestone'].includes(first) ? 2 : 1;
+      actual.push(`${program} ${words.slice(0, length).join(' ')}`);
+    }
+  }
+  for (const file of ['server/jobs.ts', 'server/remove-deployment.ts', 'server/read-ports.ts', 'server/orbi-cli.ts']) {
+    const source = ts.createSourceFile(file, read(file), ts.ScriptTarget.Latest, true);
+    let command: string | undefined;
+    function visit(node: ts.Node) {
+      if (ts.isIdentifier(node) && node.text === 'spawn') {
+        // A second import alias or a saved function reference bypasses call-site counting.
+        expect(ts.isImportSpecifier(node.parent) ? !node.parent.propertyName :
+          ts.isCallExpression(node.parent) && node.parent.expression === node, file).toBe(true);
+      }
+      if (ts.isVariableDeclaration(node) && node.name.getText() === 'verb') {
+        expect(node.initializer?.getText()).toBe("command === 'fix_base' ? 'fix-base' : command");
+      }
+      if (ts.isVariableDeclaration(node) && node.name.getText() === 'args' && node.initializer && node.initializer.getText() !== 'argv(command)') record(node.initializer);
+      if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+        const left = node.left.getText();
+        if (left === 'command') {
+          if (!ts.isStringLiteral(node.right)) throw new Error(`Unexpected program: ${node.getText()}`);
+          command = node.right.text;
+        }
+        if (left === 'args') {
+          expect(command).toBeDefined();
+          record(node.right, command);
+          command = undefined;
+        }
+        expect(left).not.toMatch(/^args[.\[]/);
+      }
+      if (ts.isReturnStatement(node) && node.expression && file === 'server/orbi-cli.ts' && ts.isArrayLiteralExpression(node.expression)) record(node.expression, 'orbi');
+      if (ts.isCallExpression(node)) {
+        const [step, args] = node.arguments;
+        if (/^args[.\[]/.test(node.expression.getText())) {
+          expect(["args.join(' ')", "args.push('-f', `labels[]=${dispatch}`)"]).toContain(node.getText());
+        }
+        switch (node.expression.getText()) {
+          case 'ctl': record(step, 'systemctl'); break;
+          case 'run': {
+            const program = step.getText() === "'clone'" ? 'gh' : step.getText() === "'remove'" ? 'systemctl' : 'python3';
+            const options = node.arguments[3];
+            if (options) expect(['{ orbiCli }', '{ orbiCli, env }']).toContain(options.getText());
+            record(args, options ? 'orbi' : program);
+            break;
+          }
+          case 'this.operations.run':
+            if (args.getText() !== 'args') record(args, ts.isStringLiteral(step) ? step.text : 'orbi');
+        }
+      }
+      ts.forEachChild(node, visit);
+    }
+    visit(source);
+  }
+  expect(forwarded.sort()).toEqual(['python3', 'python3', 'systemctl']);
+  expect(actual.sort()).toEqual(Object.entries(allowed).flatMap(([program, verbs]) => verbs.map(verb => `${program} ${verb}`)).sort());
 });

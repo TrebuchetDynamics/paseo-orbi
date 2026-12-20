@@ -148,7 +148,7 @@ export function Shell({ route, openScreen, ...props }: PluginScreenProps & {
       hostId={props.host.id} hostLabel={props.host.label} connected={connected} foreground={foreground}
       theme={props.theme} compact={props.layout.compact}
       entries={catalog?.entries ?? null} catalogUnconfigured={unconfiguredCatalog} catalogEvidence={catalogEvidence}
-      openScreen={openScreen} query={inventory} refreshHost={refreshHost} selected={selectedService} creating={creating} repositoryBlock={repositoryBlock} />
+      openScreen={openScreen} query={inventory} refreshHost={refreshHost} removed={props.params.removed} selected={selectedService} creating={creating} repositoryBlock={repositoryBlock} />
       : home ? <Home key={props.host.id} theme={props.theme} hostId={props.host.id} scroll={scroll} hostBusy={query.refreshing || inventory.refreshing}
           connected={connected} foreground={foreground} refreshHost={refreshHost} openScreen={openScreen} />
         : selectedDeployment && <View testID="orbi-issues" style={{ gap: 12 }}>
