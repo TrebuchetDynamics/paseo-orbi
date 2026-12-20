@@ -183,7 +183,7 @@ describe('package_and_registration boundaries', () => {
     expect(offlineGates).toContain('timeout 60 npm run test:boundaries');
     expect(offlineGates).toContain('timeout 180 npm test');
   });
-  it('limits transitive runtime capabilities to read-only named imports and fixed RPCs', () => {
+  it('limits transitive runtime capabilities to approved named imports and fixed RPCs', () => {
     const nodeImports: Record<string, string[]> = {
       'node:fs': ['constants'], 'node:fs/promises': ['lstat', 'realpath', 'stat', 'open', 'opendir', 'statfs'],
       'node:path': ['basename', 'dirname', 'resolve', 'isAbsolute', 'normalize', 'relative', 'sep'],
@@ -224,9 +224,15 @@ describe('package_and_registration boundaries', () => {
       }
       visit(source);
     }
-    expect(rpcNames.sort()).toEqual(['attention.list', 'blockers.list', 'blockers.read', 'deployments.act', 'deployments.config', 'deployments.list', 'fleet.read', 'github.account', 'issues.explain', 'issues.get', 'issues.list', 'jobs.list', 'runs.list', 'runs.read', 'services.inventory', 'workspace.shortcut']);
+    expect(rpcNames.sort()).toEqual(['attention.list', 'blockers.list', 'blockers.read', 'deployments.act', 'deployments.config', 'deployments.list', 'fleet.read', 'github.account', 'issues.explain', 'issues.get', 'issues.list', 'issues.relabel', 'jobs.list', 'runs.list', 'runs.read', 'services.inventory', 'workspace.shortcut']);
     const port = read('server/read-ports.ts');
     expect([...port.matchAll(/command = '([^']+)'/g)].map(m => m[1]).sort()).toEqual(['gh', 'journalctl', 'systemctl']);
+    expect(port.match(/'(?:POST|DELETE|PATCH|PUT)'/g)).toEqual(["'POST'", "'DELETE'"]);
+    expect(port.match(/\['api', '--method', .*?\](?=;|\n)/g)).toEqual([
+      "['api', '--method', 'POST', endpoint, '-f', `labels[]=${label}`]",
+      "['api', '--method', 'DELETE', `${endpoint}/${encodeURIComponent(label)}`]",
+    ]);
+    expect(port).toContain('const endpoint = `repos/${deployment.repo}/issues/${issue}/labels`;');
     expect(port).toContain("'--method', 'GET'");
     expect(port).toContain('constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK');
     expect(port).toContain('this.children.size >= 2');
@@ -290,6 +296,7 @@ describe('package_and_registration boundaries', () => {
     expect(read(port).match(/this\.operations\.run\(.*\)/g)).toEqual([
       'this.operations.run(binary, args, 20000, { orbi })',
       "this.operations.run(command, args, timeoutMs, { includeHttpError: operation.kind === 'gh-api-get' })",
+      "this.operations.run('gh', args, 10000, { labelWrite: true })",
       "this.operations.run('gh', ['api', endpoint], 10000)",
       "this.operations.run('systemctl', args, 10000, { fixedLocale: true })",
       "this.operations.run(binary, ['--version'], 10000, { orbi: { deployHome } })",
@@ -302,7 +309,7 @@ describe('package_and_registration boundaries', () => {
     }
   });
 
-  it('has no write, unapproved Orbi execution, Git, raw path RPC, or unconstrained command capability', () => {
+  it('has no filesystem write, unapproved Orbi execution, Git, raw path RPC, or unconstrained command capability', () => {
     for (const file of ['index.server.ts', ...files('server')]) {
       const source = read(file);
       expect(source).not.toMatch(/\b(writeFile|appendFile|mkdir|unlink|rename|exec|execFile|spawnSync|execSync)\s*\(/);

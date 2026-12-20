@@ -1,6 +1,6 @@
 import { jobMinutes, type Job } from './jobs';
 import type { GithubAccount } from './github-account';
-import type { ReportSelection } from './issues';
+import type { RelabelAction, RelabelResult, ReportSelection } from './issues';
 
 function lookup(table: Record<string, string>, code: string): string {
   return Object.hasOwn(table, code) ? table[code] : `Unknown reason (${code})`;
@@ -120,6 +120,23 @@ export function githubAccountText(account: GithubAccount, host: string) {
 
 export function githubBudgetText(name: 'REST' | 'GraphQL', remaining: number, limit: number, reset: string | null) {
   return `${name} ${remaining.toLocaleString('en-US')} of ${limit.toLocaleString('en-US')}${reset ? `, resets ${reset}` : ''}`;
+}
+
+export const relabelText = {
+  queue: { label: 'Queue for Orbi', success: 'Queued — Orbi will pick it up on its next check.' },
+  unqueue: { label: 'Take out of queue', success: 'Taken out of the queue.' },
+  retry: { label: 'Retry', success: 'Sent back to Orbi.' },
+};
+export function relabelMessage(action: RelabelAction, result: RelabelResult) {
+  if (result.ok) return relabelText[action].success;
+  if (result.partial) return 'Blocked label removed, but re-queueing failed. Tap Queue for Orbi to finish.';
+  if (result.reason === 'stale') return 'This issue changed. Refreshing.';
+  const reason = {
+    forbidden: 'GitHub denied permission. Check write access.',
+    rate_limited: 'GitHub rate limit reached. Wait a minute and refresh.',
+    failed: 'the request failed. Refresh and try again.',
+  };
+  return `Couldn't change labels: ${reason[result.reason]}`;
 }
 
 export const confirmation = {

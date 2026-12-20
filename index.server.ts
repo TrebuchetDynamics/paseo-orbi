@@ -6,7 +6,7 @@ import { ConfigRepository } from './server/config';
 import { createGithubAccount } from './server/github-account';
 import { githubAccount } from './shared/github-account';
 import { GitHubReader } from './server/github';
-import { issuesList, issuesGet, issuesExplain, Explanation } from './shared/issues';
+import { issuesList, issuesGet, issuesRelabel, issuesExplain, Explanation } from './shared/issues';
 import { runsList, runsRead } from './shared/runs';
 import { RunsReader } from './server/runs';
 import { blockersList, blockersRead } from './shared/blockers';
@@ -46,6 +46,7 @@ export default function contribute(server: PluginServerContext) {
   server.handle(workspaceShortcutStatus, async input => (await repository).ports.shortcut(input.deploymentId));
   server.handle(issuesList, async input => (await github).listIssues(input.deploymentId, input.page, input.state, input.label ?? null));
   server.handle(issuesGet, async input => (await github).getIssue(input.deploymentId, input.issue));
+  server.handle(issuesRelabel, async ({ deploymentId, issue, action }) => (await github).relabel(deploymentId, issue, action));
   server.handle(issuesExplain, async ({ deploymentId, issue, manualRefresh }): Promise<Observation<Explanation>> => {
     const repo = (await repository).resolve(deploymentId).repo;
     const reads = await ports;

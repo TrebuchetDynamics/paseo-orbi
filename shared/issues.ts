@@ -97,7 +97,14 @@ export const PrIdentity = z.discriminatedUnion('status', [
 ]);
 export const ReportSelection = z.object({ selectedRunId: z.string().nullable(), attribution: Attribution.nullable(), complete: z.boolean(), problems: z.array(Problem), progress: classified(Progress), failure: classified(Failure), question: classified(StopQuestion), questionUrl: z.string().nullable(), answer: classified(Answer), scene: classified(Scene), baseCi: classified(BaseCi), mergedReceipt: classified(Receipt), prIdentity: PrIdentity }).strict();
 export type ReportSelection = z.infer<typeof ReportSelection>;
-export const IssueDetail = z.object({ issue: IssueSummary, reports: ReportSelection, dependencies: z.object({ complete: z.boolean(), observedAt: z.iso.datetime(), records: z.array(IssueSummary), problems: z.array(Problem) }).strict(), mergeEvidence: z.enum(['verified', 'reported', 'unknown']) }).strict();
+const RelabelAction = z.enum(['queue', 'unqueue', 'retry']);
+export type RelabelAction = z.infer<typeof RelabelAction>;
+const RelabelResult = z.discriminatedUnion('ok', [
+  z.strictObject({ ok: z.literal(true) }),
+  z.strictObject({ ok: z.literal(false), reason: z.enum(['stale', 'forbidden', 'rate_limited', 'failed']), partial: z.literal('blocked_removed').optional() }),
+]);
+export type RelabelResult = z.infer<typeof RelabelResult>;
+export const IssueDetail = z.object({ actions: z.array(RelabelAction).default([]), issue: IssueSummary, reports: ReportSelection, dependencies: z.object({ complete: z.boolean(), observedAt: z.iso.datetime(), records: z.array(IssueSummary), problems: z.array(Problem) }).strict(), mergeEvidence: z.enum(['verified', 'reported', 'unknown']) }).strict();
 export type IssueDetail = z.infer<typeof IssueDetail>;
 export const issuesList = defineRpc({ name: 'issues.list', input: z.object({
   deploymentId: DeploymentId, page: z.number().int().min(1).max(10),
@@ -105,6 +112,8 @@ export const issuesList = defineRpc({ name: 'issues.list', input: z.object({
   label: z.string().max(100).refine(validIssueLabel).optional(),
 }).strict(), output: observationSchema(IssuePage) });
 export const issuesGet = defineRpc({ name: 'issues.get', input: z.object({ deploymentId: DeploymentId, issue: z.number().int().positive() }).strict(), output: observationSchema(IssueDetail) });
+
+export const issuesRelabel = defineRpc({ name: 'issues.relabel', input: issuesGet.input.extend({ action: RelabelAction }), output: RelabelResult });
 
 // Public explain v3. Strip unknown keys at every level, including reason facts.
 const issueNumbers = z.array(z.number().int().positive());

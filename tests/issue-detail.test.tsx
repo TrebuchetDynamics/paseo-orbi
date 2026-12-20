@@ -22,10 +22,10 @@ const text = () => renderer.root.findAllByType('Text' as any).map(n => n.childre
 async function press(accessibilityLabel: string) {
   await act(async () => renderer.root.findByProps({ accessibilityLabel }).props.onPress()); await settle();
 }
-async function open(route: string, reports: object = {}, focus?: string, labels = ['ai-blocked']) {
+async function open(route: string, reports: object = {}, focus?: string, labels = ['ai-blocked'], actions: string[] = []) {
   vi.useFakeTimers();
   host.readCatalog.mockResolvedValue({ state: 'configured', entries: [{ id: 'demo', label: 'Demo', repo, status: 'available', problems: [] }], problems: [] });
-  host.readIssue.mockResolvedValue(available({ issue: { number: 42, title: 'Restore builds', url, labels, ...classifyIssue('open', labels) },
+  host.readIssue.mockResolvedValue(available({ actions, issue: { number: 42, title: 'Restore builds', url, labels, ...classifyIssue('open', labels) },
     reports: { ...selectReports(repo, 42, [], [], true), selectedRunId: runId, ...reports }, dependencies: { complete: true, records: [] }, mergeEvidence: 'unknown' }));
   host.readRun.mockImplementation(async ({ runId }) => available({ summary: { runId, observations: [], sessions: [{ sessionId: `session-${runId}`, kind: 'edit', at: now }], problems: [] },
     events: [{ at: now, event: 'run_start', runId, issue: 42 }], pr: { number: 15, checksState: runId === '11111111' ? 'failed' : 'pending', checks: [] } }));
@@ -42,6 +42,7 @@ it('links the decision comment and the blocking issue, keeping attribution under
     { label: 'Relaxed', description: 'Allow exceptions', consequence: 'Less oversight', recommended: false },
   ] }) });
   expect(text()).toMatch(/Issue #42.*Status.*#12.*Needs you.*Needs your decision.*Choose a policy.*Strict.*Recommended.*Require approval.*Slower rollout.*Relaxed.*Allow exceptions.*Less oversight.*Answer on GitHub.*Progress.*Pull request.*Attempts.*Show Run activity/s);
+  expect(renderer.root.findAllByProps({ accessibilityLabel: 'Retry' })).toHaveLength(0);
   expect(renderer.root.findByProps({ accessibilityLabel: 'Answer on GitHub' }).props.href).toBe(questionUrl);
   expect(text()).not.toContain('comment 7'); await press('Show Diagnostics'); expect(text()).toContain('comment 7');
   await press('#12'); expect(openScreen).toHaveBeenCalledWith({ screenId: 'issues', params: { deploymentId: 'demo', issue: '12' } });
@@ -90,4 +91,21 @@ it.each(['ai-fix-needed', 'ai-merged', 'ai-ready'])('keeps retained failures out
   expect(text()).not.toContain('Needs you');
   await press('Show Diagnostics');
   expect(text()).toContain('tests_failed');
+});
+
+it.each([
+  ['queue', 'Queue for Orbi', { ok: true }, 'Queued — Orbi will pick it up on its next check.'],
+  ['unqueue', 'Take out of queue', { ok: true }, 'Taken out of the queue.'],
+  ['retry', 'Retry', { ok: true }, 'Sent back to Orbi.'],
+  ['queue', 'Queue for Orbi', { ok: false, reason: 'stale' }, 'This issue changed. Refreshing.'],
+  ['retry', 'Retry', { ok: false, reason: 'failed', partial: 'blocked_removed' }, 'Blocked label removed, but re-queueing failed. Tap Queue for Orbi to finish.'],
+  ['queue', 'Queue for Orbi', { ok: false, reason: 'forbidden' }, "Couldn't change labels: "],
+] as const)('submits %s and refreshes detail: %j %j', async (action, label, result, message) => {
+  host.relabel.mockResolvedValueOnce(result);
+  await open('issues', {}, undefined, [], [action]);
+  await press(label);
+  expect(host.relabel).toHaveBeenCalledExactlyOnceWith({ deploymentId: 'demo', issue: 42, action });
+  expect(host.readIssue).toHaveBeenCalledTimes(2);
+  expect(host.explain).toHaveBeenCalledTimes(2);
+  expect(text()).toContain(message);
 });

@@ -68,7 +68,7 @@ export async function readFleet(repository: ConfigRepository, ports: Pick<ReadPo
 const pathKeys = new Set(['repo_dir', 'deploy_home', 'workspace_root', 'config']);
 const maskPath = (value: string) => /^(?:[a-z]:)?[\\/]/i.test(value) ? 'set' : value;
 
-export async function readDeploymentConfig(repository: ConfigRepository, cli: ReadPorts['orbi'], id: string, manualRefresh = false) {
+export async function effectiveConfig(repository: Pick<ConfigRepository, 'resolve'>, cli: ReadPorts['orbi'], id: string, manualRefresh = false) {
   const { repo } = repository.resolve(id);
   const result = await cli.run(id, { kind: 'config' }, [1], { manualRefresh });
   if (!result.ok) throw new Error(result.problem.code);
@@ -76,8 +76,13 @@ export async function readDeploymentConfig(repository: ConfigRepository, cli: Re
   const matches = Array.isArray(rows) ? rows.filter(row => row?.repo === repo) : [];
   const parsed = DeploymentConfig.safeParse(matches.length === 1 ? matches[0] : null);
   if (!parsed.success) throw new Error('invalid_response');
+  return parsed.data;
+}
+
+export async function readDeploymentConfig(repository: ConfigRepository, cli: ReadPorts['orbi'], id: string, manualRefresh = false) {
+  const config = await effectiveConfig(repository, cli, id, manualRefresh);
   // Only the selected repository's documented fields leave the daemon.
-  for (const [key, setting] of Object.entries(parsed.data.keys)) {
+  for (const [key, setting] of Object.entries(config.keys)) {
     if ('host' in setting) {
       if (key !== 'context_files') throw new Error('invalid_response');
       setting.host = setting.host.map(maskPath);
@@ -91,5 +96,5 @@ export async function readDeploymentConfig(repository: ConfigRepository, cli: Re
       }
     } else if (typeof setting.value === 'string') setting.value = maskPath(setting.value);
   }
-  return parsed.data;
+  return config;
 }

@@ -1,9 +1,10 @@
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
 import { Text, View } from 'react-native';
 import { useRpc, type PluginClientContext, type PluginScreenProps } from '@getpaseo/plugin/client';
-import { issuesGet, issuesExplain, type Explanation, type IssueDetail as Detail } from '../shared/issues';
+import { issuesGet, issuesExplain, issuesRelabel, type RelabelAction, type Explanation, type IssueDetail as Detail } from '../shared/issues';
 import { runsRead, type RunDetails } from '../shared/runs';
-import { explainReasonText, failureGuidance, attemptReasonText, questionClassText, stageText } from '../shared/copy';
+import { ActionButton } from './action-button';
+import { relabelMessage, relabelText, explainReasonText, failureGuidance, attemptReasonText, questionClassText, stageText } from '../shared/copy';
 import { waitGuidance } from '../shared/blockers';
 import { claimOf, ObservationView, sessionWriterGuidance, useObservationQuery, type Reach } from './observation';
 import { GitHubEvidenceLink } from './github-evidence-link';
@@ -102,6 +103,29 @@ function Diagnostics({ data, theme }: { data: Detail; theme: Props['theme'] }) {
   </Disclosure>;
 }
 
+function IssueActions({ deploymentId, issue, theme, actions, enabled, refresh }: Pick<Props, 'deploymentId' | 'issue' | 'theme'> & {
+  actions: RelabelAction[]; enabled: boolean; refresh: () => Promise<unknown>;
+}) {
+  const relabel = useRpc(issuesRelabel);
+  const [pending, setPending] = useState<RelabelAction | null>(null);
+  const [message, setMessage] = useState('');
+  async function change(action: RelabelAction) {
+    setPending(action);
+    setMessage('');
+    try {
+      const result = await relabel({ deploymentId, issue, action });
+      setMessage(relabelMessage(action, result));
+    } catch { setMessage(relabelMessage(action, { ok: false, reason: 'failed' })); }
+    await refresh();
+    setPending(null);
+  }
+  return <>
+    {actions.map(action => <ActionButton key={action} theme={theme} label={relabelText[action].label} accessibilityName={relabelText[action].label}
+      disabled={!enabled || !!pending} busy={pending === action} onPress={() => void change(action)} />)}
+    {!!message && <Text accessibilityLiveRegion="polite" style={{ color: theme.colors.foreground }}>{message}</Text>}
+  </>;
+}
+
 export function IssueDetail(props: Props) {
   const { theme, repo, issue, deploymentId, runId } = props;
   const input = { deploymentId, issue };
@@ -142,6 +166,8 @@ export function IssueDetail(props: Props) {
       <GitHubEvidenceLink repo={repo} kind="issues" number={issue.number} url={issue.url} theme={theme} />
     </>}</ObservationView>
     <ObservationView {...props} {...explanation}>{value => <StatusSentence {...props} data={value} />}</ObservationView>
+    <IssueActions key={`${props.hostId}:${deploymentId}:${repo}:${issue}`} {...props} actions={data?.actions ?? []} enabled={detail.canRefresh && !explanation.refreshing}
+      refresh={() => Promise.all([detail.refresh(), explanation.refresh()])} />
     {data && <NeedsYou {...props} data={data} />}
     {heading('Progress')}
     <Text style={text}>{progress ? stageText(progress.step) : 'Progress unavailable'}</Text>
