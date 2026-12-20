@@ -5,8 +5,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Text, View } from 'react-native';
 import type { DeploymentCatalog } from '../shared/common';
 import type { InventoryGroup, InventoryUnit } from '../shared/services';
-import { deploymentsAct, jobsList, type Request } from '../shared/jobs';
-import { confirmation, jobText, missingHelper, refusedCopy } from '../shared/copy';
+import { deploymentsCandidates, deploymentsMilestones, deploymentsAct, jobsList, type Request } from '../shared/jobs';
+import { creation, confirmation, jobText, missingHelper, refusedCopy } from '../shared/copy';
 import { deploymentsConfig, fleetRead, type FleetSnapshot } from '../shared/fleet';
 import { useObservationQuery } from './observation';
 import { Disclosure, ProblemDiagnostics, relativeTime, Sheet } from './ui';
@@ -72,15 +72,39 @@ function deploymentStatus(group: InventoryGroup, fleet?: FleetSnapshot) {
   return { stop, line: stopped ? 'Stopped' : 'Activity unknown' };
 }
 
-function FamilyActions({ hostId, hostLabel, entry, capacity, stop, status, theme, stale, reachable }: {
+function SettingChoices({ hostId, deploymentId, action, theme, submit, cancel }: {
+  hostId: string; deploymentId: string; action: 'model' | 'milestone'; theme: PluginHostProps['theme'];
+  submit: (input: Request) => void; cancel: () => void;
+}) {
+  const candidates = useRpc(deploymentsCandidates);
+  const milestones = useRpc(deploymentsMilestones);
+  const [allowMetered, setMetered] = useState(false);
+  const choices = useQuery({ queryKey: ['paseo-orbi', hostId, deploymentId, 'choices', action], retry: false,
+    queryFn: async () => action === 'model'
+      ? (await candidates({ modelsOnly: true })).models.map(m => ({ key: m.key, label: `${m.provider}/${m.model}` }))
+      : (await milestones({ deploymentId })).map(title => ({ key: title, label: title })) });
+  const message = choices.isFetching ? 'Loading choices…' : choices.isError ? 'Could not load choices. Close and try again.'
+    : !choices.data?.length ? action === 'model' ? creation.none : 'No open milestones.' : null;
+  return <View style={{ gap: 8 }}>
+    {action === 'model' && <ActionButton theme={theme} label={allowMetered ? `✓ ${creation.paid}` : creation.paid}
+      accessibilityName={creation.paid} selected={allowMetered} onPress={() => setMetered(!allowMetered)} />}
+    {message ? <Text style={{ color: theme.colors.foreground }}>{message}</Text> : choices.data?.map(({ key, label }) =>
+      <ActionButton key={key} theme={theme} label={label} accessibilityName={label} onPress={() => submit(action === 'model'
+        ? { deploymentId, action, modelKey: key, allowMetered } : { deploymentId, action, title: label })} />)}
+    <ActionButton theme={theme} label="Cancel" accessibilityName="Cancel" onPress={cancel} />
+  </View>;
+}
+
+function FamilyActions({ model, milestone, hostId, hostLabel, entry, capacity, stop, status, theme, stale, reachable }: {
   hostId: string; hostLabel: string; entry: DeploymentCatalog['entries'][number];
-  capacity: number; stop: boolean; status: string; theme: PluginHostProps['theme']; stale: boolean; reachable: boolean;
+  model: string; milestone: string; capacity: number; stop: boolean; status: string; theme: PluginHostProps['theme']; stale: boolean; reachable: boolean;
 }) {
   const deploymentId = entry.id;
   const call = useRpc(deploymentsAct);
   const list = useRpc(jobsList);
   const client = useQueryClient();
   const [confirm, setConfirm] = useState<keyof typeof confirmation | null>(null);
+  const [choice, setChoice] = useState<'model' | 'milestone' | null>(null);
   const [more, setMore] = useState(false);
   const [slots, setSlots] = useState(1);
   const [sending, setSending] = useState(false);
@@ -95,20 +119,23 @@ function FamilyActions({ hostId, hostLabel, entry, capacity, stop, status, theme
   const job = data?.[0];
   const running = job?.state === 'running';
   const unavailable = missing || !entry.helperInstalled;
-  const disabled = unavailable || sending || running || !data || isError;
+  const busy = sending || running || !data || isError || !reachable;
+  const disabled = unavailable || busy;
   useEffect(() => {
+    if (stale || busy) setChoice(null);
     if (stale || disabled) { setConfirm(null); setMore(false); }
-  }, [stale, disabled]);
+  }, [stale, disabled, busy]);
   useEffect(() => {
     if (!job?.endedAt || stale) return;
     void client.invalidateQueries({ queryKey: ['paseo-orbi', hostId, 'catalog', 'deployments.list'] });
     void client.invalidateQueries({ queryKey: ['paseo-orbi', hostId, 'host', 'services.inventory'] });
     void client.invalidateQueries({ queryKey: ['paseo-orbi', hostId, deploymentId, 'deployments.config'] });
     void client.invalidateQueries({ queryKey: ['paseo-orbi', hostId, deploymentId, 'fleet.read'] });
-  }, [job?.endedAt, stale, hostId, deploymentId, client]);
+  }, [job?.id, job?.endedAt, stale, hostId, deploymentId, client]);
 
   async function submit(input: Request) {
-    if (disabled) return;
+    if (busy || (unavailable && input.action !== 'milestone')) return;
+    setChoice(null);
     setSending(true);
     setConfirm(null);
     setNotice(null);
@@ -118,7 +145,8 @@ function FamilyActions({ hostId, hostLabel, entry, capacity, stop, status, theme
       else if (result.refused === 'helper_missing') {
         setMissing(true);
         void client.invalidateQueries({ queryKey: ['paseo-orbi', hostId, 'catalog', 'deployments.list'] });
-      } else setNotice(refusedCopy[result.refused]);
+      } else if (result.refused === 'model_unavailable') setNotice('Model unavailable. Reopen Model to refresh the choices.');
+      else setNotice(refusedCopy[result.refused]);
     } catch { setNotice('Request outcome unknown. Check services before trying again.'); }
     await refetch();
     setSending(false);
@@ -130,11 +158,15 @@ function FamilyActions({ hostId, hostLabel, entry, capacity, stop, status, theme
   return <View style={{ gap: 8 }}>
     {isError ? <Text style={text}>Couldn't check job progress. Retrying…</Text>
       : sending ? <Text style={text}>Submitting…</Text> : progress && progress !== status && <Text style={text}>{progress}</Text>}
-    {!stale && !confirm && <View style={row}>
+    {!stale && choice && !busy && <SettingChoices hostId={hostId} deploymentId={deploymentId} theme={theme}
+      action={choice} submit={submit} cancel={() => setChoice(null)} />}
+    {!stale && !confirm && !choice && <View style={row}>
       {stop ? <ActionButton label="Stop" accessibilityName="Stop" variant="primary" theme={theme} disabled={disabled} onPress={() => setConfirm('stop')} />
         : <ActionButton label="Start" accessibilityName="Start" variant="primary" theme={theme} disabled={disabled}
           onPress={() => void submit({ deploymentId, action: 'start' })} />}
       <ActionButton label="More" accessibilityName="More" theme={theme} disabled={disabled} onPress={() => setMore(true)} />
+      <ActionButton theme={theme} label={model} accessibilityName={model} disabled={disabled} onPress={() => setChoice('model')} />
+      <ActionButton theme={theme} label={milestone} accessibilityName={milestone} disabled={busy} onPress={() => setChoice('milestone')} />
       <Sheet theme={theme} title="More" open={more && !disabled} onOpenChange={setMore} items={[
         { id: 'update', title: 'Update', onPress: () => setConfirm('update') },
         { id: 'slots', title: `Slots: ${capacity}`, onPress: () => { setSlots(capacity); setConfirm('slots'); } },
@@ -204,6 +236,10 @@ export function ServiceDetails({ hostId, hostLabel, group, name, theme, entries,
     const field = config.data?.keys[key];
     return field && 'value' in field && typeof field.value === 'string' ? field.value : config.isLoading ? 'Loading…' : 'Unavailable';
   };
+  const provider = config.data?.keys.pi_provider;
+  const model = provider && 'value' in provider && provider.value ? `${provider.value}/${setting('pi_model')}` : setting('pi_model');
+  const active = config.data?.keys.active_milestone;
+  const milestone = active && 'value' in active && !active.value ? 'None' : setting('active_milestone');
   const raw = (unit: InventoryUnit) => <Text selectable key={unit.id} style={secondary}>{unitLine(unit)}</Text>;
   return <View testID="orbi-service-details" style={{ gap: 12, paddingBottom: 48 }}>
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
@@ -227,9 +263,10 @@ export function ServiceDetails({ hostId, hostLabel, group, name, theme, entries,
     {lastSeen !== null && <Text testID="orbi-service-details-last-seen" style={text}>{`Last seen ${formatLocalTime(lastSeen)}. Current activity unknown.`}</Text>}
     {entry ? <>
       <FamilyActions key={`${hostId}:${entry.id}:${entry.helperInstalled}`} hostId={hostId} hostLabel={hostLabel}
+        model={`Model: ${model}`} milestone={`Milestone: ${milestone}`}
         entry={entry} capacity={capacity ?? 1} stop={stop} status={line} theme={theme} stale={lastSeen !== null} reachable={reachable} />
       <Text accessibilityRole="header" style={{ ...text, fontWeight: '600' }}>Details</Text>
-      {[['Capacity', capacity ?? 'Unavailable'], ['Dispatch label', setting('dispatch_label')], ['Model', setting('pi_model')]].map(([label, value]) =>
+      {[['Capacity', capacity ?? 'Unavailable'], ['Dispatch label', setting('dispatch_label')]].map(([label, value]) =>
         <View key={label} style={{ flexDirection: 'row', gap: 12, justifyContent: 'space-between' }}>
           <Text style={{ color: theme.colors.foregroundMuted }}>{label}</Text>
           <Text style={{ ...text, flexShrink: 1 }}>{value}</Text>

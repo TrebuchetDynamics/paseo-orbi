@@ -243,6 +243,13 @@ export const ticketText = {
   unverified: 'Orbi finished, but the changes could not be verified. Refresh the issue.',
 };
 
+const mutationWarning = ' Some changes may have been applied.';
+export function updateRowText(row: NonNullable<Job['deployments']>[number]) {
+  const status = row.status === 'failed' ? "Couldn't update" : row.status === 'pending' ? 'Pending'
+    : row.status === 'updated' ? 'Updated' : 'Already up to date';
+  return `${row.repo ?? 'Unknown repository'} · ${status}${row.error ? ` (${row.error})` : ''} · ${row.oldVersion ?? '?'} → ${row.newVersion ?? '?'}`
+    + (row.mutated ? mutationWarning : '');
+}
 export function jobText(job: Job, slots?: number, now = Date.now()) {
   const { action, state, status, reason } = job;
   if (action === 'ticket') {
@@ -251,23 +258,33 @@ export function jobText(job: Job, slots?: number, now = Date.now()) {
     if (state === 'failed') return `Couldn't ${copy.verb} (${reason}).`;
     return job.changes?.length ? [copy.success, ...job.changes].join('\n') : ticketText.unverified;
   }
+  const settings = { model: 'Changing model', milestone: 'Setting milestone', update_all: 'Updating all deployments' };
   if (state === 'running') {
     if (action === 'create') return job.phase === 'clone' ? creation.clone : job.phase === 'slots' ? creation.setup : creation.starting;
-    const progress = { suggest: 'Reading the repository', start: 'Starting', stop: 'Stopping', update: 'Updating', slots: 'Setting slots' };
+    const progress = { ...settings, suggest: 'Reading the repository', start: 'Starting', stop: 'Stopping', update: 'Updating', slots: 'Setting slots' };
     return `${progress[action]}… ${Math.max(0, Math.floor((now - Date.parse(job.startedAt)) / 60000))} min`;
   }
   if (action === 'suggest') return state === 'succeeded' ? 'Suggestions ready' : `Couldn't get suggestions (${reason}).`;
+  if (state === 'succeeded' && action === 'model') return `Model changed to ${job.model}`;
+  if (state === 'succeeded' && action === 'milestone') return `Milestone set to ${job.title}`;
+  if (action === 'update_all' && reason === 'incomplete') return "Some deployments didn't update";
   if (state === 'succeeded' && status) return {
+    complete: 'All deployments updated',
     started: 'Started', 'already-running': 'Already running', stopped: 'Stopped', updated: 'Updated',
     unchanged: 'Already up to date', up_to_date: 'Already up to date', applied: slots ? `Slots set to ${slots}` : 'Slots updated',
   }[status];
   if (action === 'create' && job.phase === 'slots') return `Created with 1 slot; setting slots failed (${reason}).`;
-  const verb = action === 'slots' ? 'set slots' : action;
+  const verb = action === 'slots' ? 'set slots' : action === 'model' ? 'change the model'
+    : action === 'milestone' ? 'set the milestone' : action === 'update_all' ? 'update all deployments' : action;
   const description = reason && Object.hasOwn(jobReasons, reason) ? jobReasons[reason] : null;
-  const message = reason === 'timeout'
-    ? `${action === 'slots' ? 'Setting slots' : action[0].toUpperCase() + action.slice(1)} didn't finish in ${jobMinutes[action === 'create' ? job.phase ?? 'start' : action]} minutes. The deployment may be paused.`
+  const subject = action === 'model' || action === 'milestone' || action === 'update_all' ? settings[action]
+    : action === 'slots' ? 'Setting slots' : action[0].toUpperCase() + action.slice(1);
+  const message = action === 'model' && reason === 'provider_unavailable'
+    ? `This deployment's model catalog doesn't include ${job.model}.`
+    : reason === 'timeout'
+    ? `${subject} didn't finish in ${jobMinutes[action === 'create' ? job.phase ?? 'start' : action]} minutes. The deployment may be paused.`
     : `Couldn't ${verb}${description ? `: ${description}` : ` (${reason})`}.`;
-  return message + (job.mutated ? ' Some changes may have been applied.' : '');
+  return message + (job.mutated ? mutationWarning : '');
 }
 
 export const answerText = {

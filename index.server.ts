@@ -17,7 +17,7 @@ import { AttentionReader } from './server/attention';
 import { BlockersReader } from './server/blockers';
 import { servicesInventory } from './shared/services';
 import { candidates } from './server/create-deployment';
-import { deploymentsCandidates, deploymentsAct, issuesCommand, issuesSuggest, issuesSuggestions, jobsList } from './shared/jobs';
+import { deploymentsMilestones, deploymentsCandidates, deploymentsAct, issuesCommand, issuesSuggest, issuesSuggestions, jobsList } from './shared/jobs';
 import { Jobs } from './server/jobs';
 import { workspaceShortcutStatus } from './shared/workspace-shortcut';
 
@@ -43,9 +43,10 @@ export default function contribute(server: PluginServerContext) {
   server.handle(deploymentsConfig, async input => readDeploymentConfig(await repository, (await ports).orbi, input.deploymentId, input.manualRefresh));
   server.handle(servicesInventory, async input => config.services(input.manualRefresh));
   const jobs = new Jobs(config);
-  server.handle(deploymentsCandidates, async () => {
+  server.handle(deploymentsMilestones, async input => (await ports).milestones(input.deploymentId));
+  server.handle(deploymentsCandidates, async input => {
     await config.refresh(false);
-    return candidates(config);
+    return candidates(config, input.modelsOnly);
   });
   server.handle(deploymentsAct, async input => {
     await config.refresh(false);
