@@ -2,10 +2,10 @@ import { spawn } from 'node:child_process';
 import { homedir } from 'node:os';
 import { isAbsolute, resolve } from 'node:path';
 import { boundedFile, readBytes } from './read-ports';
-import { prepare, checkout } from './create-deployment';
+import { prepare, checkout, selections } from './create-deployment';
 import type { ConfigRepository } from './config';
 import type { GitHubReader } from './github';
-import { suggestions, jobMinutes, type Job, type Request, type CommandRequest, type TicketCommand } from '../shared/jobs';
+import { updateRow, suggestions, jobMinutes, type Job, type Request, type CommandRequest, type TicketCommand } from '../shared/jobs';
 import { z } from 'zod';
 
 export async function installedHelper() {
@@ -24,15 +24,15 @@ const suggestionDocument = z.object({
   version: z.literal(1), repo: z.string(), base_sha: z.string().min(1), session_dir: z.string().min(1),
   suggestions: suggestions.shape.items,
 });
-type Action = Exclude<Job['action'], 'create' | 'suggest' | 'ticket'>;
+type Action = Exclude<Job['action'], 'create' | 'suggest' | 'ticket' | 'milestone' | 'update_all'>;
 const statuses: Record<Action, NonNullable<Job['status']>[]> = {
-  start: ['started', 'already-running'], stop: ['stopped'], update: ['updated', 'up_to_date', 'unchanged'], slots: ['applied'],
+  start: ['started', 'already-running'], stop: ['stopped'], update: ['updated', 'up_to_date', 'unchanged'], slots: ['applied'], model: ['applied'],
 };
 function receipt(action: Action, code: number | null, stdout: string): Pick<Job, 'status' | 'reason' | 'mutated'> {
   const failure = { status: null, reason: `exit_${code ?? 1}`, mutated: false };
   try {
     const doc = JSON.parse(stdout);
-    if (doc.action !== (action === 'slots' ? 'set' : action)) return failure;
+    if (doc.action !== (action === 'slots' || action === 'model' ? 'set' : action)) return failure;
     if (code === 0) return statuses[action].includes(doc.status)
       ? { status: doc.status, reason: null, mutated: false } : { ...failure, reason: 'unknown_status' };
     const error = doc.error;
@@ -42,9 +42,29 @@ function receipt(action: Action, code: number | null, stdout: string): Pick<Job,
   return failure;
 }
 
-type Result = Pick<Job, 'status' | 'reason' | 'mutated'> & { state?: 'rejected'; changes?: string[] };
-type Run = (step: Action | 'clone' | 'suggest' | 'ticket', args: string[], cwd?: string, childOptions?: { orbiCli: string; env?: NodeJS.ProcessEnv }) => Promise<{ code: number | null; stdout: string }>;
+type Result = Pick<Job, 'status' | 'reason' | 'mutated'> & { state?: 'rejected'; changes?: string[]; deployments?: Job['deployments'] };
+type Run = (step: keyof typeof jobMinutes, args: string[], cwd?: string, childOptions?: { orbiCli: string; env?: NodeJS.ProcessEnv }) => Promise<{ code: number | null; stdout: string }>;
 const failed = (reason: string): Result => ({ status: null, reason, mutated: false });
+
+function updateAllResult(code: number | null, stdout: string, ids: Map<string, string>): Result {
+  let doc;
+  try { doc = JSON.parse(stdout); } catch { return failed(`exit_${code ?? 1}`); }
+  const complete = code === 0 && doc?.status === 'complete';
+  if (!complete && !(code === 1 && doc?.status === 'incomplete')) {
+    return code === 0 ? failed('unknown_status') : receipt('update', code, stdout);
+  }
+  if (!Array.isArray(doc.deployments)) return failed('unknown_status');
+  const deployments = [];
+  for (const row of doc.deployments) {
+    deployments.push(updateRow.parse({
+      deploymentId: ids.get(row.config) ?? null, repo: row.repo ?? null, status: row.status,
+      oldVersion: row.old_version ?? null, newVersion: row.new_version ?? null,
+      error: row.error?.code ?? null, mutated: row.error?.mutated ?? false,
+    }));
+  }
+  return { status: complete ? 'complete' : null, reason: complete ? null : 'incomplete',
+    mutated: deployments.some(row => row.mutated), deployments };
+}
 
 type Snapshot = Awaited<ReturnType<GitHubReader['ticketSnapshot']>>;
 function ticketResult(command: TicketCommand, code: number | null, before: Snapshot, after?: Snapshot): Result {
@@ -117,11 +137,32 @@ export class Jobs {
     });
   }
   async act(input: Request) {
+    if (this.disposed) return { refused: 'disposed' } as const;
+    if (this.running.has('host:update') || (input.action === 'update_all' && this.running.size)) return { refused: 'busy' } as const;
+    if (input.action === 'milestone') {
+      const { deploymentId, title } = input;
+      let deployment;
+      try { deployment = this.config.resolve(deploymentId); }
+      catch { return { refused: 'deployment_unavailable' } as const; }
+      const { configPath, deployHome, orbiCli } = deployment;
+      return this.launch(deploymentId, { deploymentId, action: 'milestone', title }, async run => {
+        const { code } = await run('milestone', ['milestone', 'set', '--config', configPath, title], deployHome, { orbiCli });
+        return code === 0 ? { status: 'applied', reason: null, mutated: false } : failed(`exit_${code ?? 1}`);
+      });
+    }
     const script = await installedHelper();
     if (this.disposed) return { refused: 'disposed' } as const;
     if (!script) {
       this.config.invalidate();
       return { refused: 'helper_missing' } as const;
+    }
+    if (input.action === 'update_all') {
+      return this.launch('host:update', { deploymentId: null, action: 'update_all' }, async run => {
+        const ids = new Map(this.config.catalog().entries.filter(e => e.status === 'available')
+          .map(e => [this.config.resolve(e.id).configPath, e.id]));
+        const { code, stdout } = await run('update_all', ['-B', script, 'update', 'all', '--wait-minutes', '50', '--json']);
+        return updateAllResult(code, stdout, ids);
+      });
     }
     if (input.action === 'create') {
       const choice = await prepare(this.config, input);
@@ -159,6 +200,16 @@ export class Jobs {
     catch { return { refused: 'deployment_unavailable' } as const; }
     const { repoDir, configPath } = deployment;
     if (this.running.has(repoDir.toLowerCase())) return { refused: 'busy' } as const;
+    if (input.action === 'model') {
+      const choice = selections(this.config).models.get(input.modelKey);
+      if (!choice) return { refused: 'model_unavailable' } as const;
+      const model = `${choice.provider}/${choice.model}`;
+      return this.launch(deploymentId, { deploymentId, action, model }, async run => {
+        const { code, stdout } = await run('model', ['-B', script, 'set', configPath, 'model', model,
+          ...(choice.thinking ? [choice.thinking] : []), ...(input.allowMetered ? ['--allow-metered'] : []), '--json'], repoDir);
+        return receipt('model', code, stdout);
+      });
+    }
     const args = input.action === 'slots' ? ['set', configPath, 'slots', String(input.slots), '--json']
       : [input.action, '--repo-dir', repoDir, '--config', configPath, '--json'];
     return this.launch(deploymentId, { deploymentId, action }, async run => {
@@ -185,11 +236,12 @@ export class Jobs {
     } catch { return { refused: 'stale' } as const; }
   }
 
-  private launch(key: string, identity: { deploymentId: string | null; action: Request['action'] | 'suggest' }
+  private launch(key: string, identity: { deploymentId: string | null; action: Request['action'] | 'suggest'; model?: string; title?: string }
     | { deploymentId: string; action: 'ticket'; kind: 'ticket'; issue: number; command: TicketCommand },
     work: (run: Run, job: Job) => Promise<Result>) {
     if (this.disposed) return { refused: 'disposed' } as const;
-    if (this.running.has(key) || this.running.size >= 2) return { refused: 'busy' } as const;
+    if (this.running.has('host:update') || (identity.action === 'update_all' && this.running.size)
+      || this.running.has(key) || this.running.size >= 2) return { refused: 'busy' } as const;
     const job: Job = { id: `job-${++this.sequence}`, ...identity, state: 'running',
       status: null, reason: null, mutated: false, startedAt: new Date().toISOString(), endedAt: null };
     this.history.unshift(job);

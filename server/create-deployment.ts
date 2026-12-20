@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { repositoryName, type Request } from '../shared/jobs';
 import type { ConfigRepository, ValidatedDeployment } from './config';
 
-function selections(config: ConfigRepository) {
+export function selections(config: ConfigRepository) {
   const roots = new Map<string, number>();
   const models = new Map<string, NonNullable<ValidatedDeployment['pi']> & { key: string; count: number }>();
   const deployed = new Set<string>();
@@ -24,9 +24,9 @@ function selections(config: ConfigRepository) {
   return { root, models, deployed };
 }
 
-export async function candidates(config: ConfigRepository) {
+export async function candidates(config: ConfigRepository, modelsOnly = false) {
   let rows: unknown;
-  try { rows = JSON.parse(await config.ports.githubRepositories()); }
+  try { rows = modelsOnly ? [] : JSON.parse(await config.ports.githubRepositories()); }
   catch { throw new Error('github_unavailable'); }
   if (!Array.isArray(rows)) throw new Error('github_unavailable');
   const { models, deployed } = selections(config);
