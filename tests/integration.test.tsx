@@ -153,7 +153,7 @@ it('four_views_read_only_journey', async () => {
   expect(text()).toContain('#42 Issue 42');
   const openIssue = async (hostProps: PluginScreenProps, lookup = false) => {
     const button = renderer.root.findByProps({ testID: 'orbi-issues' }).find(node => node.type === ('Pressable' as any) &&
-      (lookup ? node.props.accessibilityLabel === 'Open' : node.props.accessibilityLabel.startsWith('#42 ')));
+      (lookup ? node.props.accessibilityLabel === 'Open #42' : node.props.accessibilityLabel.startsWith('#42 ')));
     await act(async () => button.props.onPress());
     expect(openScreen).toHaveBeenLastCalledWith({ screenId: 'issues', params: { deploymentId: 'demo', issue: '42' } });
     await act(async () => renderer.update(tree('issues', { ...hostProps, params: openScreen.mock.lastCall![0].params }))); await settle();
@@ -168,7 +168,7 @@ it('four_views_read_only_journey', async () => {
   await press('Next page'); expect(text()).toContain('Page 2');
   // Issue 42 is not on this page; a by-number lookup keeps one local detail
   // observation that the host switch below must discard with the whole surface.
-  await act(async () => renderer.root.findByProps({ accessibilityLabel: 'Issue number' }).props.onChangeText('42'));
+  await act(async () => renderer.root.findByProps({ accessibilityLabel: 'Search issues or #number' }).props.onChangeText('42'));
   await openIssue(props, true);
   expect(text()).toContain('Issue #42');
   const oldDetail = query.getQueryData(['paseo-orbi', 'host-a', 'demo', 'issues.get:Example/project:42']);

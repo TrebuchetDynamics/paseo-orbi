@@ -153,7 +153,7 @@ export function Shell({ route, openScreen, ...props }: PluginScreenProps & {
         : selectedDeployment && <View testID="orbi-issues" style={{ gap: 12 }}>
           {requestedIssue !== null
             ? <IssueDetail key={`${featureKey}:${requestedIssue}:${runId ?? ''}`} issue={requestedIssue} runId={runId} deploymentLabel={selectedDeployment.label} deploymentId={selectedDeployment.id} repo={selectedDeployment.repo} hostId={props.host.id} connected={connected} foreground={foreground} theme={props.theme} openScreen={openScreen} />
-            : <Issues key={featureKey} deploymentLabel={selectedDeployment.label} deploymentId={selectedDeployment.id} repo={selectedDeployment.repo} hostId={props.host.id} connected={connected} foreground={foreground} theme={props.theme} openScreen={openScreen} />}
+            : <Issues key={featureKey} deploymentId={selectedDeployment.id} repo={selectedDeployment.repo} hostId={props.host.id} connected={connected} foreground={foreground} theme={props.theme} openScreen={openScreen} />}
         </View>}
   </ScrollView>;
 }

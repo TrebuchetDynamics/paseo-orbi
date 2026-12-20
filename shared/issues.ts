@@ -41,7 +41,7 @@ export function labelLuminance(color: string): number {
 export function labelForeground(color: string): string {
   return labelLuminance(color) > 0.179 ? '#000000' : '#ffffff';
 }
-export const LabelPresentation = z.object({ name: z.string().max(100), color: z.string().regex(/^#[0-9a-f]{6}$/) }).strict();
+export const LabelPresentation = z.object({ role: z.string().optional(), name: z.string().max(100), color: z.string().regex(/^#[0-9a-f]{6}$/) }).strict();
 export type LabelPresentation = z.infer<typeof LabelPresentation>;
 const precedence = [
   ['ai-merged', 'Merged'], ['ai-blocked', 'Blocked'], ['ai-needs-detail', 'Needs detail'],
@@ -49,6 +49,12 @@ const precedence = [
   ['ai-fix-needed', 'Reviewing'], ['ai-in-progress', 'Implementing'], ['ai-planning', 'Planning'],
   ['ai-paused', 'Paused'], ['ai-ready', 'Ready candidate'],
 ] as const;
+// Not every configured role is a lifecycle stage (e.g. priority is still a useful chip).
+export function lifecycleBadge(role?: string) {
+  if (!role) return;
+  const badge = role === 'queue' ? 'ai-ready' : `ai-${role.replaceAll('_', '-')}`;
+  return precedence.find(([name]) => name === badge)?.[0];
+}
 export function classifyIssue(state: 'open' | 'closed', labels: string[], verifiedMerge = false) {
   const evidence = precedence.filter(([label]) => labels.includes(label));
   const selected = evidence[0];
@@ -113,6 +119,9 @@ export const issuesList = defineRpc({ name: 'issues.list', input: z.object({
   deploymentId: DeploymentId, page: z.number().int().min(1).max(10),
   state: z.enum(issueBrowseStates).default('open'),
   label: z.string().max(100).refine(validIssueLabel).optional(),
+}).strict(), output: observationSchema(IssuePage) });
+export const issuesSearch = defineRpc({ name: 'issues.search', input: z.object({
+  deploymentId: DeploymentId, text: z.string().trim().min(3),
 }).strict(), output: observationSchema(IssuePage) });
 export const issuesGet = defineRpc({ name: 'issues.get', input: z.object({ deploymentId: DeploymentId, issue: z.number().int().positive() }).strict(), output: observationSchema(IssueDetail) });
 

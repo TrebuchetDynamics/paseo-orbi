@@ -79,7 +79,7 @@ export function ListRow({ theme, title, meta, trailing, tone = 'muted', labels =
   const { colors } = theme;
   return <Pressable testID={testID} accessibilityRole="button" onPress={onPress}
     accessibilityLabel={[title, meta, ...labels, trailing].filter(Boolean).join(', ')}
-    style={({ pressed }) => ({ alignSelf: 'stretch', flexDirection: 'row', alignItems: 'center', minHeight: 56,
+    style={({ pressed }) => ({ alignSelf: 'stretch', flexDirection: 'row', alignItems: 'center', minHeight: 56, minWidth: 44,
       gap: 10, paddingVertical: 8, backgroundColor: pressed ? colors.surface1 : undefined })}>
     {divider && <View style={{ position: 'absolute', left: 0, right: 0, top: 0, height: 1, backgroundColor: colors.border }} />}
     <StatusDot theme={theme} tone={tone} />
