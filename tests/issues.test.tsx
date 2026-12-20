@@ -38,7 +38,7 @@ import { runsList, runsRead } from '../shared/runs';
 import { blockersList, blockersRead, waitGuidance } from '../shared/blockers';
 import { githubAccount } from '../shared/github-account';
 import { servicesInventory } from '../shared/services';
-import { deploymentsCandidates, deploymentsAct, jobsList } from '../shared/jobs';
+import { deploymentsCandidates, deploymentsAct, jobsList, issuesSuggest, issuesSuggestions } from '../shared/jobs';
 import { workspaceShortcutStatus } from '../shared/workspace-shortcut';
 import type { PluginServerContext } from '@getpaseo/plugin/server';
 const reports = JSON.parse(await readFile(new URL('./fixtures/github/reports.json', import.meta.url), 'utf8'));
@@ -554,7 +554,7 @@ describe('github_boundary_and_backoff', () => {
     const f = await fixture(); cleanups.push(f.cleanup); discoveryHost(f.entry);
     const handlers = new Map<unknown, (input: any) => Promise<unknown>>();
     cleanups.push(contribute({ handle: (contract: unknown, handler: (input: any) => Promise<unknown>) => { handlers.set(contract, handler); } } as unknown as PluginServerContext));
-    expect([...handlers.keys()]).toEqual([githubAccount, attentionList, blockersList, blockersRead, deploymentsList, deploymentsConfig, servicesInventory, deploymentsCandidates, deploymentsAct, jobsList, workspaceShortcutStatus, issuesList, issuesGet, issuesAnswer, issuesCreate, issuesRelabel, issuesExplain, fleetRead, runsList, runsRead]);
+    expect([...handlers.keys()]).toEqual([githubAccount, attentionList, blockersList, blockersRead, deploymentsList, deploymentsConfig, servicesInventory, deploymentsCandidates, deploymentsAct, jobsList, issuesSuggest, issuesSuggestions, workspaceShortcutStatus, issuesList, issuesGet, issuesAnswer, issuesCreate, issuesRelabel, issuesExplain, fleetRead, runsList, runsRead]);
     const process = vi.spyOn(ReadPorts.prototype, 'process').mockImplementation(async (_id, op) => response(op.kind === 'gh-api-get' && op.resource === 'issues' ? [rest.issue] : []));
     const result = issuesList.output.parse(await handlers.get(issuesList)!({ deploymentId: 'demo', page: 1 }));
     expect(result.data?.records[0].state).toBe('Blocked');
@@ -965,7 +965,7 @@ it('shows compact issues, bounds paging and routes rows and exact numbers to sta
   const list = () => renderer.root.findByProps({ testID: 'orbi-issues' });
   const lines = list().findAllByType('Text' as any).map(node => node.children.join(''));
   expect(lines.slice(0, lines.indexOf('#1 PAGE_1_TITLE') + 1)).toEqual([
-    `Issues · Demo (${repo})`, 'Current', 'Refresh', 'New issue', 'Issue number', 'Open', 'Open ▾', 'All labels ▾', '#1 PAGE_1_TITLE',
+    `Issues · Demo (${repo})`, 'Current', 'Refresh', 'New issue', 'Suggest', 'Issue number', 'Open', 'Open ▾', 'All labels ▾', '#1 PAGE_1_TITLE',
   ]);
   expect(text()).toContain('Blocked · 30d ago');
   expect(text()).not.toMatch(/does not promise pickup|complete active scope|dependencies unknown/);
@@ -1339,4 +1339,37 @@ it('keeps a denied draft and opens the created issue after opting out of Orbi', 
   await press('Start with Orbi'); await press('Create');
   expect(host.createIssue).toHaveBeenLastCalledWith({ ...draft, queue: false });
   expect(screenProps.openScreen).toHaveBeenLastCalledWith({ screenId: 'issues', params: { deploymentId: 'demo', issue: '77' } });
+});
+
+it('confirms model use, checks existing actions, and opens a queued draft without writing', async () => {
+  vi.useFakeTimers();
+  host.readCatalog.mockResolvedValue({ state: 'configured', entries: [{ id: 'demo', label: 'Demo', repo, status: 'available', problems: [] }], problems: [] });
+  host.createIssue.mockClear(); host.relabel.mockClear();
+  host.jobs.mockResolvedValue([]);
+  host.suggest.mockResolvedValue({ jobId: 'job-1' });
+  const { renderer, settle } = await renderIssues();
+  const control = (accessibilityLabel: string) => renderer.root.findByProps({ accessibilityLabel }).props;
+  const press = async (name: string) => { await act(async () => control(name).onPress()); await settle(); await settle(); };
+  await press('Suggest');
+  expect(JSON.stringify(renderer.toJSON())).toContain('Orbi reads the repository with your model. This uses model budget and takes a few minutes.');
+  expect(host.suggest).not.toHaveBeenCalled();
+  const job = { id: 'job-1', action: 'suggest', startedAt: new Date(Date.now() - 180000).toISOString() };
+  host.jobs.mockResolvedValueOnce([{ ...job, state: 'running' }]).mockResolvedValue([{ ...job, state: 'succeeded' }]);
+  await press('Get suggestions');
+  expect(host.suggest).toHaveBeenCalledWith({ deploymentId: 'demo', count: 3 });
+  expect(JSON.stringify(renderer.toJSON())).toContain('Reading the repository… 3 min');
+  const existing = { kind: 'existing', issue: 12, title: 'Fix x', why: '…', code: '…', body: null };
+  host.suggestions.mockResolvedValue({ observedAt: new Date().toISOString(), items: [
+    { kind: 'new', issue: null, title: 'Add retry', why: 'Calls fail', code: 'src/a.ts:3', body: 'Steps…' }, existing, { ...existing, issue: 13 },
+  ] });
+  host.readIssue.mockImplementation(async ({ issue }) => ({ state: 'available', data: { actions: issue === 12 ? ['queue'] : ['unqueue'] } }));
+  await act(async () => { await vi.advanceTimersByTimeAsync(5010); }); await settle(); await settle();
+  expect(JSON.stringify(renderer.toJSON())).toContain('src/a.ts:3');
+  expect(renderer.root.findAllByProps({ accessibilityLabel: 'Queue for Orbi' })).toHaveLength(1);
+  await press('Open #12');
+  expect(screenProps.openScreen).toHaveBeenLastCalledWith({ screenId: 'issues', params: { deploymentId: 'demo', issue: '12' } });
+  await press('Create issue');
+  expect(control('Title').value).toBe('Add retry'); expect(control('Description').value).toBe('Steps…');
+  expect(control('Start with Orbi').accessibilityState.selected).toBe(true);
+  expect(host.createIssue).not.toHaveBeenCalled(); expect(host.relabel).not.toHaveBeenCalled();
 });

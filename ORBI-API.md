@@ -65,6 +65,18 @@ Answered from Paseo: Use REST
 
 The daemon account must be a repository writer or the runner. `logged_out` means sign in on the host; `stale` means refresh before answering a changed or already answered stop. For `failed`, check the issue before retrying. On `{ok:true}` the screen refreshes the invalidated issue. `canCancel` reflects the blocked label. `answerPending` tracks the matching answer while the pre-answer stage label remains (in memory on this daemon). Orbi checks within about five minutes; there is no public receipt marker.
 
+### Suggest issues
+
+**Issues → Suggest → Get suggestions** confirms model spend. `issues.suggest({deploymentId, count})` accepts an integer from 1 to 3 and returns `{jobId}` or `{refused}` (`busy`, `deployment_unavailable`, `disposed`). Follow `action: 'suggest'` in `jobs.list`. The same deployment and host concurrency limits apply, with a 20-minute timeout. This job does not use the Kit helper. In the discovered deployment home it runs:
+
+```text
+<deploy_home>/.orbi/bin/orbi suggest --config <config> --repo <R> --json --count <count>
+```
+
+Only Suggest and Notify may read the fixed `<deploy_home>/.orbi/env` as a systemd EnvironmentFile. Suggest adds those assignments to PATH and HOME and pins ORBI_CONFIG to the selected config. No shell expansion, environment values, stderr or session directory are exposed. Success requires exit zero and one Suggestions v1 object for the selected repository. Other versions fail with `unsupported_version`; invalid output and nonzero exits fail with `suggest_failed`. Check the deployment’s provider configuration before retrying.
+
+`issues.suggestions({deploymentId})` returns `null` or the last successful `{observedAt, items:[{kind, issue, title, why, code, body}]}` in memory for 24 hours. A failed attempt does not replace it. **Create issue** opens a draft with **Start with Orbi** on; only **Create** submits it. Existing issues open by number. **Queue for Orbi** requires `queue` in `issues.get` actions and uses the same checked label operation as issue detail.
+
 ### Deployment jobs
 
 `deployments.list` includes configured `capacity` and `helperInstalled` for Service Details. `deployments.act({deploymentId, action})` accepts `start`, `stop`, `update`, or `slots` (only this last action requires `slots: 1..5`, integer). It returns `{jobId}` or `{refused}` (`busy`, `deployment_unavailable`, `helper_missing`, `disposed`). One job per deployment and two per host can run concurrently.
@@ -82,7 +94,7 @@ The daemon resolves the ID through discovery and reads `plugins["kit@kit"][0].in
 - `start` (20 minutes): the same Kit helper with `start --repo-dir <dir> --pi-providers <path> --pi-provider <provider> --pi-model <model> [--allow-metered] --json`.
 - `slots` (only for 2–5, 35 minutes): `set <config> slots <N> --json`, using `preparation.target` or a freshly discovered repository match. Failure here leaves the successful start visible as a partial result.
 
-`jobs.list({deploymentId?})` returns newest first: `{id, deploymentId, action, phase?, state, status, reason, mutated, startedAt, endedAt}`. Times are ISO UTC; `endedAt` is null while `running`. Only exit 0 and matching JSON action/status yield `succeeded`: `started`/`already-running`, `stopped`, `updated`/`up_to_date`/`unchanged`, or `applied` for `set`. Otherwise `failed` carries a bounded error code and mutation flag from exit 1/2, `unknown_status`, `exit_<code>` or `timeout`. No helper text or paths cross RPC. Completion invalidates discovery and inventory. History is in memory only (50 jobs, 24 hours); see [operating limits](docs/operator-guide.md#deployment-jobs).
+`jobs.list({deploymentId?})` returns newest first: `{id, deploymentId, action, phase?, state, status, reason, mutated, startedAt, endedAt}`. Times are ISO UTC; `endedAt` is null while `running`. For Kit jobs, only exit 0 and matching JSON action/status yield `succeeded`: `started`/`already-running`, `stopped`, `updated`/`up_to_date`/`unchanged`, or `applied` for `set`. Otherwise `failed` carries a bounded error code and mutation flag from exit 1/2, `unknown_status`, `exit_<code>` or `timeout`. No helper text or paths cross RPC. Completion invalidates discovery and inventory. History is in memory only (50 jobs, 24 hours); see [operating limits](docs/operator-guide.md#deployment-jobs).
 
 ---
 
@@ -188,7 +200,7 @@ orbi                                              # NO subcommand = one Runner t
                                                   # (what the service ExecStart runs)
 
 add <title> [--body] [--repo]                     # create Issue + ai-ready
-suggest [--json]                                  # propose up to 3 Issues (interactive)
+suggest [--json] [--count {1,2,3}]                 # propose issues; JSON mode writes no issues
 draft [--session-dir] [--create]                  # one request -> deliverable Issues
 status [--repo] [--issue] [--follow] [--json]     # --follow and --json are mutually exclusive
 explain <issue> --json

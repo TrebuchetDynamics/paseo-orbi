@@ -27,8 +27,9 @@ export function absolutePath(path: string): boolean {
 }
 
 // Internal only: callers select finite approved files; no client path reaches this function.
-async function checkedFile(root: string, path: string, metadataOnly: boolean, lifetime: { expired: boolean; close: () => Promise<void> }, range?: { start: number; length: number }) {
-  if (!absolutePath(root) || !absolutePath(path)) throw new ReadError('unsafe_path');
+async function checkedFile(root: string, path: string, metadataOnly: boolean, lifetime: { expired: boolean; close: () => Promise<void> }, range?: { start: number; length: number }, envFor?: 'suggest' | 'notify') {
+  const deploymentEnv = envFor && path === resolve(root, '.orbi/env');
+  if (!absolutePath(root) || (!deploymentEnv && !absolutePath(path))) throw new ReadError('unsafe_path');
   const rel = relative(root, path);
   if (rel.startsWith('..' + sep) || rel === '..' || isAbsolute(rel)) throw new ReadError('unsafe_path');
   try {
@@ -104,6 +105,43 @@ export async function boundedFile(root: string, path: string, metadataOnly = fal
 export async function readBytes(root: string, path: string, signal?: AbortSignal): Promise<Buffer> {
   return await boundedFile(root, path, false, signal) as Buffer;
 }
+// systemd EnvironmentFile: no expansion or shell evaluation.
+function environmentFile(bytes: Buffer) {
+  const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+  for (const char of text) {
+    const n = char.codePointAt(0)!;
+    if (!n || n === 0xfeff || (n >= 0xfdd0 && n <= 0xfdef) || (n & 0xffff) >= 0xfffe) throw new ReadError('read_failed');
+  }
+  const values: Record<string, string> = Object.create(null);
+  let i = 0;
+  while (i < text.length) {
+    const end = text.indexOf('\n', i);
+    const line = text.slice(i, end < 0 ? undefined : end);
+    const assignment = line.match(/^[ \t\r]*([A-Za-z_][A-Za-z_0-9]*)[ \t\r]*=[ \t\r]*/);
+    if (!assignment) { i += line.length + 1; continue; }
+    i += assignment[0].length;
+    let quote = '', value = '', spaces = '', unquoted = false;
+    while (i < text.length) {
+      const c = text[i++];
+      if (quote && c === quote) { quote = ''; continue; }
+      if (!quote) {
+        if (c === '\n') break;
+        if (!unquoted && (c === '"' || c === "'")) { quote = c; continue; }
+        if (' \t\r'.includes(c)) { if (unquoted) spaces += c; continue; }
+        unquoted = true;
+      }
+      if (c === '\\' && quote !== "'" && i < text.length) {
+        if (text[i] === '\n') { i++; continue; }
+        if (!quote || '"\\$`'.includes(text[i])) { value += spaces + text[i++]; spaces = ''; continue; }
+      }
+      value += spaces + c;
+      spaces = '';
+    }
+    values[assignment[1]] = value;
+  }
+  return values;
+}
+
 // Shared bounded child execution for every fixed operation: no shell, stdin
 // ignored, at most two concurrent children, 10 seconds (20 for Orbi) and
 // 1 MiB combined stdout/stderr. Timeout and disposal kill each child's own
@@ -423,6 +461,11 @@ export class ReadPorts {
     const target = await boundedOperation(() => realpath(binary), this.lifetime.signal);
     await boundedFile(deployHome, target, true, this.lifetime.signal);
     return target;
+  }
+  async suggestEnvironment({ orbiCli, deployHome, configPath }: ValidatedDeployment) {
+    await this.checkCli(orbiCli, deployHome);
+    const bytes = await boundedOperation(lifetime => checkedFile(deployHome, resolve(deployHome, '.orbi/env'), false, lifetime, undefined, 'suggest'), this.lifetime.signal);
+    return { PATH: process.env.PATH, HOME: process.env.HOME, ...environmentFile(bytes as Buffer), ORBI_CONFIG: configPath };
   }
   async orbiVersion(deployHome: string): Promise<string> {
     this.assertActive();
