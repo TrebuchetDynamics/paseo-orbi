@@ -88,7 +88,7 @@ export function useForeground() {
 }
 export function useObservationQuery<T>(options: {
   hostId: string; deploymentId: string; selector: string; connected: boolean; foreground: boolean;
-  read: () => Promise<Observation<T>>; poll?: boolean | 'manual';
+  read: (previous?: T | null) => Promise<Observation<T>>; poll?: boolean | 'manual';
   retainData?: (previous: T, unavailable: T) => T;
 }) {
   const client = useQueryClient();
@@ -113,7 +113,7 @@ export function useObservationQuery<T>(options: {
           if (signal.aborted) throw new Error('disposed');
         }
         if (signal.aborted) throw new Error('disposed');
-        const read = Promise.resolve().then(options.read);
+        const read = Promise.resolve().then(() => options.read(previous?.data));
         pending.set(identity, read);
         try { next = await read; }
         finally { if (pending.get(identity) === read) pending.delete(identity); }

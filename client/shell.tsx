@@ -34,6 +34,7 @@ export function Sidebar({ currentScreen, openScreen }: PluginSidebarItemProps) {
 export function Shell({ route, openScreen, ...props }: PluginScreenProps & {
   route: string; openScreen: PluginClientContext['openScreen'];
 }) {
+  const scroll = useRef<ScrollView>(null);
   const manual = useRef(false);
   const [choosing, setChoosing] = useState(false);
   const creating = props.params.create === 'true';
@@ -112,7 +113,7 @@ export function Shell({ route, openScreen, ...props }: PluginScreenProps & {
             : 'Issue reads are unavailable: the configured repository catalog is invalid. Check the user services and orbi.toml, then Refresh.'}</Text>
       {unconfiguredCatalog && <ActionButton theme={props.theme} label={creation.title} accessibilityName={creation.title}
         disabled={!connected || !foreground} onPress={() => openScreen({ screenId: 'services', params: { create: 'true' } })} />}
-      {(catalogReadFailed || !catalog || catalog.state === 'invalid') && <ActionButton label={query.refreshing ? 'Refreshing' : 'Refresh'} accessibilityName="Refresh"
+      {!home && (catalogReadFailed || !catalog || catalog.state === 'invalid') && <ActionButton label={query.refreshing ? 'Refreshing' : 'Refresh'} accessibilityName="Refresh"
         disabled={!query.canRefresh} busy={query.refreshing} theme={props.theme} onPress={() => { void refreshHost(); }} />}
     </View>}
     {/* The configured-catalog listing and its repair instruction are repository facts
@@ -127,12 +128,12 @@ export function Shell({ route, openScreen, ...props }: PluginScreenProps & {
       </View>)}
     </>}
   </View>;
-  return <ScrollView style={{ flex: 1, backgroundColor: props.theme.colors.surface0 }} contentContainerStyle={{ padding: props.layout.compact ? 16 : 24, gap: 12 }}>
+  return <ScrollView ref={scroll} style={{ flex: 1, backgroundColor: props.theme.colors.surface0 }} contentContainerStyle={{ padding: props.layout.compact ? 16 : 24, gap: 12 }}>
     <View testID="orbi-navigation">
       <SegmentedControl theme={props.theme} options={Object.keys(tabs)} value={home ? 'Home' : route === 'services' ? 'Services' : 'Issues'}
         onChange={tab => openScreen(target(tabs[tab as keyof typeof tabs]))} />
     </View>
-    {route !== 'services' && selectableEntries.length > 0 && <>
+    {!home && route !== 'services' && selectableEntries.length > 0 && <>
       <Pressable accessibilityRole="button" accessibilityLabel={selectedDeployment ? `Select ${selectedDeployment.label}` : 'Select repository'}
         style={{ alignSelf: 'flex-start', minHeight: 44, justifyContent: 'center', maxWidth: '100%' }} onPress={() => setChoosing(true)}>
         <Chip theme={props.theme} label={`${selectedDeployment?.label ?? 'Select repository'} ▾`} />
@@ -148,8 +149,8 @@ export function Shell({ route, openScreen, ...props }: PluginScreenProps & {
       theme={props.theme} compact={props.layout.compact}
       entries={catalog?.entries ?? null} catalogUnconfigured={unconfiguredCatalog} catalogEvidence={catalogEvidence}
       openScreen={openScreen} query={inventory} refreshHost={refreshHost} selected={selectedService} creating={creating} repositoryBlock={repositoryBlock} />
-      : home ? selectedDeployment && <Home key={featureKey} theme={props.theme} hostId={props.host.id} selected={selectedDeployment}
-          connected={connected} foreground={foreground} inventory={inventory.observation} refreshHost={refreshHost} openScreen={openScreen} />
+      : home ? <Home key={props.host.id} theme={props.theme} hostId={props.host.id} scroll={scroll} hostBusy={query.refreshing || inventory.refreshing}
+          connected={connected} foreground={foreground} refreshHost={refreshHost} openScreen={openScreen} />
         : selectedDeployment && <View testID="orbi-issues" style={{ gap: 12 }}>
           {requestedIssue !== null
             ? <IssueDetail key={`${featureKey}:${requestedIssue}:${runId ?? ''}`} issue={requestedIssue} runId={runId} deploymentLabel={selectedDeployment.label} deploymentId={selectedDeployment.id} repo={selectedDeployment.repo} hostId={props.host.id} connected={connected} foreground={foreground} theme={props.theme} openScreen={openScreen} />

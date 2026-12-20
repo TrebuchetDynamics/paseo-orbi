@@ -358,18 +358,17 @@ describe('package_and_registration', () => {
         expect(screenText()).toMatch(/^Home\nIssues\nServices\n/);
         // The persistent navigation names the surface; no duplicate inner title.
         expect(screenText()).not.toContain('Work · Host A');
-        expect(screenText()).toContain('Repository: project (Example/project)');
+        expect(screenText()).toContain('Repositories');
         expect(screenText()).not.toContain('Host A · Fleet');
         expect(renderer.root.findAllByProps({ accessibilityLabel: 'Services (technical details)' })).toHaveLength(0);
         expect(renderer.root.findAllByProps({ testID: 'orbi-host-services' })).toHaveLength(0);
-        // The health summary is text; only the separate View services action is a control.
-        expect(renderer.root.findAllByProps({ accessibilityLabel: 'View services' })).toHaveLength(1);
+        expect(renderer.root.findAllByProps({ accessibilityLabel: 'View services' })).toHaveLength(0);
         expect(renderer.root.findAllByProps({ testID: 'orbi-home' })).toHaveLength(1);
         expect(renderer.root.findAllByProps({ accessibilityLabel: 'Refresh services' })).toHaveLength(0);
         expect(renderer.root.findAll(node => node.props.accessibilityLabel === 'Issues')).toHaveLength(1);
         await act(async () => renderer.root.findByProps({ accessibilityLabel: 'Issues' }).props.onPress());
         expect(openScreen).toHaveBeenCalledWith({ screenId: 'issues', params: { deploymentId: 'demo' } });
-        expect(renderer.root.findAllByProps({ accessibilityLabel: 'Select project' })).toHaveLength(1);
+        expect(renderer.root.findAllByProps({ accessibilityLabel: 'Select project' })).toHaveLength(0);
       } else if (screen.id === 'services') {
         // Services is host-scoped: no repository selector and no repository read.
         expect(screenText()).toContain('Services · Host A');
@@ -404,7 +403,7 @@ describe('package_and_registration', () => {
       const light = { ...props, params: { deploymentId: 'rejected', ...detail }, theme: { colors: { ...props.theme.colors, accent: '#036', foreground: '#222', foregroundMuted: '#555', surface0: '#fff' } }, layout: { compact: false, platform: 'web' } } as PluginScreenProps;
       await act(async () => renderer.update(tree(client, React.createElement(screen.Component, light))));
       expect(renderer.root.findByType('ScrollView' as any).props.contentContainerStyle.padding).toBe(24);
-      for (const text of renderer.root.findAllByType('Text' as any)) expect(text.props.style.color).toBe(text.children[0] === 'Refresh' ? '#036' : screen.id === 'fleet' && text.props.style.flex === 1 ? '#555' : '#222');
+      for (const text of renderer.root.findAllByType('Text' as any)) expect(text.props.style.color).toBe(['Refresh', 'Retry'].includes(String(text.children[0])) ? '#036' : '#222');
       if (screen.id === 'issues' || screen.id === 'blockers') {
         // Dropping the repeated host line keeps the offline sentence on the two
         // routes that used to carry it.
