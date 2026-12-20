@@ -1,1 +1,1 @@
-{"id":"paseo-orbi","requirements":{"paseo":">0.15.0"},"build":[["npm","ci","--omit=dev","--ignore-scripts"]]}
+{"id":"paseo-orbi","name":"Orbi","description":"Shows what Orbi is doing on this host: issues that need you, running work, issue status and services.","requirements":{"paseo":">0.15.0"},"build":[["npm","ci","--omit=dev","--ignore-scripts"]]}
