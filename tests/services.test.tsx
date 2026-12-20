@@ -68,7 +68,9 @@ const settle = async () => { for (let n = 0; n < 3; n++) await act(async () => {
 async function render(params: PluginScreenProps['params'] = {}, route = 'services') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   cleanups.push(() => client.clear());
-  const openScreen = vi.fn();
+  const openScreen = vi.fn(({ screenId, params: next }) => {
+    if (screenId === 'services') renderer.update(tree('host-a', screenId, next ?? {}));
+  });
   const tree = (id = 'host-a', nextRoute = route, next = params) => <QueryClientProvider client={client}><Shell {...props(id)} params={next} route={nextRoute} openScreen={openScreen} /></QueryClientProvider>;
   let renderer!: ReactTestRenderer;
   vi.useFakeTimers(); vi.setSystemTime(new Date(stamp));
@@ -77,7 +79,7 @@ async function render(params: PluginScreenProps['params'] = {}, route = 'service
   await settle();
   const press = async (label: string) => { await act(async () => renderer.root.findByProps({ accessibilityLabel: label }).props.onPress()); await settle(); };
   const switchTo = async (id: string, nextRoute = route, next = params) => { await act(async () => renderer.update(tree(id, nextRoute, next))); await settle(); };
-  return { renderer, client, press, switchTo, openScreen };
+  return { renderer, client, press, switchTo, openScreen, back: () => switchTo('host-a', 'services', {}) };
 }
 const text = (renderer: ReactTestRenderer) => renderer.root.findAllByType('Text' as any).map(node => node.children.join('')).join('\n');
 const row = (renderer: ReactTestRenderer, label: string) => renderer.root.findByProps({ testID: `orbi-family-${label}` });
@@ -146,7 +148,7 @@ describe('Services screen without accordions', () => {
       unit('orbi@4.service', 'service', 'active', 'running'), unit('orbi@4.timer', 'timer', 'failed', 'failed'),
       unit('orbi@.service', 'service', null, null),
     ])] }));
-    const { renderer, press } = await render();
+    const { back, renderer, press } = await render();
     expect(rowPage(renderer, 'orbi')).toContain('Slot 4 · Timer failed');
     expect(rowPage(renderer, 'orbi')).toContain('Failed');
     expect(rowPage(renderer, 'orbi')).not.toContain('Timer waiting');
@@ -182,7 +184,7 @@ describe('Services screen without accordions', () => {
     expect(raw).toContain('orbi@.service: runtime not observed; unit file enabled (template, not a running service)');
     expect(raw).not.toContain('Discovery is not authority');
     // Back returns to the same list, with the same rows and order.
-    await press('Back to Services');
+    await back();
     expect(renderer.root.findAllByProps({ testID: 'orbi-host-services' })).toHaveLength(1);
     expect(detailRows(renderer).map(node => node.props.testID)).toEqual(['orbi-family-orbi']);
     expect(rowPage(renderer, 'orbi')).not.toContain('orbi@');
@@ -265,7 +267,7 @@ describe('Services screen without accordions', () => {
     host.readInventory.mockResolvedValue(inventory({ state: 'partial', groups: [family('orbi', 'unmatched', null, [
       unit('orbi@1.service', 'service', 'inactive', 'dead'), unit('orbi@2.timer', 'timer', 'active', 'waiting'),
     ])], problems: [{ source: 'runtime', code: 'row_limit' }] }));
-    const { renderer, press, client } = await render();
+    const { back, renderer, press, client } = await render();
     expect(text(renderer)).toContain('Partial · units may be missing.');
     expect(text(renderer)).toContain('0 of 1 observed groups need attention');
     await press('Details for orbi');
@@ -275,7 +277,7 @@ describe('Services screen without accordions', () => {
     expect(details).toContain('Slot 2 · Worker not observed · Timer waiting');
     expect(details).not.toMatch(/missing|not found/);
     expect(client.getQueryData(['paseo-orbi', 'host-a', 'host', 'services.inventory'])).toMatchObject({ state: 'partial', lastSuccessfulAt: stamp });
-    await press('Back to Services');
+    await back();
     host.readInventory.mockRejectedValue(new Error('failed'));
     await press('Refresh services');
     expect(text(renderer)).toContain(`Last success: ${localStamp}`);
@@ -313,7 +315,7 @@ describe('Services screen without accordions', () => {
 
   it('resolves a details label that left the evidence honestly instead of trusting it', async () => {
     host.readInventory.mockResolvedValue(hostA);
-    const { renderer, press } = await render();
+    const { back, renderer, press } = await render();
     await press('Details for Example/project');
     expect(text(renderer)).toContain('Example/project');
     // The selected host's next observation no longer contains that family.
@@ -325,7 +327,7 @@ describe('Services screen without accordions', () => {
     expect(text(renderer)).not.toContain('orbi-demo@1.service');
     expect(renderer.root.findAllByProps({ accessibilityLabel: 'Stop' })).toHaveLength(0);
     // Back returns to the surviving list without the removed family.
-    await press('Back to Services');
+    await back();
     expect(detailRows(renderer).map(node => node.props.testID)).toEqual(['orbi-family-orbi', 'orbi-family-orbi-aux', 'orbi-family-orbi-clash', 'orbi-family-orbi-core']);
   });
 
@@ -363,6 +365,18 @@ describe('Services screen without accordions', () => {
     await switchTo('host-a');
     expect(renderer.root.findAllByProps({ testID: 'orbi-service-details' })).toHaveLength(0);
     expect(renderer.root.findByProps({ testID: 'orbi-services-heading' }).props.children).toBe('Services · Host A');
+  });
+
+  it('resolves the same service link on the new host without carrying over expanded slots', async () => {
+    host.readInventory.mockResolvedValue(hostA);
+    const { renderer, press, switchTo } = await render({ service: 'orbi' });
+    await press('View 2 slots');
+    host.hosts.push({ serverId: 'host-b', label: 'Host B', status: 'online' });
+    host.readInventory.mockResolvedValue(hostB);
+    await switchTo('host-b');
+    await press('View 1 slot');
+    expect(text(renderer)).toContain('Slot 1 · Worker running');
+    expect(text(renderer)).not.toContain('Worker failed');
   });
 
   it('keeps a cancelled pending host-A result out of host B with the same family and slot', async () => {
@@ -412,9 +426,7 @@ describe('service details lead with the service and slot status', () => {
     expect(page).not.toContain('load loaded');
     expect(renderer.root.findAllByProps({ testID: 'orbi-service-units' })).toHaveLength(0);
     expect(renderer.root.findAllByProps({ testID: 'orbi-service-diagnostics' })).toHaveLength(0);
-    // Back stays a button above the facts.
-    expect(renderer.root.findByProps({ accessibilityLabel: 'Back to Services' }).props)
-      .toMatchObject({ accessibilityRole: 'button', accessibilityState: { disabled: false } });
+    expect(renderer.root.findAllByProps({ accessibilityLabel: 'Back to Services' })).toHaveLength(0);
     expect(diagnosticsToggle(renderer).props)
       .toMatchObject({ accessibilityRole: 'button', accessibilityState: { expanded: false } });
     expect(diagnosticsToggle(renderer).props.style({ pressed: false })).toMatchObject({ minHeight: 44 });
@@ -456,7 +468,7 @@ describe('service details lead with the service and slot status', () => {
     host.readInventory.mockResolvedValue(hostA);
     let finishCatalog!: (value: DeploymentCatalog) => void;
     host.readCatalog.mockImplementation(() => new Promise(resolve => { finishCatalog = resolve as typeof finishCatalog; }));
-    const { renderer, press } = await render();
+    const { back, renderer, press } = await render();
     // Inventory arrived first: the matched family has no catalog entry yet and the
     // unmatched family has no confirmed absence. Neither is a catalog failure, and
     // pending evidence unlocks no repository action on the list either.
@@ -471,17 +483,17 @@ describe('service details lead with the service and slot status', () => {
     expect(page).not.toContain('No repository linked. Issue and run details aren\'t available for this service.');
     await press('Show diagnostics');
     expect(text(renderer)).toContain('Repository link not yet confirmed: this host’s repository catalog has not been read yet, so no repository link is confirmed');
-    await press('Back to Services');
+    await back();
     await press('Details for orbi');
     expect(association(renderer).props.children).toBe('Repository link not yet confirmed: this host’s repository catalog has not been read yet.');
-    await press('Back to Services');
+    await back();
     // The same view shows the supported result once the read settles.
     await act(async () => finishCatalog(catalog([demo]))); await settle();
     // Settled positive evidence is the only evidence that offers the action.
     expect(repositoryActions(renderer)).toHaveLength(1);
     await press('Details for Example/project');
     expect(association(renderer).props.children).toBe('Repository: Example/project');
-    await press('Back to Services');
+    await back();
     await press('Details for orbi');
     expect(association(renderer).props.children).toBe('No repository linked. Issue and run details aren\'t available for this service.');
   });
@@ -504,10 +516,10 @@ describe('service details lead with the service and slot status', () => {
   it('keeps an unlinked claim confirmed only while the catalog read succeeds', async () => {
     host.readInventory.mockResolvedValue(unlinked);
     host.readCatalog.mockResolvedValue({ state: 'unconfigured', entries: [], problems: [] });
-    const { renderer, press } = await render();
+    const { back, renderer, press } = await render();
     await press('Details for orbi-unclaimed');
     expect(association(renderer).props.children).toBe('No repository linked. Issue and run details aren\'t available for this service.');
-    await press('Back to Services');
+    await back();
     host.readCatalog.mockRejectedValue(new Error('SECRET'));
     await act(async () => { await vi.advanceTimersByTimeAsync(31000); }); await settle();
     // The shared notice keeps its failed read and retry on the list.
@@ -523,12 +535,12 @@ describe('service details lead with the service and slot status', () => {
       family('orbi-a', 'unmatched', null, [unit('orbi-a@1.service', 'service', 'inactive', 'dead')]),
       family('orbi-b', 'unmatched', null, [unit('orbi-b@1.service', 'service', 'active', 'running')]),
     ] }));
-    const { renderer, press } = await render();
+    const { back, renderer, press } = await render();
     await press('Details for orbi-a');
     await press('Show diagnostics');
     expect(diagnosticsToggle(renderer, 'Hide diagnostics').props.accessibilityState.expanded).toBe(true);
     expect(text(renderer)).toContain('orbi-a@1.service: inactive/dead, load loaded');
-    await press('Back to Services');
+    await back();
     await press('Details for orbi-b');
     expect(diagnosticsToggle(renderer).props.accessibilityState.expanded).toBe(false);
     expect(renderer.root.findAllByProps({ testID: 'orbi-service-units' })).toHaveLength(0);
@@ -849,7 +861,7 @@ describe('host states and authority', () => {
   it.each(['unconfigured', 'invalid'] as const)('keeps %s visible without a setup guide and grants no repository authority', async state => {
     host.readCatalog.mockResolvedValue({ state, entries: [], problems: [] });
     host.readInventory.mockResolvedValue(hostA);
-    const { renderer, press } = await render();
+    const { back, renderer, press } = await render();
     if (state === 'unconfigured') {
       // One notice above the rows; a confirmed unconfigured catalog explains the
       // missing repository detail once instead of repeating the badge on every row.
@@ -863,7 +875,7 @@ describe('host states and authority', () => {
     expect(text(renderer)).toContain(state === 'unconfigured'
       ? 'not in the current authorized catalog'
       : 'Repository link not confirmed: this host’s repository catalog could not be read.');
-    await press('Back to Services');
+    await back();
     for (const read of [host.readFleet, host.readIssues, host.readIssue, host.readRuns, host.readRun, host.readBlockers, host.readBlocker]) expect(read).not.toHaveBeenCalled();
   });
 
@@ -959,11 +971,12 @@ describe('host states and authority', () => {
     expect(text(renderer)).toContain('Scheduler: Timer waiting');
     expect(text(renderer)).not.toContain('Timer failed');
     expect(host.readFleet.mock.calls.map(([input]) => input.deploymentId)).toEqual(['demo']);
-    await press('Select Second');
+    await press('Select Demo');
+    await press('Second, Other/repository');
     expect(openScreen).toHaveBeenCalledWith({ screenId: 'fleet', params: { deploymentId: 'second' } });
     await switchTo('host-a', 'fleet', { deploymentId: 'second' });
     expect(text(renderer)).toContain('Scheduler: Timer failed');
-    await press('Open Issues');
+    await press('Issues');
     expect(openScreen).toHaveBeenCalledWith({ screenId: 'issues', params: { deploymentId: 'second' } });
     await switchTo('host-a', 'services');
     await act(async () => { await vi.advanceTimersByTimeAsync(61000); }); await settle();
@@ -1056,10 +1069,10 @@ describe('deployment jobs in Service Details', () => {
   it('drops confirmations and hides actions on stale evidence', async () => {
     const { renderer, press, switchTo } = await render();
     await press('Details for Example/project'); await press('Stop');
-    host.hosts[0].status = 'offline'; await switchTo('host-a');
+    host.hosts[0].status = 'offline'; await switchTo('host-a', 'services', { service: 'orbi-demo' });
     expect(text(renderer)).toContain(`Last seen ${localStamp}. Current activity unknown.`);
     expect(renderer.root.findAllByProps({ accessibilityLabel: 'Stop' })).toHaveLength(0);
-    host.hosts[0].status = 'online'; await switchTo('host-a');
+    host.hosts[0].status = 'online'; await switchTo('host-a', 'services', { service: 'orbi-demo' });
     expect(renderer.root.findAllByProps({ accessibilityLabel: 'Confirm stop' })).toHaveLength(0);
     expect(host.readControl).not.toHaveBeenCalled();
   });
@@ -1189,8 +1202,9 @@ it('creates from Services with host defaults, explains conflicts and opens only 
   ] });
   host.readInventory.mockResolvedValue(hostA);
   host.readControl.mockResolvedValueOnce({ refused: 'checkout_conflict' }).mockResolvedValueOnce({ jobId: 'job-2' });
-  const { press, renderer } = await render();
+  const { press, renderer, openScreen, switchTo } = await render();
   await press('New deployment');
+  expect(openScreen).toHaveBeenCalledWith({ screenId: 'services', params: { create: 'true' } });
   expect(renderer.root.findByProps({ accessibilityLabel: 'Example/project · Already deployed' }).props.disabled).toBe(true);
   expect(text(renderer)).toContain('p/m · used by 2');
   await press('Acme/newapp');
@@ -1206,15 +1220,48 @@ it('creates from Services with host defaults, explains conflicts and opens only 
   host.jobs.mockResolvedValue([{ id: 'job-2', action: 'create', state: 'succeeded', status: 'started' }]);
   host.readCatalog.mockResolvedValue(catalog([demo, { ...second, repo: 'Acme/newapp', label: 'newapp' }]));
   host.readInventory.mockResolvedValue(inventory({ state: 'complete', groups: [family('orbi-second', 'matched', 'second', [])] }));
+  // Paseo can retain the creation route underneath the newly pushed details.
+  openScreen.mockImplementation(() => {});
   await act(async () => { await vi.advanceTimersByTimeAsync(5100); }); await settle(); await settle();
+  await switchTo('host-a', 'services', { create: 'true' });
+  expect(openScreen).toHaveBeenCalledTimes(2);
+  expect(openScreen).toHaveBeenLastCalledWith({ screenId: 'services', params: { service: 'orbi-second' } });
+  await switchTo('host-a', 'services', openScreen.mock.lastCall![0].params);
   expect(renderer.root.findByProps({ accessibilityLabel: 'View repository newapp' })).toBeDefined();
 });
 
 it('offers creation with the empty discovery notice and explains the missing provider prerequisite', async () => {
   host.readCatalog.mockResolvedValue({ state: 'unconfigured', entries: [], problems: [] });
   host.candidates.mockResolvedValue({ models: [], repositories: [] });
-  const { press, renderer } = await render();
+  const { press, renderer, openScreen } = await render();
   await press('New deployment');
+  expect(openScreen).toHaveBeenCalledWith({ screenId: 'services', params: { create: 'true' } });
   expect(text(renderer)).toContain('Configure a Pi provider and model on an existing Orbi deployment first.');
   expect(renderer.root.findByProps({ accessibilityLabel: 'Create' }).props.disabled).toBe(true);
+});
+
+it('routes a family by label and supports direct service links', async () => {
+  host.readInventory.mockResolvedValue(inventory({ state: 'complete', groups: [family('luma', 'unmatched', null, [])] }));
+  const { press, openScreen } = await render();
+  await press('Details for luma');
+  expect(openScreen).toHaveBeenCalledWith({ screenId: 'services', params: { service: 'luma' } });
+  const { renderer } = await render({ service: 'luma' });
+  expect(renderer.root.findByProps({ testID: 'orbi-service-details-heading' }).props.children).toBe('luma');
+  expect(text(renderer)).not.toContain('Back to Services');
+});
+
+it('filters 14 available repositories behind one Issues chip', async () => {
+  const labels = ['arenaton', 'fractal-forge', 'research-forge', ...Array.from({ length: 11 }, (_, i) => `project-${i}`)];
+  host.readCatalog.mockResolvedValue(catalog(labels.map(label => ({ ...demo, label, id: label, repo: `Example/${label}` }))));
+  const { renderer, press, openScreen } = await render({}, 'issues');
+  expect(text(renderer)).toContain('arenaton ▾');
+  expect(text(renderer)).not.toContain('fractal-forge');
+  await press('Select arenaton');
+  const rows = () => renderer.root.findByType('FlatList' as any).findAllByProps({ accessibilityRole: 'button' });
+  expect(rows()).toHaveLength(14);
+  await act(async () => renderer.root.findByProps({ accessibilityLabel: 'Search' }).props.onChangeText('forge'));
+  expect(rows().map(row => row.props.accessibilityLabel)).toEqual(['fractal-forge, Example/fractal-forge', 'research-forge, Example/research-forge']);
+  await press('research-forge, Example/research-forge');
+  expect(openScreen).toHaveBeenCalledWith({ screenId: 'issues', params: { deploymentId: 'research-forge' } });
+  expect(renderer.root.findAllByType('Modal' as any)).toHaveLength(0);
 });

@@ -338,15 +338,15 @@ describe('package_and_registration', () => {
     expect(screens.map(s => s.id)).toEqual(['fleet', 'services', 'issues', 'runs', 'blockers']);
     const title = (screen: PluginScreenContribution, params: Record<string, string> = {}) =>
       typeof screen.title === 'function' ? screen.title(params) : screen.title;
-    expect(screens.map(s => title(s))).toEqual(['Home', 'Services', 'Issues', 'Home', 'Home']);
-    expect(screens.map(s => title(s, { issue: '42', runId: '84360d31' }))).toEqual(['Home', 'Services', 'Issue #42', 'Issue #42', 'Issue #42']);
+    expect(screens.map(s => title(s))).toEqual(Array(5).fill('Orbi'));
+    expect(screens.map(s => title(s, { issue: '42', runId: '84360d31' }))).toEqual(['Orbi', 'Orbi', 'Issue #42', 'Issue #42', 'Issue #42']);
     const client = queryClient();
     for (const screen of screens) {
       const detail: Record<string, string> = screen.id === 'runs' || screen.id === 'blockers' ? { issue: '42' } : {};
       const renderer = await render(client, React.createElement(screen.Component, { ...props, params: { deploymentId: 'demo', ...detail } }));
       // A selected available repository is named by the heading, not a prompt;
       // the other catalogs (rejected/empty/invalid) keep the selection prompt.
-      expect(JSON.stringify(renderer.toJSON())).toContain(screen.id === 'fleet' ? 'Needs you' : screen.id === 'services' ? 'Service check off · activity unknown' : detail.issue ? 'Issue #42' : `${title(screen)} · project (Example/project)`);
+      expect(JSON.stringify(renderer.toJSON())).toContain(screen.id === 'fleet' ? 'Needs you' : screen.id === 'services' ? 'Service check off · activity unknown' : detail.issue ? 'Issue #42' : 'Issues · project (Example/project)');
       expect(JSON.stringify(renderer.toJSON())).toContain("The configuration does not match this deployment.");
       const screenText = () => renderer.root.findAllByType('Text' as any).map(node => node.children.join('')).join('\n');
       if (detail.issue) expect(screenText()).toContain('project (Example/project)');
@@ -366,8 +366,8 @@ describe('package_and_registration', () => {
         expect(renderer.root.findAllByProps({ accessibilityLabel: 'View services' })).toHaveLength(1);
         expect(renderer.root.findAllByProps({ testID: 'orbi-home' })).toHaveLength(1);
         expect(renderer.root.findAllByProps({ accessibilityLabel: 'Refresh services' })).toHaveLength(0);
-        expect(renderer.root.findAll(node => node.props.accessibilityLabel === 'Open Issues')).toHaveLength(1);
-        await act(async () => renderer.root.findByProps({ accessibilityLabel: 'Open Issues' }).props.onPress());
+        expect(renderer.root.findAll(node => node.props.accessibilityLabel === 'Issues')).toHaveLength(1);
+        await act(async () => renderer.root.findByProps({ accessibilityLabel: 'Issues' }).props.onPress());
         expect(openScreen).toHaveBeenCalledWith({ screenId: 'issues', params: { deploymentId: 'demo' } });
         expect(renderer.root.findAllByProps({ accessibilityLabel: 'Select project' })).toHaveLength(1);
       } else if (screen.id === 'services') {
@@ -375,20 +375,18 @@ describe('package_and_registration', () => {
         expect(screenText()).toContain('Services · Host A');
         expect(renderer.root.findAll(node => node.props.accessibilityLabel?.startsWith('Select '))).toHaveLength(0);
       } else {
-        // Demo is the one available repository and it is the selected one: the
-        // heading names it and no switch list (nor the rejected entry) is offered.
         expect(screenText()).not.toContain('select a repository to browse');
-        expect(renderer.root.findAll(node => node.props.accessibilityLabel?.startsWith('Select '))).toHaveLength(0);
+        expect(screenText()).toContain('project ▾');
       }
       const navigation = renderer.root.findByProps({ testID: 'orbi-navigation' });
-      expect(navigation.props.style).toMatchObject({ flexDirection: 'row', flexWrap: 'wrap' });
+      expect(navigation.findByProps({ accessibilityRole: 'tablist' }).props.style).toEqual({ flexDirection: 'row' });
       const tabs = navigation.findAllByType('Pressable' as any);
       // Persistent Home / Issues / Services navigation; Runs and Blockers keep
       // their ids and links without a tab of their own.
-      expect(tabs.map(tab => tab.props.accessibilityLabel)).toEqual(['Open Home', 'Open Issues', 'Open Services']);
-      const selected = screen.id === 'fleet' ? 'Open Home' : screen.id === 'services' ? 'Open Services' : screen.id === 'issues' ? 'Open Issues' : null;
+      expect(tabs.map(tab => tab.props.accessibilityLabel)).toEqual(['Home', 'Issues', 'Services']);
+      const selected = screen.id === 'fleet' ? 'Home' : screen.id === 'services' ? 'Services' : 'Issues';
       for (const tab of tabs) {
-        expect(tab.props.accessibilityRole).toBe('button'); // RN web supplies Enter/Space activation for onPress.
+        expect(tab.props.accessibilityRole).toBe('tab');
         expect(tab.props.accessibilityState).toMatchObject({ selected: tab.props.accessibilityLabel === selected });
       }
       const targets = [
@@ -400,7 +398,7 @@ describe('package_and_registration', () => {
         await act(async () => tab.props.onPress());
         expect(openScreen).toHaveBeenLastCalledWith(targets[index]);
       }
-      expect(renderer.root.findAll(node => typeof node.props.accessibilityLabel === 'string' && node.props.accessibilityLabel.startsWith('Open '))).toHaveLength(3);
+      expect(renderer.root.findAll(node => node.props.accessibilityRole === 'tab')).toHaveLength(3);
       expect(JSON.stringify(renderer.toJSON())).not.toContain('Read-only. Open Fleet');
       expect(renderer.root.findByType('ScrollView' as any).props.contentContainerStyle.padding).toBe(16);
       const light = { ...props, params: { deploymentId: 'rejected', ...detail }, theme: { colors: { ...props.theme.colors, accent: '#036', foreground: '#222', foregroundMuted: '#555', surface0: '#fff' } }, layout: { compact: false, platform: 'web' } } as PluginScreenProps;
@@ -414,7 +412,7 @@ describe('package_and_registration', () => {
         expect(screenText()).toContain('Selected host is offline. No other host will be used.');
         expect(screenText()).not.toContain('Selected host:');
       }
-      await act(async () => renderer.root.findByProps({ accessibilityLabel: 'Open Home' }).props.onPress());
+      await act(async () => renderer.root.findByProps({ accessibilityLabel: 'Home' }).props.onPress());
       expect(openScreen).toHaveBeenLastCalledWith({ screenId: 'fleet', params: screen.id === 'fleet' ? { deploymentId: 'demo', surface: 'work' } : { surface: 'work' } });
     }
     const renderer = await render(client, React.createElement(sidebar[0].Component, { ...props, currentScreen: null, openScreen, openPopover: vi.fn() }));
@@ -497,7 +495,8 @@ describe('package_and_registration', () => {
       problems: [], groups: [{ notSetUp: false, label: 'orbi-demo', kind: 'runner-family', association: 'matched', deploymentId: 'demo', units: [] }],
     }));
     host.readCatalog.mockReset().mockResolvedValue(unconfigured);
-    const inventoryRenderer = await render(queryClient(), React.createElement(screens[1].Component, { ...props, params: { deploymentId: 'demo' } }));
+    const inventoryClient = queryClient();
+    const inventoryRenderer = await render(inventoryClient, React.createElement(screens[1].Component, { ...props, params: { deploymentId: 'demo' } }));
     expect(inventoryRenderer.root.findAllByProps({ testID: 'orbi-host-services' })).toHaveLength(1);
     expect(inventoryRenderer.root.findAllByProps({ testID: 'orbi-navigation' })).toHaveLength(1);
     expect(inventoryRenderer.root.findAll(node => node.props.accessibilityLabel?.startsWith('View repository'))).toHaveLength(0);
@@ -505,6 +504,7 @@ describe('package_and_registration', () => {
     expect(JSON.stringify(inventoryRenderer.toJSON())).toContain('No Orbi deployments found on');
     expect(JSON.stringify(inventoryRenderer.toJSON())).not.toContain('Unlinked');
     await act(async () => inventoryRenderer.root.findByProps({ accessibilityLabel: 'Details for orbi-demo' }).props.onPress());
+    await act(async () => inventoryRenderer.update(tree(inventoryClient, React.createElement(screens[1].Component, { ...props, params: { service: 'orbi-demo' } }))));
     expect(JSON.stringify(inventoryRenderer.toJSON())).toContain('not in the current authorized catalog');
     for (const read of features) expect(read).not.toHaveBeenCalled();
     await act(async () => inventoryRenderer.unmount());

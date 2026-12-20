@@ -71,25 +71,23 @@ export async function menu(page: Page) {
 export async function navigate(page: Page, view: string) {
   await menu(page);
   await page.getByRole('button', { name: 'Orbi', exact: true }).click();
-  const title = page.getByTestId('plugin-surface-title');
-  await expect(title).toHaveText('Home');
+  const title = page.getByTestId('plugin-surface-title').filter({ visible: true });
+  await expect(title).toHaveText('Orbi');
   if (view === 'home') return;
   const tab = view === 'services' ? 'Services' : 'Issues';
-  const destination = page.getByRole('button', { name: `Open ${tab}`, exact: true });
+  const destination = page.getByRole('tab', { name: tab, exact: true });
   await destination.press('Enter');
-  await expect(title).toHaveText(tab);
+  await expect(title).toHaveText('Orbi');
   await expect(destination).toHaveAttribute('aria-selected', 'true');
 }
 export async function select(page: Page, view: string) {
   if (view !== 'issues' && view !== 'issue-detail') return;
-  const repositories = page.getByTestId('orbi-repositories');
-  await expect(repositories.or(page.getByTestId('orbi-issues')).first()).toBeVisible();
-  if (await repositories.isVisible()) await repositories.getByRole('button', { name: 'Select project', exact: true }).click();
+  await expect(page.getByTestId('orbi-issues')).toBeVisible();
   if (view === 'issue-detail') await openIssue(page, 'issues');
 }
 export async function openIssue(page: Page, from: string) {
   await page.getByRole('button', { name: from === 'home' ? /^Slot 1 · #42 Issue 42/ : /^#42 host-a synthetic issue 42/ }).press('Enter');
-  await expect(page.getByTestId('plugin-surface-title')).toHaveText('Issue #42');
+  await expect(page.getByTestId('plugin-surface-title').filter({ visible: true })).toHaveText('Issue #42');
   await expect(page.getByText('host-a synthetic issue 42', { exact: true })).toBeVisible();
 }
 export async function inspect(page: Page, view: string) {
@@ -140,7 +138,7 @@ export async function assertState(page: Page, view: string, scenario: string) {
   }
   const feature = page.getByTestId('orbi-issues');
   if (view === 'issue-detail' || scenario === 'partial') {
-    await expect(page.getByTestId('plugin-surface-title')).toHaveText('Issue #42');
+    await expect(page.getByTestId('plugin-surface-title').filter({ visible: true })).toHaveText('Issue #42');
     const heading = feature.getByRole('heading', { name: 'Issue #42' }).locator('..');
     if (status) await expect(heading).toContainText(status, { timeout: 65000 });
     else await expect(heading).toHaveText('Issue #42Refresh');

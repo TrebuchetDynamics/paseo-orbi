@@ -7,7 +7,7 @@ import { provenance, pngSize, sha256 } from '../evidence.mjs';
 export { expect, cli };
 export type { Lease, LeaseHost };
 
-export async function pressEnter(page: Page, role: 'button' | 'link', name: string) {
+export async function pressEnter(page: Page, role: 'button' | 'link' | 'tab', name: string) {
   const control = page.getByRole(role, { name, exact: true });
   await control.focus();
   await page.keyboard.press('Enter');
@@ -18,13 +18,13 @@ export async function openPlugin(page: Page, host: LeaseHost) {
   await page.goto(host.url);
   await menu(page);
   await pressEnter(page, 'button', 'Orbi');
-  await expect(page.getByTestId('plugin-surface-title')).toHaveText('Home');
+  await expect(page.getByTestId('plugin-surface-title').filter({ visible: true })).toHaveText('Orbi');
 }
 
 // Persistent Home / Issues / Services navigation, keyboard-only activation.
 export async function openNav(page: Page, route: 'Home' | 'Issues' | 'Services') {
-  await pressEnter(page, 'button', `Open ${route}`);
-  await expect(page.getByTestId('plugin-surface-title')).toHaveText(route);
+  await pressEnter(page, 'tab', route);
+  await expect(page.getByTestId('plugin-surface-title').filter({ visible: true })).toHaveText('Orbi');
 }
 
 export async function openHome(page: Page, host: LeaseHost) {

@@ -104,7 +104,7 @@ function GithubRow({ account, host, theme }: { account: GithubAccount; host: str
 // The Services screen owns the observed host inventory list. It is scoped to the
 // selected host, shows every observed group failures first, and hands one group
 // at a time to the diagnostic view.
-export function HostServices({ hostId, hostLabel, theme, compact, connected, foreground, entries, catalogUnconfigured, catalogEvidence, openScreen, query, refreshHost, selected, onSelect, onBack, repositoryBlock }: {
+export function HostServices({ hostId, hostLabel, theme, compact, connected, foreground, entries, catalogUnconfigured, catalogEvidence, openScreen, query, refreshHost, selected, creating, repositoryBlock }: {
   hostId: string; hostLabel: string; theme: PluginHostProps['theme']; compact: boolean;
   connected: boolean; foreground: boolean;
   entries: DeploymentCatalog['entries'] | null; catalogUnconfigured: boolean;
@@ -117,15 +117,14 @@ export function HostServices({ hostId, hostLabel, theme, compact, connected, for
   openScreen: PluginClientContext['openScreen'];
   refreshHost: () => Promise<void>;
   query: ReturnType<typeof useHostServicesQuery>;
-  // One selected family label; the list survives Back without a remount.
-  selected: string | null;
-  onSelect: (label: string) => void;
-  onBack: () => void;
+  selected?: string;
+  creating: boolean;
 }) {
   const text = { color: theme.colors.foreground };
   const readAccount = useRpc(githubAccount);
   const manual = useRef(false);
-  const active = connected && foreground && selected === null;
+  const active = connected && foreground && !creating && !selected;
+  const onSelect = (service: string) => openScreen({ screenId: 'services', params: { service } });
   const account = useQuery({
     queryKey: ['paseo-orbi', hostId, 'host', 'github.account'], enabled: active, retry: false,
     queryFn: () => {
@@ -150,13 +149,13 @@ export function HostServices({ hostId, hostLabel, theme, compact, connected, for
   const families = data?.groups ?? [];
   const names = displayNames(families, entries);
   const stale = claim.stale;
-  if (selected === 'create') return <NewDeployment key={hostId} hostId={hostId} hostLabel={hostLabel} theme={theme}
-    active={connected && foreground} onBack={onBack} onSelect={onSelect}
+  if (creating) return <NewDeployment key={hostId} hostId={hostId} hostLabel={hostLabel} theme={theme}
+    active={connected && foreground} onBack={() => openScreen({ screenId: 'services' })} onSelect={onSelect}
     linked={repo => families.find(group => authorizedEntry(group, entries)?.repo.toLowerCase() === repo.toLowerCase())?.label} />;
-  if (selected !== null) {
+  if (selected) {
     const group = families.find(candidate => candidate.label === selected) ?? null;
-    return <ServiceDetails key={selected} reachable={claim.reach} hostId={hostId} hostLabel={hostLabel} theme={theme} group={group}
-      name={group === null ? null : names.get(group.label)!} entries={entries} openScreen={openScreen} onBack={onBack}
+    return <ServiceDetails key={`${hostId}:${selected}`} reachable={claim.reach} hostId={hostId} hostLabel={hostLabel} theme={theme} group={group}
+      name={group === null ? null : names.get(group.label)!} entries={entries} openScreen={openScreen}
       lastSeen={stale ? observation!.lastSuccessfulAt : null} catalogEvidence={catalogEvidence} />;
   }
   const rows = families.map(group => ({ group, health: serviceHealth(group) }));
@@ -203,7 +202,7 @@ export function HostServices({ hostId, hostLabel, theme, compact, connected, for
       refreshName="Refresh services" refreshing={query.refreshing || account.isFetching} refreshDisabled={!query.canRefresh}
       onRefresh={off ? undefined : () => { void refreshHost(); refreshAccount(); }}>
       {!catalogUnconfigured && <ActionButton theme={theme} label={creation.title} accessibilityName={creation.title}
-        disabled={!active} onPress={() => onSelect('create')} />}
+        disabled={!active} onPress={() => openScreen({ screenId: 'services', params: { create: 'true' } })} />}
       {active && account.isSuccess && !account.isFetching && <GithubRow account={account.data} host={hostLabel} theme={theme} />}
       {off && active && <ActionButton label={refreshGithubText} accessibilityName={refreshGithubText} theme={theme} busy={account.isFetching} onPress={refreshAccount} />}
       {current && families.length > 0 && <Text testID="orbi-attention-count" style={text}>{`${attention} of ${families.length} ${claim.payload === 'partial' ? 'observed ' : ''}groups ${attention === 1 ? 'needs' : 'need'} attention`}</Text>}
