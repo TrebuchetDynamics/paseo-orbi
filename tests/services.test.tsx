@@ -1106,6 +1106,21 @@ describe('deployment jobs in Service Details', () => {
     expect(text(renderer)).toContain('Example/project · Updated · 1 → 2');
     expect(text(renderer)).toContain("Example/other · Couldn't update (pin_mismatch)");
   });
+  it('requires the repository name before removing and returns to Services', async () => {
+    const { renderer, press, openScreen } = await render();
+    await press('Details for Example/project');
+    await press('Remove deployment');
+    const type = (name: string) => act(async () => control(renderer, 'Type project to confirm').props.onChangeText(name));
+    await type('wrong');
+    expect(control(renderer, 'Remove').props.disabled).toBe(true);
+    await type('project');
+    expect(control(renderer, 'Remove').props.disabled).toBe(false);
+    host.jobs.mockResolvedValue([{ ...running, action: 'remove', state: 'succeeded', endedAt: stamp }]);
+    await press('Remove');
+    expect(host.readControl).toHaveBeenCalledWith({ deploymentId: 'demo', action: 'remove' });
+    expect(openScreen).toHaveBeenCalledWith({ screenId: 'services', params: { removed: running.id } });
+    expect(text(renderer)).toContain('Removed. The archive can restore it.');
+  });
   it('confirms Stop, disables actions while running and polls to a real result', async () => {
     const { renderer, press } = await render();
     await press('Details for Example/project');

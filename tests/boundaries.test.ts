@@ -186,7 +186,7 @@ describe('package_and_registration boundaries', () => {
   it('limits transitive runtime capabilities to approved named imports and fixed RPCs', () => {
     const nodeImports: Record<string, string[]> = {
       'node:fs': ['constants'], 'node:fs/promises': ['lstat', 'realpath', 'stat', 'open', 'opendir', 'statfs'],
-      'node:path': ['basename', 'dirname', 'resolve', 'isAbsolute', 'normalize', 'relative', 'sep'],
+      'node:path': ['join', 'basename', 'dirname', 'resolve', 'isAbsolute', 'normalize', 'relative', 'sep'],
       'node:os': ['homedir'], 'node:child_process': ['spawn'], 'node:crypto': ['createHash'],
     };
     const rpcNames: string[] = [];
@@ -203,7 +203,9 @@ describe('package_and_registration boundaries', () => {
             expect(node.importClause?.name, `${file}: no default capability import`).toBeUndefined();
             const bindings = node.importClause?.namedBindings;
             expect(bindings && ts.isNamedImports(bindings), `${file}: no namespace capability import`).toBe(true);
-            const allowed = name.startsWith('node:') ? nodeImports[name] : name === '@getpaseo/plugin/client' ? ['useRpc', 'useHosts'] : name === '@getpaseo/plugin' ? ['defineRpc'] : [];
+            const allowed = file === 'server/remove-deployment.ts' && name === 'node:fs/promises'
+              ? ['mkdir', 'readdir', 'realpath', 'rename', 'stat', 'writeFile']
+              : name.startsWith('node:') ? nodeImports[name] : name === '@getpaseo/plugin/client' ? ['useRpc', 'useHosts'] : name === '@getpaseo/plugin' ? ['defineRpc'] : [];
             expect(allowed, `${file}: bounded node module`).toBeDefined();
             if (bindings && ts.isNamedImports(bindings)) for (const binding of bindings.elements.filter(b => !b.isTypeOnly)) expect(allowed).toContain((binding.propertyName ?? binding.name).text);
           }
@@ -265,7 +267,7 @@ describe('package_and_registration boundaries', () => {
     expect(adapter).toContain("stdio: ['ignore', 'pipe', 'ignore']");
     expect(adapter).toContain('detached: true');
     expect(adapter).toContain("process.kill(-child.pid, 'SIGKILL')");
-    expect(adapter).toContain("spawn(childOptions?.orbiCli ?? (step === 'clone' ? 'gh' : 'python3'), args");
+    expect(adapter).toContain("spawn(childOptions?.orbiCli ?? (step === 'remove' ? 'systemctl' : step === 'clone' ? 'gh' : 'python3'), args");
     expect(adapter).toContain("['suggest', '--config', configPath, '--repo', repo, '--json', '--count', String(count)]");
     expect(read('server/read-ports.ts')).toContain("envFor && path === resolve(root, '.orbi/env')");
     expect(adapter).toContain("run('ticket', [verb, '--config', configPath, '--repo', repo, '--issue', String(issue)], deployHome, { orbiCli })");
@@ -282,7 +284,7 @@ describe('package_and_registration boundaries', () => {
     expect(adapter).toContain("resolve(path, 'skills/orbi/scripts/orbi_control.py')");
     expect(adapter).toContain("['set', configPath, 'slots', String(input.slots), '--json']");
     expect(adapter).toContain("[input.action, '--repo-dir', repoDir, '--config', configPath, '--json']");
-    expect(adapter).not.toMatch(/'systemctl'|'journalctl'|'--user'|shell:\s*true/);
+    expect(adapter).not.toMatch(/'journalctl'|'--user'|shell:\s*true/);
     const { deploymentsAct } = await import('../shared/jobs');
     expect(adapter).toContain("['-B', script, 'update', 'all', '--wait-minutes', '50', '--json']");
     expect(adapter).toContain("['milestone', 'set', '--config', configPath, title]");
@@ -307,17 +309,26 @@ describe('package_and_registration boundaries', () => {
     expect(deploymentsAct.input.safeParse({ action: 'prune', previewId: 'job-1' }).success).toBe(true);
     for (const extra of [{ apply: true }, { config: '/x' }, { repoDir: '/x' }])
       expect(deploymentsAct.input.safeParse({ action: 'prune', ...extra }).success).toBe(false);
-    for (const action of ['start', 'stop', 'update', 'slots', 'health', 'notify', 'restart', 'create', 'prune', 'set']) {
+    for (const action of ['start', 'stop', 'remove', 'update', 'slots', 'health', 'notify', 'restart', 'create', 'prune', 'set']) {
       const input = { deploymentId: 'demo', action, ...(action === 'slots' ? { slots: 3 } : {}) };
-      expect(deploymentsAct.input.safeParse(input).success).toBe(['start', 'stop', 'update', 'slots', 'health', 'notify'].includes(action));
+      expect(deploymentsAct.input.safeParse(input).success).toBe(['start', 'stop', 'remove', 'update', 'slots', 'health', 'notify'].includes(action));
       expect(deploymentsAct.input.safeParse({ ...input, argv: ['other'] }).success).toBe(false);
     }
     expect(read('index.server.ts')).not.toContain('process.env');
     expect(read('server/config.ts')).not.toContain('process.env');
     expect(read('server/read-ports.ts')).toContain("['--user', 'show', unit, '-p', 'WorkingDirectory', '-p', 'Environment']");
-    // Raw systemctl mutation is never assembled anywhere: the lifecycle command is
-    // Kit's, not something this plugin invents.
-    for (const file of modules) expect(read(file), file).not.toMatch(/'--user',\s*'(?:start|stop|restart|enable|disable)'/);
+    const removal = 'server/remove-deployment.ts';
+    expect(read(removal).match(/ctl\(\['--user'.*?\]\)/g)).toEqual([
+      "ctl(['--user', 'list-units', `${prefix}-insights@*.service`, '--state=active', ...flags])",
+      "ctl(['--user', 'list-unit-files', `${prefix}*`, '--state=enabled', ...flags])",
+      "ctl(['--user', 'disable', '--now', name])",
+      "ctl(['--user', 'daemon-reload'])",
+      "ctl(['--user', 'reset-failed', `${prefix}@*`, `${prefix}-insights@*`])",
+    ]);
+    expect(read(removal)).toContain('if (name.startsWith(`${prefix}-insights@`))');
+    for (const file of modules) if (file !== removal) {
+      expect(read(file), file).not.toMatch(/run\('remove'|'--user',\s*'(?:start|stop|restart|enable|disable|daemon-reload|reset-failed)'/);
+    }
   });
 
   it('allows only the four read-only Orbi argv forms through the bounded child runner', () => {
@@ -360,10 +371,11 @@ describe('package_and_registration boundaries', () => {
     }
   });
 
-  it('has no filesystem write, unapproved Orbi execution, arbitrary Git, raw path RPC, or unconstrained command capability', () => {
+  it('limits filesystem writes to removal and has no unapproved Orbi execution, arbitrary Git, raw path RPC, or unconstrained command capability', () => {
     for (const file of ['index.server.ts', ...files('server')]) {
       const source = read(file);
-      expect(source).not.toMatch(/\b(writeFile|appendFile|mkdir|unlink|rename|exec|execFile|spawnSync|execSync)\s*\(/);
+      expect(source).not.toMatch(/\b(appendFile|unlink|rm|rmdir|exec|execFile|spawnSync|execSync)\s*\(/);
+      if (file !== 'server/remove-deployment.ts') expect(source).not.toMatch(/\b(writeFile|mkdir|rename)\s*\(/);
       // Exactly two child-execution sites exist: bounded reads and the separate
       // bounded mutation adapter. No other module can start a process.
       if (!['server/read-ports.ts', 'server/jobs.ts'].includes(file)) expect(source).not.toMatch(/\bspawn\s*\(/);

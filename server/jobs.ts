@@ -1,3 +1,4 @@
+import { removeDeployment } from './remove-deployment';
 import { spawn } from 'node:child_process';
 import { homedir } from 'node:os';
 import { isAbsolute, resolve } from 'node:path';
@@ -43,7 +44,7 @@ function receipt(action: Action, code: number | null, stdout: string): Pick<Job,
 }
 
 type Result = Pick<Job, 'status' | 'reason' | 'mutated' | 'health' | 'candidates' | 'removed'> & { state?: 'rejected'; changes?: string[]; deployments?: Job['deployments'] };
-type Run = (step: keyof typeof jobMinutes, args: string[], cwd?: string, childOptions?: { orbiCli: string; env?: NodeJS.ProcessEnv }) => Promise<{ code: number | null; stdout: string }>;
+export type Run = (step: keyof typeof jobMinutes, args: string[], cwd?: string, childOptions?: { orbiCli: string; env?: NodeJS.ProcessEnv }) => Promise<{ code: number | null; stdout: string }>;
 const failed = (reason: string): Result => ({ status: null, reason, mutated: false });
 
 const success = { status: null, reason: null, mutated: false };
@@ -254,6 +255,16 @@ export class Jobs {
     catch { return { refused: 'deployment_unavailable' } as const; }
     const { repoDir, configPath } = deployment;
     if (this.running.has(repoDir.toLowerCase())) return { refused: 'busy' } as const;
+    if (action === 'remove') {
+      return this.launch(deploymentId, { deploymentId, action }, async (run, job) => {
+        const result = await removeDeployment(deployment, script, run, () => job.state === 'running');
+        if (!result.reason) {
+          this.config.invalidate();
+          await this.config.refresh();
+        }
+        return result;
+      });
+    }
     if (input.action === 'model') {
       const choice = selections(this.config).models.get(input.modelKey);
       if (!choice) return { refused: 'model_unavailable' } as const;
@@ -301,13 +312,17 @@ export class Jobs {
     if (this.disposed) return { refused: 'disposed' } as const;
     if (this.running.has('host:update') || this.running.has('host:prune')
       || ((identity.action === 'update_all' || identity.action === 'prune') && this.running.size)
+      || this.history.some(job => job.state === 'running' && job.deploymentId === identity.deploymentId
+        && (identity.action === 'remove' || job.action === 'remove'))
       || this.running.has(key) || this.running.size >= 2) return { refused: 'busy' } as const;
     const job: Job = { id: `job-${++this.sequence}`, ...identity, state: 'running',
       status: null, reason: null, mutated: false, startedAt: new Date().toISOString(), endedAt: null };
     this.history.unshift(job);
     let kill: (() => void) | undefined;
+    let deadline: NodeJS.Timeout | undefined;
     const finish = (result: Result) => {
       if (job.state !== 'running') return;
+      clearTimeout(deadline);
       this.running.delete(key);
       Object.assign(job, result, { state: result.state ?? (result.reason ? 'failed' : 'succeeded'), endedAt: new Date().toISOString() });
       this.config.invalidate();
@@ -317,15 +332,16 @@ export class Jobs {
       finish(failed(reason));
       if (reason === 'interrupted') console.info('Orbi shutdown', job);
     };
+    if (job.action === 'remove') deadline = setTimeout(() => terminate('timeout'), jobMinutes.remove * 60000);
     this.running.set(key, terminate);
     this.prune();
     const run: Run = (step, args, cwd, childOptions) => new Promise((done, reject) => {
       if (job.state !== 'running') return reject();
-      const child = spawn(childOptions?.orbiCli ?? (step === 'clone' ? 'gh' : 'python3'), args, {
-        env: step === 'clone' ? { ...process.env, GH_HOST: 'github.com' } : childOptions?.env,
+      const child = spawn(childOptions?.orbiCli ?? (step === 'remove' ? 'systemctl' : step === 'clone' ? 'gh' : 'python3'), args, {
+        env: step === 'remove' ? { ...process.env, LC_ALL: 'C', SYSTEMD_COLORS: '0' } : step === 'clone' ? { ...process.env, GH_HOST: 'github.com' } : childOptions?.env,
         cwd, detached: true, shell: false, stdio: ['ignore', 'pipe', 'ignore'],
       });
-      const timer = setTimeout(() => terminate('timeout'), jobMinutes[step] * 60000);
+      const timer = deadline ? undefined : setTimeout(() => terminate('timeout'), jobMinutes[step] * 60000);
       kill = () => {
         clearTimeout(timer);
         if (child.pid) {
@@ -341,7 +357,7 @@ export class Jobs {
       child.on('close', code => {
         clearTimeout(timer);
         kill = undefined;
-        done({ code, stdout: stdout ?? '' });
+        done({ code: step === 'remove' && stdout === null ? null : code, stdout: stdout ?? '' });
       });
     });
     void work(run, job).then(finish, () => finish(failed(job.action === 'suggest' ? 'suggest_failed' : 'process_failed')));
