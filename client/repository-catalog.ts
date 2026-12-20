@@ -21,7 +21,7 @@ export type Association = Readonly<{
   classification: AssociationClassification;
   // The short association line that leads the service facts.
   note: string;
-  // The full association context, revealed by View diagnostics.
+  // The full association context, revealed by Show diagnostics.
   detail: string;
 }>;
 
@@ -33,14 +33,14 @@ type CatalogEntry = DeploymentCatalog['entries'][number];
 const pendingAssociation: Association = {
   classification: 'pending',
   note: 'Repository link not yet confirmed: this host’s repository catalog has not been read yet.',
-  detail: 'Repository link not yet confirmed: this host’s repository catalog has not been read yet, so no repository link is confirmed. Discovery is not authority.',
+  detail: 'Repository link not yet confirmed: this host’s repository catalog has not been read yet, so no repository link is confirmed.',
 };
 // A settled read that could not confirm anything is named as such instead of
 // being turned into an absence claim; discovery is not authority either way.
 const unconfirmedAssociation: Association = {
   classification: 'unconfirmed',
   note: 'Repository link not confirmed: this host’s repository catalog could not be read.',
-  detail: 'This host’s repository catalog could not be read, so no repository link is confirmed. Discovery is not authority.',
+  detail: 'This host’s repository catalog could not be read, so no repository link is confirmed.',
 };
 
 // Both sentences come from this one classification, so the short line and the
@@ -54,7 +54,7 @@ export function associationOf(group: InventoryGroup, entry: CatalogEntry | null,
   if (group.association === 'matched') {
     if (entry) return {
       classification: 'matched',
-      note: `Matches configured deployment ${entry.label} (${entry.repo}) by unit name.`,
+      note: `Repository: ${entry.repo}`,
       detail: `Matches configured deployment ${entry.label} (${entry.repo}) by unit name. Unit origin is not verified; this association is display-only.`,
     };
     if (catalog === 'pending') return pendingAssociation;
@@ -74,8 +74,8 @@ export function associationOf(group: InventoryGroup, entry: CatalogEntry | null,
   if (catalog === 'unavailable') return unconfirmedAssociation;
   return {
     classification: 'unmatched',
-    note: 'Not linked to a repository.',
-    detail: 'Discovered on this host only; no configured deployment claims this unit name, so repository detail is unavailable. Discovery is not authority.',
+    note: 'No repository linked. Issue and run details aren\'t available for this service.',
+    detail: 'Discovered on this host only; no configured deployment claims this unit name, so repository detail is unavailable.',
   };
 }
 

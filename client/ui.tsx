@@ -18,15 +18,16 @@ function relativeTime(iso: string | null) {
   return `${days} day${days === 1 ? '' : 's'} ago`;
 }
 
-export function Section({ theme, title, claim, observedAt, onRefresh, refreshing, children }: Themed & {
+export function Section({ theme, title, headingID, status, claim, observedAt, onRefresh, refreshName, refreshDisabled, refreshing, children }: Themed & {
   title: string; claim: Pick<Claim, 'state' | 'reach'>; observedAt: string | null;
+  headingID?: string; status?: string; refreshName?: string; refreshDisabled?: boolean;
   onRefresh?: () => void; refreshing?: boolean; children: ReactNode;
 }) {
   return <View style={{ gap: 8 }}>
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-      <Text accessibilityRole="header" style={{ color: theme.colors.foreground, fontWeight: '600', flexShrink: 1 }}>{title}</Text>
-      <Text style={{ color: theme.colors.foregroundMuted, flex: 1 }}>{freshnessText(claim, relativeTime(observedAt))}</Text>
-      {onRefresh && <ActionButton theme={theme} label="Refresh" accessibilityName={`Refresh ${title}`} busy={refreshing} onPress={onRefresh} />}
+      <Text testID={headingID} accessibilityRole="header" style={{ color: theme.colors.foreground, fontWeight: '600', flexShrink: 1 }}>{title}</Text>
+      <Text style={{ color: status ? theme.colors.foreground : theme.colors.foregroundMuted, flex: 1 }}>{status ?? freshnessText(claim, relativeTime(observedAt))}</Text>
+      {onRefresh && <ActionButton theme={theme} label="Refresh" accessibilityName={refreshName ?? `Refresh ${title}`} disabled={refreshDisabled} busy={refreshing} onPress={onRefresh} />}
     </View>
     {children}
   </View>;

@@ -5,7 +5,7 @@ import { createElement } from 'react';
 import { act, create } from 'react-test-renderer';
 import type { PluginClientContext, PluginHostProps } from '@getpaseo/plugin/client';
 import { claimOf, statusWord, type Claim, type ClaimState, type Reach } from '../client/observation';
-import { HostServices } from '../client/host-overview';
+import { HostServices } from '../client/services';
 import type { Observation } from '../shared/common';
 import type { ServiceInventory } from '../shared/services';
 
@@ -139,7 +139,7 @@ describe('the claim is decided in one client module', () => {
     expect(owners).toEqual(['client/observation.tsx']);
   });
   it('imports the claim instead of wording any screen from the raw envelope state', () => {
-    for (const file of ['client/shell.tsx', 'client/work.tsx', 'client/host-overview.tsx']) {
+    for (const file of ['client/shell.tsx', 'client/work.tsx', 'client/services.tsx']) {
       const text = source(file);
       expect(text, `${file}: imports claimOf`).toMatch(/import \{[^}]*\bclaimOf\b[^}]*\} from '\.\/observation';/);
       expect(text, `${file}: no raw envelope wording`).not.toMatch(/observation[!?]?\.state/);
