@@ -87,12 +87,16 @@ Only Suggest and Notify may read the fixed `<deploy_home>/.orbi/env` as a system
 
 ### Deployment jobs
 
-`deployments.list` includes configured `capacity` and `helperInstalled` for Service Details. `deployments.act({deploymentId, action})` accepts `start`, `stop`, `update`, `health`, `notify`, or `slots` (only this last action requires `slots: 1..5`, integer). It returns `{jobId}` or `{refused}` (`busy`, `deployment_unavailable`, `helper_missing`, `disposed`). One job per deployment and two per host can run concurrently.
+`deployments.list` includes configured `capacity` and `helperInstalled` for Service Details. `deployments.act({deploymentId, action})` accepts `start`, `stop`, `remove`, `update`, `health`, `notify`, or `slots` (only this last action requires `slots: 1..5`, integer). It returns `{jobId}` or `{refused}` (`busy`, `deployment_unavailable`, `helper_missing`, `disposed`). One job per deployment and two per host can run concurrently.
 
 The daemon resolves the ID through discovery and reads `plugins["kit@kit"][0].installPath` from `~/.claude/plugins/installed_plugins.json` before each Kit job. It launches `python3 -B <installPath>/skills/orbi/scripts/orbi_control.py` without a shell in `repo_dir`, followed by exactly one of:
 
 - `start|stop|update|health --repo-dir <repo_dir> --config <config> --json`
 - `set <config> slots <N> --json`
+
+**Remove deployment** (`remove`, 40 minutes) excludes all jobs for that deployment, including ticket jobs. Before stopping, the job fails with `checkout_inside_deploy_home`, `cross_device` or `insights_running` if the checkout is in the deploy home, the state filesystem differs or an insights service is active. It records enabled timers and requires a successful Kit `stop` receipt (`status: stopped`). It then disables active scheduling for enabled insights timers with `systemctl --user disable --now`, archives the family units, drop-ins, wants links and deploy home by rename under `~/.local/state/orbi-removed-<UTC YYYYMMDD-HHMMSS>-<id>/`, runs `systemctl --user daemon-reload` and `systemctl --user reset-failed '<prefix>@*' '<prefix>-insights@*'`, and rediscovers services. No checkout or GitHub changes.
+
+To restore, move the archive’s `.config/systemd/user/*` (merge `.wants/` contents) and `.local/share/<deploy home>` back to their corresponding paths under HOME without overwriting existing entries. Run `systemctl --user daemon-reload`, then `systemctl --user enable --now <timer>` for each line in `enabled-timers.txt`. [Operator steps](docs/operator-guide.md#remove-and-restore-a-deployment).
 
 **Check health** (3 minutes) is read-only. `jobs.list` reports `health: {state, doctor: {state, failed?, unknown?}, prerequisites: {failed?}, version?, host_load: {state, load_1m?, cpus?}}`. Only known check names cross RPC, not reasons, paths or raw diagnostics.
 

@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { githubAccount, type GithubAccount } from '../shared/github-account';
 import { NewDeployment } from './new-deployment';
-import { deploymentsAct, jobsList } from '../shared/jobs';
+import { deploymentsAct, jobsList, type Job } from '../shared/jobs';
 import { jobText, updateRowText, missingHelper, refusedCopy, creation, githubAccountText, githubBudgetText, refreshGithubText } from '../shared/copy';
 import { useEffect, useState, useRef, type ReactNode } from 'react';
 import type { PluginClientContext, PluginHostProps } from '@getpaseo/plugin/client';
@@ -189,7 +189,7 @@ function UpdateAll({ hostId, hostLabel, theme }: { hostId: string; hostLabel: st
 // The Services screen owns the observed host inventory list. It is scoped to the
 // selected host, shows every observed group failures first, and hands one group
 // at a time to the diagnostic view.
-export function HostServices({ hostId, hostLabel, theme, compact, connected, foreground, entries, catalogUnconfigured, catalogEvidence, openScreen, query, refreshHost, selected, creating, repositoryBlock }: {
+export function HostServices({ hostId, hostLabel, theme, compact, connected, foreground, entries, catalogUnconfigured, catalogEvidence, openScreen, query, refreshHost, removed, selected, creating, repositoryBlock }: {
   hostId: string; hostLabel: string; theme: PluginHostProps['theme']; compact: boolean;
   connected: boolean; foreground: boolean;
   entries: DeploymentCatalog['entries'] | null; catalogUnconfigured: boolean;
@@ -202,6 +202,7 @@ export function HostServices({ hostId, hostLabel, theme, compact, connected, for
   openScreen: PluginClientContext['openScreen'];
   refreshHost: () => Promise<void>;
   query: ReturnType<typeof useHostServicesQuery>;
+  removed?: string;
   selected?: string;
   creating: boolean;
 }) {
@@ -209,6 +210,7 @@ export function HostServices({ hostId, hostLabel, theme, compact, connected, for
   const readAccount = useRpc(githubAccount);
   const manual = useRef(false);
   const active = connected && foreground && !creating && !selected;
+  const removal = useQueryClient().getQueryData<Job>(['paseo-orbi', hostId, 'remove', removed]);
   const onSelect = (service: string) => openScreen({ screenId: 'services', params: { service } });
   const account = useQuery({
     queryKey: ['paseo-orbi', hostId, 'host', 'github.account'], enabled: active, retry: false,
@@ -282,6 +284,7 @@ export function HostServices({ hostId, hostLabel, theme, compact, connected, for
   ].filter(Boolean);
   const panel = { gap: compact ? 8 : 12 };
   return <View testID="orbi-host-services" style={panel}>
+    {removed && removal?.state === 'succeeded' && <Text style={text}>{jobText(removal)}</Text>}
     <Section theme={theme} title={`Services · ${hostLabel}`} headingID="orbi-services-heading" claim={claim} observedAt={null}
       status={off ? 'Service check off · activity unknown' : stale ? 'Stale · current activity unknown' : `Services: ${statusWord(state, connected)}`}
       refreshName="Refresh services" refreshing={query.refreshing || account.isFetching} refreshDisabled={!query.canRefresh}

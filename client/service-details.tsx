@@ -9,7 +9,7 @@ import { deploymentsCandidates, deploymentsMilestones, deploymentsAct, jobsList,
 import { creation, confirmation, jobText, missingHelper, refusedCopy } from '../shared/copy';
 import { deploymentsConfig, fleetRead, type FleetSnapshot } from '../shared/fleet';
 import { useObservationQuery } from './observation';
-import { Disclosure, ProblemDiagnostics, relativeTime, Sheet } from './ui';
+import { LabeledInput, Disclosure, ProblemDiagnostics, relativeTime, Sheet } from './ui';
 import { compareSlots, isFailed, isTemplate, serviceHealth, slotOf, slotState } from './copy';
 import { ActionButton } from './action-button';
 import { associationOf, authorizedEntry, type CatalogEvidence } from './repository-catalog';
@@ -195,6 +195,38 @@ function FamilyActions({ model, milestone, hostId, hostLabel, entry, capacity, s
   </View>;
 }
 
+function RemoveDeployment({ entry, hostLabel, theme, started }: {
+  entry: DeploymentCatalog['entries'][number]; hostLabel: string; theme: PluginHostProps['theme']; started: (id: string) => void;
+}) {
+  const call = useRpc(deploymentsAct);
+  const [typed, setTyped] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState('');
+  const name = entry.repo.split('/')[1];
+  async function submit() {
+    if (typed !== name || sending) return;
+    setSending(true);
+    setError('');
+    try {
+      const result = await call({ deploymentId: entry.id, action: 'remove' });
+      if ('jobId' in result) started(result.jobId);
+      else setError(result.refused === 'helper_missing' ? missingHelper(hostLabel) : refusedCopy[result.refused]);
+    } catch { setError(creation.unknown); }
+    setSending(false);
+    setTyped(null);
+  }
+  return <View style={{ gap: 8 }}>
+    {typed === null ? <ActionButton theme={theme} label="Remove deployment" accessibilityName="Remove deployment" variant="danger"
+      disabled={!entry.helperInstalled} onPress={() => setTyped('')} /> : <>
+      <Text style={{ color: theme.colors.foreground }}>{`This stops Orbi for ${entry.repo} and archives its setup on ${hostLabel}. Your checkout and GitHub issues stay.`}</Text>
+      <LabeledInput theme={theme} label={`Type ${name} to confirm`} autoCapitalize="none" autoCorrect={false} value={typed} onChangeText={setTyped} editable={!sending} />
+      <ActionButton theme={theme} label="Remove" accessibilityName="Remove" variant="danger" disabled={typed !== name} busy={sending} onPress={() => void submit()} />
+      <ActionButton theme={theme} label="Cancel" accessibilityName="Cancel" disabled={sending} onPress={() => setTyped(null)} />
+    </>}
+    {error && <Text accessibilityRole="alert" style={{ color: theme.colors.foreground }}>{error}</Text>}
+  </View>;
+}
+
 // Host-scoped detail view. A selected label is only a selection: every fact is
 // resolved again from the selected host's current inventory evidence, so a
 // passed or stale unit/path can never become authority for what is shown. The
@@ -224,6 +256,24 @@ export function ServiceDetails({ hostId, hostLabel, group, name, theme, entries,
     connected: enabled, foreground: reachable, read: () => readFleet({ deploymentId }) });
   const config = useQuery({ queryKey: ['paseo-orbi', hostId, deploymentId, 'deployments.config'], enabled, retry: false,
     queryFn: () => readConfig({ deploymentId }) });
+  // The family can vanish from inventory before the final job poll.
+  const [removing, setRemoving] = useState<string>();
+  const list = useRpc(jobsList);
+  const client = useQueryClient();
+  const removal = useQuery({ queryKey: ['paseo-orbi', hostId, 'remove', removing], enabled: !!removing && reachable, retry: false,
+    queryFn: async () => (await list({})).find(job => job.id === removing && job.action === 'remove') ?? null,
+    refetchInterval: ({ state }) => state.error || state.data?.state === 'running' ? 5000 : false });
+  const result = removal.data;
+  useEffect(() => {
+    if (!result?.endedAt) return;
+    void client.invalidateQueries({ queryKey: ['paseo-orbi', hostId, 'catalog', 'deployments.list'] });
+    void client.invalidateQueries({ queryKey: ['paseo-orbi', hostId, 'host', 'services.inventory'] });
+    if (result.state === 'succeeded') openScreen({ screenId: 'services', params: { removed: result.id } });
+  }, [result, client, hostId, openScreen]);
+  if (removing) return <View style={{ gap: 8 }}>
+    <Text style={text}>{result ? jobText(result) : removal.isError ? "Couldn't check job progress. Retrying…" : removal.isSuccess ? creation.unknown : 'Removing…'}</Text>
+    {(result?.state === 'failed' || result === null) && <ActionButton theme={theme} label="Back" accessibilityName="Back" onPress={() => setRemoving(undefined)} />}
+  </View>;
   if (!group || !name) return <View testID="orbi-service-details" style={{ gap: 8 }}>
     <Text testID="orbi-service-details-missing" style={text}>This service is not in the current host evidence. Refresh services to re-read this host; no other host or passed unit is used.</Text>
   </View>;
@@ -299,5 +349,6 @@ export function ServiceDetails({ hostId, hostLabel, group, name, theme, entries,
         </View>
       </View>
     </Disclosure>
+    {entry && enabled && <RemoveDeployment key={`${entry.id}:${entry.repo}:${entry.helperInstalled}`} entry={entry} hostLabel={hostLabel} theme={theme} started={setRemoving} />}
   </View>;
 }
