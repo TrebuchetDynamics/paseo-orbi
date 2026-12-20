@@ -28,7 +28,7 @@ export class OrbiCli {
   private readonly pending = new Map<string, Promise<Result>>();
   private readonly pausedUntil = new Map<string, number>();
   constructor(private readonly repository: ConfigRepository,
-    private readonly execute: (binary: string, args: string[], deployment: ValidatedDeployment) => Promise<string | Problem>) {}
+    private readonly execute: (binary: string, args: string[], deployment: ValidatedDeployment, priority: boolean) => Promise<string | Problem>) {}
 
   async run(id: string, command: Command, versions: readonly number[], { manualRefresh = false } = {}): Promise<Result> {
     const deployment = this.repository.resolve(id);
@@ -39,7 +39,7 @@ export class OrbiCli {
     const key = `${id}:${deployment.repo}:${args.join(' ')}`;
     let flight = this.pending.get(key);
     if (!flight) {
-      flight = this.read(deployment, args).finally(() => this.pending.delete(key));
+      flight = this.read(deployment, args, manualRefresh).finally(() => this.pending.delete(key));
       this.pending.set(key, flight);
     }
     // Callers can share a child without sharing their version policy.
@@ -47,9 +47,9 @@ export class OrbiCli {
     return result.ok && !versions.includes(result.data.version) ? failure('unsupported_version') : result;
   }
 
-  private async read(deployment: ValidatedDeployment, args: string[]): Promise<Result> {
+  private async read(deployment: ValidatedDeployment, args: string[], priority: boolean): Promise<Result> {
     const binary = deployment.orbiCli ?? resolve(deployment.deployHome, '.orbi/bin/orbi');
-    const text = await this.execute(binary, args, deployment);
+    const text = await this.execute(binary, args, deployment, priority);
     if (typeof text !== 'string') {
       if (text.code === 'rate_limited') this.pausedUntil.set(deployment.id, Date.now() + 60_000);
       return { ok: false, problem: text };

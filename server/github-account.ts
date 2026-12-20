@@ -6,12 +6,12 @@ function budget({ remaining, limit, reset }: { remaining: number; limit: number;
   return { remaining, limit, resetAt: new Date(reset * 1000).toISOString() };
 }
 
-async function observe(ports: ReadPorts): Promise<GithubAccount> {
+async function observe(ports: ReadPorts, priority = false): Promise<GithubAccount> {
   const observedAt = ports.clock().toISOString();
   try {
     // Sequential reads leave a child slot free for Services inventory.
-    const { login } = JSON.parse(await ports.githubAccount('user'));
-    const { resources } = JSON.parse(await ports.githubAccount('rate_limit'));
+    const { login } = JSON.parse(await ports.githubAccount('user', priority));
+    const { resources } = JSON.parse(await ports.githubAccount('rate_limit', priority));
     return githubAccount.output.parse({ state: 'connected', login, observedAt,
       rest: budget(resources.core), graphql: budget(resources.graphql) });
   } catch (error) {
@@ -35,7 +35,7 @@ export function createGithubAccount(ports: Promise<ReadPorts>, signal: AbortSign
     const now = host.clock().getTime();
     if (manualRefresh || !cached || now >= expires) {
       expires = now + 60_000;
-      cached = observe(host);
+      cached = observe(host, manualRefresh);
     }
     return cached;
   };

@@ -113,19 +113,20 @@ it('explains denied attention reads and retries without guessing why an unheld i
   host.readAttention.mockResolvedValueOnce({ complete: false, records: [], problems: [{ source: 'github', code: 'auth_denied' }] });
   host.readRuns.mockResolvedValue(observed([]));
   const { renderer, press } = await render();
-  expect(text(renderer)).toContain('github: auth_denied Ask the operator');
+  expect(text(renderer)).toContain('GitHub denied access.');
+  expect(text(renderer)).toContain('Ask the operator');
   expect(text(renderer)).not.toContain('Nothing needs you.');
   expect(text(renderer)).toContain('#7 Issue 7\nNo worker holds this issue. The reason is unknown.');
   await press('Refresh Needs you');
   expect(text(renderer)).toContain('#5 Deploy');
-  expect(text(renderer)).not.toContain('auth_denied');
+  expect(text(renderer)).not.toContain("GitHub denied access.");
 });
 it('keeps attention independent when status is rate limited', async () => {
   host.readFleet.mockResolvedValue({ ...fleet, state: 'stale', lastSuccessfulAt: '2026-11-19T17:58:00Z', problems: [{ source: 'orbi', code: 'rate_limited' }] });
   const { renderer, press } = await render();
   expect(text(renderer)).toContain('Running now\nStale · Updated 2 min ago');
   expect(text(renderer)).toContain('#5 Deploy');
-  expect(text(renderer)).toContain('rate_limited');
+  expect(text(renderer)).toContain("GitHub's limit was reached. Retrying in a minute.");
   host.readFleet.mockResolvedValue(fleet); await press('Refresh Running now');
   expect(text(renderer)).toContain('Running now\nRefresh');
   expect(text(renderer)).not.toMatch(/Running now\n(Current|Stale|Updated)/);
@@ -152,4 +153,13 @@ it('lists the first discovered repository and refreshes discovery when Running n
   await press('Refresh Running now');
   expect(host.readCatalog).toHaveBeenLastCalledWith({ manualRefresh: true });
   expect(renderer.root.findByProps({ accessibilityLabel: 'Select Demo' })).toBeDefined();
+});
+
+it('keeps a busy fleet code behind diagnostics', async () => {
+  host.readFleet.mockResolvedValue({ ...observed(null), state: 'unavailable', problems: [{ source: 'systemd', code: 'process_limit' }] });
+  const { renderer, press } = await render();
+  expect(text(renderer)).toContain('The host is busy. Retrying shortly.');
+  expect(text(renderer)).not.toContain('process_limit');
+  await press('Show diagnostics');
+  expect(text(renderer)).toContain('systemd: process_limit');
 });

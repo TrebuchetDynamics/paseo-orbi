@@ -146,7 +146,7 @@ it('four_views_read_only_journey', async () => {
   expect(renderer.root.findAllByProps({ testID: 'orbi-host-services' })).toHaveLength(0);
   partial = true;
   await act(async () => { await vi.advanceTimersByTimeAsync(31000); }); await settle();
-  expect(text()).toContain('Partial'); expect(text()).toContain('systemd: process_failed');
+  expect(text()).toContain('Partial'); expect(text()).toContain("Couldn't read from the host.");
   expect(text()).toContain('Slot 1 · #42 Issue 42'); partial = false;
   await press('Open Issues'); expect(openScreen).toHaveBeenCalledWith({ screenId: 'issues', params: { deploymentId: 'demo' } });
   await act(async () => renderer.update(tree('issues'))); await settle();
@@ -244,7 +244,7 @@ it('four_views_read_only_journey', async () => {
   expect(text()).toContain('Failure: invalid');
   failed = true;
   await act(async () => { await vi.advanceTimersByTimeAsync(61000); }); await press('Refresh selected issue');
-  expect(text()).toContain('Stale'); expect(text()).toContain('process_failed');
+  expect(text()).toContain('Stale'); expect(text()).toContain("Couldn't read from the host.");
   const calls = processPort.mock.calls.length;
   await act(async () => renderer.update(tree('blockers', { ...second, host: { id: 'host-b', label: 'Host B' } } as PluginScreenProps))); await settle();
   expect(text()).toContain('Selected host is offline'); expect(text()).not.toContain('Failure: invalid'); expect(processPort).toHaveBeenCalledTimes(calls);
@@ -252,7 +252,7 @@ it('four_views_read_only_journey', async () => {
   await act(async () => renderer.update(tree('blockers', second)));
   await act(async () => { await vi.advanceTimersByTimeAsync(61000); }); await settle();
   await press('Refresh selected issue');
-  expect(text()).toContain('Needs you'); expect(text()).not.toContain('process_failed');
+  expect(text()).toContain('Needs you'); expect(text()).not.toContain("Couldn't read from the host.");
   // One normal observation interval and explicit detail selection inspect nothing.
   expect(host.readShortcut).not.toHaveBeenCalled();
   expect(JSON.stringify(transported)).not.toMatch(/CANARY|publisher-canary|\/tmp\/|configPath|engineSourcePath|repoDir|deployHome/);
@@ -455,8 +455,8 @@ it('keeps another repository’s rejection and repair notice off an available se
   await waitFor(() => text().includes('Other/repository') && text().includes('orbi-demo'));
   const repair = 'Check orbi.toml and labels, then Refresh.';
   // The list names the rejected repository, its problem and its repair guidance.
-  expect(text()).toContain('repository (Other/repository): invalid_config');
-  expect(text()).toContain('labels: config_mismatch');
+  expect(text()).toContain("repository (Other/repository): Invalid configuration");
+  expect(text()).toContain("The configuration does not match this deployment.");
   expect(text()).toContain(repair);
   await press('Details for Example/project');
   const details = text();
@@ -466,12 +466,12 @@ it('keeps another repository’s rejection and repair notice off an available se
   // ... while the unrelated repository's rejection, problem and instruction are absent.
   expect(details).not.toContain('Other/repository');
   expect(details).not.toContain('Second (');
-  expect(details).not.toContain('invalid_config');
+  expect(details).not.toContain('Invalid configuration');
   expect(details).not.toContain(repair);
   // Back on the list the same rejected entry and its guidance are still visible.
   await press('Back to Services');
   expect(renderer.root.findByProps({ testID: 'orbi-services-heading' }).props.children).toBe('Services · Host A');
-  expect(text()).toContain('repository (Other/repository): invalid_config');
+  expect(text()).toContain("repository (Other/repository): Invalid configuration");
   expect(text()).toContain(repair);
 });
 

@@ -68,5 +68,5 @@ it('keeps fresh headings quiet and explains stale or failing readings', () => {
   expect(section('available')).toEqual(['Running', 'Body']);
   expect(section('available', 'Current')).toEqual(['Running', 'Body']);
   expect(section('stale')).toEqual(['Running', 'Stale · Updated 12 min ago', 'Body']);
-  expect(section('unavailable')).toEqual(['Running', 'The service check is busy. Wait a moment, then refresh.', 'Body']);
+  expect(section('unavailable')).toEqual(['Running', 'The host is busy. Retrying shortly.', 'Body']);
 });

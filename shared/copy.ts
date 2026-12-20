@@ -1,7 +1,42 @@
-import type { Problem } from './common';
 import { jobMinutes, type Job } from './jobs';
 import type { GithubAccount } from './github-account';
 import type { CreateIssueResult, RelabelAction, RelabelResult, ReportSelection } from './issues';
+import type { Problem } from './common';
+import type { InventoryProblem } from './services';
+
+const problemMessages: Record<Problem['code'] | InventoryProblem['code'], string> = {
+  invalid_config: 'The deployment configuration is invalid.',
+  invalid_identity: 'The deployment identity is invalid.',
+  duplicate_deployment: 'The same deployment is configured more than once.',
+  too_many_deployments: 'The host has more deployments than Orbi can show.',
+  multiple_repositories: 'This deployment lists more than one repository.',
+  not_set_up: 'This deployment has not been set up.',
+  adapter_unknown: 'Orbi does not recognize this deployment adapter.',
+  config_mismatch: 'The configuration does not match this deployment.',
+  unsafe_path: 'Orbi cannot safely access this location.',
+  read_failed: 'Orbi could not read the requested information.',
+  read_limit: 'The host returned more data than Orbi can read.',
+  disposed: 'The plugin stopped before the read finished.',
+  process_failed: "Couldn't read from the host.",
+  process_timeout: 'The host took too long to respond.',
+  process_limit: 'The host is busy. Retrying shortly.',
+  refresh_failed: 'Refresh failed. Try again.',
+  auth_denied: 'GitHub denied access.',
+  rate_limited: "GitHub's limit was reached. Retrying in a minute.",
+  not_found: 'The requested item could not be found.',
+  network_failed: 'The network request failed.',
+  invalid_response: 'Orbi could not understand the response.',
+  incomplete: 'Some information is missing.',
+  deadline: 'Time ran out before the read finished.',
+  unsupported_version: 'This version of Orbi is not supported.',
+  shortcut_invalid: 'The workspace shortcut is not configured correctly.',
+  runtime_unsupported: 'This host cannot run the requested operation.',
+  malformed_record: 'Some service records could not be read.',
+  row_limit: 'The host has more services than Orbi can show.',
+};
+export function problemText(problem: Problem | InventoryProblem): string {
+  return problemMessages[problem.code];
+}
 
 function lookup(table: Record<string, string>, code: string): string {
   return Object.hasOwn(table, code) ? table[code] : `Unknown reason (${code})`;
@@ -98,16 +133,6 @@ const questions = {
   authority: 'A person must approve this decision.',
 };
 export const questionClassText = (decision: string) => lookup(questions, decision);
-
-export function problemText({ source, code }: Problem) {
-  if (code === 'auth_denied') return 'Access was denied. Check permissions, then refresh.';
-  if (code === 'rate_limited') return 'GitHub’s request limit was reached. Wait for it to reset, then refresh.';
-  if (code === 'network_failed') return 'Check the network connection, then refresh.';
-  const check = { systemd: 'service', github: 'GitHub', journal: 'journal', filesystem: 'file',
-    orbi: 'Orbi', labels: 'label', config: 'configuration' }[source];
-  if (code === 'process_limit') return `The ${check} check is busy. Wait a moment, then refresh.`;
-  return `The ${check} check failed. Check the host, then refresh.`;
-}
 
 const statusWords = {
   available: 'Current', complete: 'Current', partial: 'Partial', stale: 'Stale',

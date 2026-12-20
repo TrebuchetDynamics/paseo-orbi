@@ -14,7 +14,7 @@ import { isTemplate, slotState } from './copy';
 import { GitHubEvidenceLink } from './github-evidence-link';
 import { claimOf, repairGuidance, useObservationQuery, type Reach } from './observation';
 import { observedDeploymentIds } from './services';
-import { relativeTime, Row, Section } from './ui';
+import { ProblemDiagnostics, relativeTime, Row, Section } from './ui';
 
 const title = (issue: { number: number; title: string }) => `#${issue.number} ${issue.title}`;
 const capitalize = (word: string) => word[0].toUpperCase() + word.slice(1);
@@ -93,12 +93,14 @@ export function Home({ theme, hostId, selected, inventory, refreshHost, openScre
         <GitHubEvidenceLink theme={theme} repo={repo} number={item.number} kind="issues" url={item.url} questionUrl={item.questionUrl} />
       </View>)}
       {attentionData?.complete === false && <Text style={text}>Some issues could not be read</Text>}
-      {attentionProblem && <Text style={text}>{`${attentionProblem.source}: ${attentionProblem.code} ${repairGuidance[attentionProblem.code] ?? 'Try Refresh again later.'}`}</Text>}
+      <ProblemDiagnostics theme={theme} problems={attention.observation?.problems} />
+      {attentionProblem && <Text style={text}>{repairGuidance[attentionProblem.code] ?? 'Try Refresh again later.'}</Text>}
       {attentionData?.complete && !needs.length && attentionSection.claim.reach && attentionSection.claim.state === 'available' && <Text style={text}>Nothing needs you.</Text>}
     </Section>
     <Section title="Running now" {...section(fleet.observation)} onRefresh={async () => { await refreshHost?.(); void fleet.refresh(); void runs.refresh(); }}
       refreshDisabled={!fleet.canRefresh || !runs.canRefresh} refreshing={fleet.refreshing || runs.refreshing}>
-      {fleet.observation?.problems.map(({ source, code }) => <Text key={`${source}:${code}`} style={text}>{`${source}: ${code} ${repairGuidance[code] ?? ''}`}</Text>)}
+      <ProblemDiagnostics theme={theme} problems={fleet.observation?.problems} />
+      {fleet.observation?.problems.map(({ code }, i) => repairGuidance[code] && <Text key={i} style={text}>{repairGuidance[code]}</Text>)}
       {claimOf(runs.observation, reach).stale && <Text style={text}>Run activity is stale.</Text>}
       {held.map(slot => {
         const issue = status?.active.find(item => item.number === slot.issue)

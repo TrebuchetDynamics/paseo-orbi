@@ -1,5 +1,8 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { Problem } from '../shared/common';
+import { InventoryProblem } from '../shared/services';
 import { expect, it } from 'vitest';
-import { actionText, explainReasonText, failureText, freshnessText, labelText, questionClassText, stageText } from '../shared/copy';
+import { problemText, actionText, explainReasonText, failureText, freshnessText, labelText, questionClassText, stageText } from '../shared/copy';
 
 // Orbi 69e9cfe: workflow failure table and public-contracts explain v3.
 const failures = ['github_transient', 'provider_quota', 'tests_failed', 'review_budget_exhausted', 'human_decision_required',
@@ -35,4 +38,18 @@ it('names all label roles and progress stages', () => {
 it('keeps the claim word and a single update time, including when disconnected', () => {
   expect(freshnessText({ state: 'complete', reach: true }, '2 min ago')).toBe('Current · Updated 2 min ago');
   expect(freshnessText({ state: 'complete', reach: false }, null)).toBe('Offline');
+});
+
+it('describes every observation and inventory problem in a sentence', () => {
+  for (const code of Problem.shape.code.options) expect(problemText({ source: 'systemd', code }), code).toMatch(/^[A-Z][^_]+\.$/);
+  for (const code of InventoryProblem.shape.code.options) expect(problemText({ source: 'host', code }), code).toMatch(/^[A-Z][^_]+\.$/);
+});
+
+it('formats raw problem codes only in ProblemDiagnostics', () => {
+  const sites = readdirSync('client', { recursive: true, encoding: 'utf8' }).filter(file => /\.tsx?$/.test(file)).flatMap(file => {
+    const source = readFileSync(`client/${file}`, 'utf8');
+    return [...source.matchAll(/\$\{[^}]*source\}: \$\{[^}]*code\}/g)].map(match =>
+      [file, source.slice(0, match.index).split('function ').pop()?.split('(')[0]]);
+  });
+  expect(sites).toEqual([['ui.tsx', 'ProblemDiagnostics']]);
 });

@@ -2,6 +2,7 @@ import { useState, type ComponentProps, type ReactNode } from 'react';
 import { FlatList, Modal, TextInput } from '@getpaseo/plugin/client/ui';
 import { Pressable, Text, View, type TextInputProps } from 'react-native';
 import type { Problem } from '../shared/common';
+import type { InventoryProblem } from '../shared/services';
 import { freshnessText, problemText } from '../shared/copy';
 import { ActionButton } from './action-button';
 import type { Claim } from './observation';
@@ -154,4 +155,15 @@ export function Disclosure({ theme, label, initiallyExpanded = false, children }
     <ActionButton theme={theme} label={action} accessibilityName={action} expanded={expanded} onPress={() => setExpanded(value => !value)} />
     {expanded && children}
   </View>;
+}
+
+export function ProblemDiagnostics({ theme, problems }: Themed & { problems?: (Problem | InventoryProblem)[] }) {
+  if (!problems?.length) return null;
+  const text = { color: theme.colors.foreground };
+  return <>
+    <Text accessibilityRole="alert" style={text}>{[...new Set(problems.map(problemText))].join(' ')}</Text>
+    <Disclosure theme={theme} label="diagnostics">
+      <Text style={text}>{problems.map(p => `${p.source}: ${p.code}`).join('; ')}</Text>
+    </Disclosure>
+  </>;
 }

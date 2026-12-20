@@ -361,7 +361,7 @@ it('shows a safe failure instead of raw transport text and discloses no path', a
   await press(renderer, 'Inspect shortcut');
   const page = text(renderer);
   expect(page).toContain('Workspace shortcut: Cannot inspect');
-  expect(page).toContain('filesystem: refresh_failed');
+  expect(page).toContain("Refresh failed. Try again.");
   expect(page).not.toContain('SECRET');
   expect(page).not.toContain('/home/operator');
   expect(page).toContain('does not read, follow, compare or display the target');

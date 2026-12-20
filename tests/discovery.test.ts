@@ -84,7 +84,7 @@ it('uses the lowest loaded service or template slot, canonical ids and one versi
   paths.set('orbi-Mixed_Name@2.service', `Environment=OTHER=ignore "ORBI_CONFIG=${quoted.replace(' ', '\\x20')}"`);
   list.mockImplementation(async source => source === 'installed' ? 'orbi-Other@.service enabled' : units.join('\n'));
   await repo.refresh();
-  expect(show.mock.calls).toEqual([['orbi-Mixed_Name@2.service'], ['orbi-Other@1.service']]);
+  expect(show.mock.calls).toEqual([['orbi-Mixed_Name@2.service', true], ['orbi-Other@1.service', true]]);
   expect(repo.catalog().entries.map(e => e.id)).toEqual([`d-${createHash('sha256').update(quoted).digest('hex').slice(0, 12)}`, 'other']);
   expect(repo.resolve('other').trustedPublisherLogins).toEqual([]);
   expect(version).toHaveBeenCalledTimes(1);
@@ -105,12 +105,14 @@ it('publishes newly installed families to registered RPCs after Services refresh
     expect((await list()).entries).toHaveLength(0);
     inventory.mockImplementation(async source => source === 'runtime' ? 'orbi-demo@1.service loaded active running' : '');
     await handlers.get('services.inventory')!({ manualRefresh: true });
+    expect(inventory).toHaveBeenLastCalledWith('installed', expect.any(Number), true);
     expect((await list()).entries[0]).toMatchObject({ id: 'demo', status: 'available', label: 'project' });
     expect(await handlers.get('workspace.shortcut')!({ deploymentId: 'demo' })).toMatchObject({ state: 'not_configured' });
     inventory.mockResolvedValue(''); now += 59999;
     expect((await list()).entries).toHaveLength(1);
     now++;
     expect((await list()).entries).toHaveLength(0);
+    expect(inventory).toHaveBeenLastCalledWith('installed', expect.any(Number), false);
     await expect(handlers.get('workspace.shortcut')!({ deploymentId: 'demo' })).rejects.toThrow('deployment_unavailable');
   } finally { await dispose(); vi.restoreAllMocks(); }
 });

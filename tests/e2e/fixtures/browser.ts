@@ -122,7 +122,7 @@ export async function theme(page: Page, url: string, mode: string) {
 }
 export async function assertState(page: Page, view: string, scenario: string) {
   if (view === 'catalog') {
-    const message = scenario === 'unconfigured' ? /No Orbi deployments found on/ : /invalid_config/;
+    const message = scenario === 'unconfigured' ? /No Orbi deployments found on/ : /Invalid configuration/;
     await expect(page.getByTestId('orbi-catalog')).toContainText(message); return;
   }
   if (view === 'services') {

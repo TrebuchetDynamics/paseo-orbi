@@ -755,7 +755,7 @@ describe('Issues user journey', () => {
     let visible = JSON.stringify(renderer.toJSON());
     expect(visible).toContain('Blocked'); expect(visible).toContain('conflicting lifecycle labels');
     expect(visible).not.toContain('does not promise pickup'); expect(visible).toContain('Page ');
-    expect(visible).toContain('config_mismatch');
+    expect(visible).toContain("The configuration does not match this deployment.");
     expect(renderer.root.findAll(node => node.props.accessibilityLabel === 'Select Rejected')).toHaveLength(0);
     await rerender(issueRoute(4));
     await act(async () => renderer.root.findByProps({ accessibilityLabel: 'Show Diagnostics' }).props.onPress());
@@ -863,12 +863,12 @@ describe('Issues user journey', () => {
     host.readIssue.mockImplementation(input => f.reader.getIssue(input.deploymentId, input.issue));
     const { renderer, settle, rerender } = await renderIssues();
     await rerender(issueRoute(4));
-    expect(JSON.stringify(renderer.toJSON())).toContain('auth_denied');
+    expect(JSON.stringify(renderer.toJSON())).toContain("GitHub denied access.");
     expect(JSON.stringify(renderer.toJSON())).toContain("daemon user's existing gh authentication");
     expect(JSON.stringify(renderer.toJSON())).toContain('incomplete — current run not established');
     f.advance(); denyComments = false;
     await act(async () => renderer.root.findByProps({ testID: 'orbi-issues' }).findByProps({ accessibilityLabel: 'Refresh selected issue' }).props.onPress()); await settle(); await settle();
-    expect(JSON.stringify(renderer.toJSON())).not.toContain('auth_denied\"');
+    expect(JSON.stringify(renderer.toJSON())).not.toContain('GitHub denied access.');
     expect(JSON.stringify(renderer.toJSON())).toContain(run);
     expect((await f.reader.readIssueReports('demo', 4)).problems).toEqual([]);
   });
@@ -878,7 +878,7 @@ describe('Issues user journey', () => {
     host.readCatalog.mockResolvedValue({ state: 'configured', entries: [{ id: 'demo', label: 'Demo', repo, status: 'available', problems: [] }], problems: [] });
     host.readIssues.mockImplementation(input => f.reader.listIssues(input.deploymentId, input.page));
     const { renderer, settle } = await renderIssues();
-    expect(JSON.stringify(renderer.toJSON())).toContain('auth_denied');
+    expect(JSON.stringify(renderer.toJSON())).toContain("GitHub denied access.");
     expect(JSON.stringify(renderer.toJSON())).toContain("daemon user's existing gh authentication");
     expect(JSON.stringify(renderer.toJSON())).not.toContain('No issues on this observed page');
     f.advance(); f.process.mockResolvedValue(response([rest.issue]));
@@ -914,7 +914,7 @@ describe('Issues user journey', () => {
     const { renderer } = await renderIssues();
     const lines = renderer.root.findAllByType('Text' as any).map(node => node.children.join(''));
     const text = lines.join('\n');
-    expect(text).toContain('github: rate_limited');
+    expect(text).toContain("GitHub's limit was reached. Retrying in a minute.");
     expect(lines.filter(line => line === "Wait for GitHub's retry/reset time, then Refresh.")).toHaveLength(1);
     expect(text).not.toMatch(/auth_denied|gh authentication/);
   });
@@ -934,7 +934,7 @@ describe('Issues user journey', () => {
     expect(lines().join('\n')).not.toMatch(/auth_denied|gh authentication/);
     await rerender(issueRoute(4));
     const visible = lines();
-    expect(visible.join('\n')).toContain('github: auth_denied');
+    expect(visible.join('\n')).toContain("GitHub denied access.");
     expect(visible.filter(line => line === auth)).toHaveLength(1);
     expect(visible.indexOf(auth)).toBeGreaterThan(visible.indexOf('Issue #4'));
     expect(visible.join('\n')).not.toContain('Wait for GitHub');
@@ -1085,7 +1085,7 @@ it('repository_change_separates_pending_lists_details_and_late_reads', async () 
   expect(text()).not.toContain('deadbeef'); expect(text()).not.toContain('A_ISSUE_TITLE');
   expect(client.getQueryData(['paseo-orbi', 'host-a', 'demo', `issues.get:${repo}:4`])).toEqual(aDetail);
   await act(async () => rejectDetail(new Error('transport unavailable'))); await settle();
-  expect(text()).toContain('Unavailable'); expect(text()).toContain('refresh_failed'); expect(text()).not.toContain('aaaaaaaa');
+  expect(text()).toContain('Unavailable'); expect(text()).toContain("Refresh failed. Try again."); expect(text()).not.toContain('aaaaaaaa');
   const refreshDetail = async () => { await act(async () => { await renderer.root.findByProps({ testID: 'orbi-issues' }).findByProps({ accessibilityLabel: 'Refresh selected issue' }).props.onPress(); }); await settle(); };
   host.readIssue.mockResolvedValue(bDetail); await refreshDetail();
   expect(text()).toContain('Reported run: bbbbbbbb');
@@ -1239,7 +1239,7 @@ it('explains only on selection and refresh, retaining attempts on scoped failure
     host.explain.mockResolvedValueOnce({ ...available(null), state: 'unavailable', lastSuccessfulAt: null, problems: [{ source: 'orbi', code }] });
     await press('Refresh selected issue');
     expect(host.explain).toHaveBeenLastCalledWith({ deploymentId: 'demo', issue: 4, manualRefresh: true });
-    expect(text()).toContain(`orbi: ${code}`);
+    expect(text()).toContain(code === 'rate_limited' ? "GitHub's limit was reached. Retrying in a minute." : 'This version of Orbi is not supported.');
     expect(text()).toContain('Merge evidence: unknown');
     expect(text()).toMatch(/Stale.*11111111/s);
   }

@@ -1,5 +1,5 @@
 import { ActionButton } from './action-button';
-import { LabeledInput, Row, Section } from './ui';
+import { ProblemDiagnostics, LabeledInput, Row, Section } from './ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { createIssueText as copy, labelText, jobText, refusedCopy, suggestText } from '../shared/copy';
 import { useState } from 'react';
@@ -173,7 +173,7 @@ export function Issues(props: Props) {
       {draft && !validDraft ? <Text accessibilityRole="alert" style={text}>A label filter is 1-100 printable characters and cannot contain commas.</Text> : null}
       <ActionButton theme={theme} label="Apply" accessibilityName="Apply label filter" disabled={!validDraft} onPress={() => applyFilter(browseState, draft)} />
     </>}
-    {!!observation?.problems.length && <Text accessibilityRole="alert" style={text}>{observation.problems.map(p => `${p.source}: ${p.code}`).join('; ')}</Text>}
+    <ProblemDiagnostics theme={theme} problems={observation?.problems} />
     {[...new Set(observation?.problems.flatMap(({ code }) => repairGuidance[code] ?? []))].map(message => <Text key={message} style={text}>{message}</Text>)}
     {data && <>
       {!data.records.length && <Text style={text}>{data.hasNextPage

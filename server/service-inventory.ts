@@ -12,10 +12,10 @@ import {
 export type HostInventoryOperation = 'runtime' | 'installed';
 export type InventoryPort = {
   clock(): Date;
-  hostInventory(operation: HostInventoryOperation, timeoutMs?: number): Promise<string>;
+  hostInventory(operation: HostInventoryOperation, timeoutMs?: number, priority?: boolean): Promise<string>;
 };
 export type ServiceInventoryReader = {
-  (input: Record<string, never>): Promise<ServiceInventory>;
+  (input: { manualRefresh?: boolean }): Promise<ServiceInventory>;
   // Discards the cached host snapshot after a successful service action. A read
   // already in flight may still answer its waiting callers, but its pre-action
   // result is neither cached nor joined: the next call starts a new host read.
@@ -148,7 +148,7 @@ export function createServiceInventory(options: {
   options.signal?.addEventListener('abort', () => { cached = null; }, { once: true });
   const offAndDiscard = (): ServiceInventory => { cached = null; return off(); };
 
-  const refresh = async (): Promise<ServiceInventory> => {
+  const refresh = async (priority: boolean): Promise<ServiceInventory> => {
     const deadline = options.port.clock().getTime() + OVERALL_DEADLINE_MS;
     const sources: ServiceInventory['sources'] = [];
     const parsed: Partial<Record<HostInventoryOperation, Parsed>> = {};
@@ -165,7 +165,7 @@ export function createServiceInventory(options: {
         continue;
       }
       try {
-        const output = await options.port.hostInventory(source, Math.min(OVERALL_DEADLINE_MS, Math.max(1, deadline - started)));
+        const output = await options.port.hostInventory(source, Math.min(OVERALL_DEADLINE_MS, Math.max(1, deadline - started)), priority);
         // Data that arrives after revocation is discarded unparsed.
         if (revoked()) return offAndDiscard();
         const result = source === 'runtime' ? parseRuntime(output) : parseInstalled(output);
@@ -193,7 +193,7 @@ export function createServiceInventory(options: {
     };
   };
 
-  const read: ServiceInventoryReader = async () => {
+  const read: ServiceInventoryReader = async ({ manualRefresh = false }) => {
     if (!options.enabled || revoked()) return offAndDiscard();
     const now = options.port.clock().getTime();
     if (cached && now - cachedAt < SNAPSHOT_TTL_MS) return cached;
@@ -202,7 +202,7 @@ export function createServiceInventory(options: {
     // new host read so its answer reflects the action.
     if (!inFlight || inFlightGeneration !== generation) {
       const startedAtGeneration = generation;
-      const started: Promise<ServiceInventory> = refresh().then(value => {
+      const started: Promise<ServiceInventory> = refresh(manualRefresh).then(value => {
         // A snapshot that outlived the grant is never cached or returned.
         if (revoked()) return offAndDiscard();
         // A read that started before an invalidation carries pre-action data:
