@@ -40,9 +40,9 @@ function groupUnits(group: InventoryGroup) {
   return { numbered, templates, other };
 }
 
-function FamilyActions({ hostId, hostLabel, entry, group, theme, stale }: {
+function FamilyActions({ hostId, hostLabel, entry, group, theme, stale, reachable }: {
   hostId: string; hostLabel: string; entry: DeploymentCatalog['entries'][number];
-  group: InventoryGroup; theme: PluginHostProps['theme']; stale: boolean;
+  group: InventoryGroup; theme: PluginHostProps['theme']; stale: boolean; reachable: boolean;
 }) {
   const deploymentId = entry.id;
   const call = useRpc(deploymentsAct);
@@ -56,7 +56,7 @@ function FamilyActions({ hostId, hostLabel, entry, group, theme, stale }: {
   const [submitted, setSubmitted] = useState<{ id: string; slots?: number } | null>(null);
   const { data, refetch, isError, dataUpdatedAt } = useQuery({
     queryKey: ['paseo-orbi', hostId, deploymentId, 'jobs.list'],
-    queryFn: () => list({ deploymentId }), enabled: !stale, retry: false,
+    queryFn: () => list({ deploymentId }), enabled: reachable, retry: false,
     refetchInterval: ({ state }) => state.error || state.data?.[0]?.state === 'running' ? 5000 : false,
   });
   const job = data?.[0];
@@ -93,7 +93,7 @@ function FamilyActions({ hostId, hostLabel, entry, group, theme, stale }: {
   const text = { color: theme.colors.foreground };
   const row = { flexDirection: 'row', flexWrap: 'wrap', gap: 8 } as const;
   const confirmLabel = confirm === 'slots' ? 'Apply' : `Confirm ${confirm}`;
-  const progress = job ? jobText(job, submitted?.id === job.id ? submitted.slots : entry.capacity ?? undefined, dataUpdatedAt) : null;
+  const progress = job ? jobText(job, submitted?.id === job.id ? submitted.slots : undefined, dataUpdatedAt) : null;
   return <View style={{ gap: 8 }}>
     {!stale && <View style={row}>
       {!timer && <ActionButton label="Start" accessibilityName="Start" variant="primary" theme={theme} disabled={disabled || !!confirm}
@@ -129,7 +129,7 @@ function FamilyActions({ hostId, hostLabel, entry, group, theme, stale }: {
 // passed or stale unit/path can never become authority for what is shown. The
 // service name, health summary and freshness lead; setup material and
 // the raw unit records never occupy the default view.
-export function ServiceDetails({ hostId, hostLabel, group, name, theme, entries, openScreen, onBack, lastSeen, catalogEvidence }: {
+export function ServiceDetails({ hostId, hostLabel, group, name, theme, entries, openScreen, onBack, lastSeen, catalogEvidence, reachable }: {
   hostId: string; hostLabel: string; theme: PluginHostProps['theme'];
   group: InventoryGroup | null; name: string | null;
   entries: DeploymentCatalog['entries'] | null;
@@ -137,7 +137,7 @@ export function ServiceDetails({ hostId, hostLabel, group, name, theme, entries,
   onBack: () => void;
   // Retained evidence keeps its last successful time here too, so the facts on
   // this view never read as a current observation.
-  lastSeen: string | null;
+  lastSeen: string | null; reachable: boolean;
   // The shell's explicit catalog evidence: only a settled read can confirm or rule
   // out a link, so a pending read is never reported as a failure or an absence.
   catalogEvidence: CatalogEvidence;
@@ -173,7 +173,7 @@ export function ServiceDetails({ hostId, hostLabel, group, name, theme, entries,
         onPress={() => openScreen({ screenId: 'issues', params: { deploymentId: entry.id } })} />}
     </View>
     {entry && <FamilyActions key={`${hostId}:${entry.id}:${entry.helperInstalled}`} hostId={hostId} hostLabel={hostLabel}
-      entry={entry} group={group} theme={theme} stale={lastSeen !== null} />}
+      entry={entry} group={group} theme={theme} stale={lastSeen !== null} reachable={reachable} />}
     {count > 0 && <ActionButton label={label} accessibilityName={label} expanded={expanded} theme={theme} onPress={() => setExpanded(!expanded)} />}
     {expanded && numbered.map(([id, { service, timer }]) =>
       <Text key={id} style={text}>{`Slot ${id} · ${slotState(service)} · ${slotState(timer, true)}`}</Text>)}

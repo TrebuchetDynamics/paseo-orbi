@@ -999,6 +999,26 @@ describe('deployment jobs in Service Details', () => {
     expect(control(renderer, 'Update').props.disabled).toBe(false);
     expect(host.readInventory).toHaveBeenCalledTimes(2);
   });
+  it('keeps polling a running job when the inventory read fails but the host is online', async () => {
+    host.jobs.mockResolvedValue([running]);
+    const { renderer, press, client } = await render();
+    await press('Details for Example/project');
+    host.readInventory.mockRejectedValue(new Error('failed'));
+    await act(async () => { await client.invalidateQueries({ queryKey: ['paseo-orbi', 'host-a', 'host', 'services.inventory'] }); });
+    await settle();
+    expect(text(renderer)).toContain('Last seen');
+    expect(renderer.root.findAllByProps({ accessibilityLabel: 'Stop' })).toHaveLength(0);
+    host.jobs.mockResolvedValue([{ ...running, state: 'succeeded', status: 'stopped', endedAt: stamp }]);
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000); }); await settle();
+    expect(text(renderer)).toContain('Stopped');
+  });
+  it('does not attribute the current capacity to a historical slots receipt', async () => {
+    host.jobs.mockResolvedValue([{ ...running, action: 'slots', state: 'succeeded', status: 'applied', endedAt: stamp }]);
+    const { renderer, press } = await render();
+    await press('Details for Example/project');
+    expect(text(renderer)).toContain('Slots updated');
+    expect(text(renderer)).not.toContain('Slots set to 2');
+  });
   it('offers Start without a timer even with a worker, and disables it for a running job', async () => {
     host.readInventory.mockResolvedValue(inventory({ state: 'complete', groups: [family('orbi-demo', 'matched', 'demo', [unit('orbi-demo@1.service', 'service', 'active', 'running')])] }));
     const { renderer, press } = await render();
