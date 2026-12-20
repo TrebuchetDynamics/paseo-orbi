@@ -644,7 +644,7 @@ it('shows resume and retained worktree facts for the selected blocker only', asy
 
 it('shows the stop, automatic decision and unsupported version beside other evidence', async () => {
   const question = { schema: 1, decision_class: 'pick_best', question: { id: 'q1', summary: 'Conflict', question: 'Which change?', options: [
-    { label: 'Fix', description: 'Use local policy', action: 'amend_requeue', recommended: true, reason: 'Safer' },
+    { label: 'Fix', description: 'Use local policy', consequence: 'Requeue', action: 'amend_requeue', recommended: true, reason: 'Safer' },
     { label: 'Drop', description: 'Close work', action: 'close_all' },
   ] } };
   const answer = { q: 'q1', action: 'accept', value: 'Fix', by: 'orbi' };

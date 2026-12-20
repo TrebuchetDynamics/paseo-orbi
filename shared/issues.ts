@@ -79,11 +79,13 @@ const classified = <T extends z.ZodType>(data: T) => z.discriminatedUnion('statu
   z.object({ status: z.enum(['missing', 'unsupported', 'invalid']), attribution: Attribution.nullable() }).strict(),
 ]);
 export const Progress = z.object({ step: z.enum(['starting', 'implement', 'review', 'checks', 'merge', 'release']).nullable(), reported_at: z.iso.datetime(), activity: z.object({ at: z.iso.datetime().nullable(), kind: z.enum(['read', 'edit', 'command', 'analysis']), target: z.null() }).strict().nullable() }).strict();
-export const Failure = z.object({ schema: z.literal(1), outcome: z.enum(['blocked', 'fix_needed']), reason_code: z.enum(['github_transient', 'tests_failed', 'review_budget_exhausted', 'human_decision_required', 'credential_missing', 'provider_quota', 'base_branch_missing', 'base_ci_red', 'checks_permission_missing', 'release_failed', 'no_commit_delivered', 'no_file_change', 'provider_balance', 'attachment_unavailable', 'unclassified']), action_code: z.enum(['requeue', 'fix_ticket', 'decide', 'check_credentials', 'wait_quota', 'top_up_balance']), retry_safe: z.boolean() }).strict();
+export const Failure = z.object({ schema: z.literal(1), outcome: z.enum(['blocked', 'fix_needed']), reason_code: z.enum(['github_transient', 'tests_failed', 'review_budget_exhausted', 'human_decision_required', 'credential_missing', 'provider_quota', 'base_branch_missing', 'base_branch_changed', 'base_ci_red', 'checks_permission_missing', 'release_failed', 'no_commit_delivered', 'no_file_change', 'provider_balance', 'attachment_unavailable', 'pr_body_fixes_missing', 'unclassified']), action_code: z.enum(['requeue', 'fix_ticket', 'decide', 'check_credentials', 'wait_quota', 'top_up_balance']), retry_safe: z.boolean() }).strict();
 export const StopAction = z.enum(['amend_requeue', 'link', 'close_external_pr', 'close_all']);
 export const StopQuestion = z.object({
-  decision_class: z.enum(['pick_best', 'missing_info', 'authority']), id: z.string(), question: z.string(),
-  options: z.array(z.object({ label: z.string(), action: StopAction }).strict()), action: StopAction.optional(),
+  decision_class: z.enum(['pick_best', 'missing_info', 'authority']), id: z.string(),
+  summary: z.string(), question: z.string(), details: z.string().optional(), kind: z.enum(['choice', 'confirm', 'text']),
+  options: z.array(z.strictObject({ label: z.string(), description: z.string(), consequence: z.string().optional(),
+    recommended: z.boolean(), reason: z.string().optional(), action: StopAction })), action: StopAction.optional(),
 }).strict();
 export const Answer = z.object({ q: z.string().trim().min(1), action: z.enum(['accept', 'decline', 'cancel']), value: z.union([z.string().trim().min(1), z.boolean()]), by: z.string().trim().min(1) }).strict();
 export const Scene = z.object({ run_id: z.string().regex(/^[0-9a-f]{8}$/), pr_url: z.string(), review_round: z.number().int().nonnegative() }).strict();
@@ -93,7 +95,7 @@ export const PrIdentity = z.discriminatedUnion('status', [
   z.object({ status: z.literal('available'), number: z.number().int().positive(), url: z.string(), source: z.enum(['scene', 'receipt']), runId: z.string() }).strict(),
   z.object({ status: z.enum(['missing', 'invalid', 'conflict']) }).strict(),
 ]);
-export const ReportSelection = z.object({ selectedRunId: z.string().nullable(), attribution: Attribution.nullable(), complete: z.boolean(), problems: z.array(Problem), progress: classified(Progress), failure: classified(Failure), question: classified(StopQuestion), answer: classified(Answer), scene: classified(Scene), baseCi: classified(BaseCi), mergedReceipt: classified(Receipt), prIdentity: PrIdentity }).strict();
+export const ReportSelection = z.object({ selectedRunId: z.string().nullable(), attribution: Attribution.nullable(), complete: z.boolean(), problems: z.array(Problem), progress: classified(Progress), failure: classified(Failure), question: classified(StopQuestion), questionUrl: z.string().nullable(), answer: classified(Answer), scene: classified(Scene), baseCi: classified(BaseCi), mergedReceipt: classified(Receipt), prIdentity: PrIdentity }).strict();
 export type ReportSelection = z.infer<typeof ReportSelection>;
 export const IssueDetail = z.object({ issue: IssueSummary, reports: ReportSelection, dependencies: z.object({ complete: z.boolean(), observedAt: z.iso.datetime(), records: z.array(IssueSummary), problems: z.array(Problem) }).strict(), mergeEvidence: z.enum(['verified', 'reported', 'unknown']) }).strict();
 export type IssueDetail = z.infer<typeof IssueDetail>;

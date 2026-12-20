@@ -30,6 +30,7 @@ import { ReadPorts, type ProcessOperation } from '../server/read-ports';
 import { ConfigRepository } from '../server/config';
 import { fixture } from './helpers/fixtures';
 import contribute from '../index.server';
+import { attentionList } from '../shared/attention';
 import { deploymentsList } from '../shared/common';
 import { deploymentsConfig, fleetRead } from '../shared/fleet';
 import { runsList, runsRead } from '../shared/runs';
@@ -255,7 +256,7 @@ describe('trusted_report_selection', () => {
     const fakeScene = block('scene', { ...reports.scene, run_id: next });
     expect(select([comment(2, `${marker(next)}\n${kind('requeued')}\n${fakeScene}`)]).prIdentity.status).toBe('missing');
   });
-  it.each(['release_failed', 'no_commit_delivered', 'no_file_change', 'provider_balance', 'attachment_unavailable'])('accepts formal failure reason %s', reason_code => {
+  it.each(['release_failed', 'no_commit_delivered', 'no_file_change', 'provider_balance', 'attachment_unavailable', 'base_branch_changed', 'pr_body_fixes_missing'])('accepts formal failure reason %s', reason_code => {
     const data = { ...reports.failure, reason_code, action_code: 'fix_ticket', retry_safe: false };
     expect(select([comment(1, `${marker()}\n${kind('failure')}\n${block('failure', data)}`)]).failure).toMatchObject({ status: 'available', data });
   });
@@ -532,7 +533,7 @@ describe('github_boundary_and_backoff', () => {
     const f = await fixture(); cleanups.push(f.cleanup); vi.stubEnv('PASEO_ORBI_CONFIG', f.authorization);
     const handlers = new Map<unknown, (input: any) => Promise<unknown>>();
     cleanups.push(contribute({ handle: (contract: unknown, handler: (input: any) => Promise<unknown>) => { handlers.set(contract, handler); } } as unknown as PluginServerContext));
-    expect([...handlers.keys()]).toEqual([blockersList, blockersRead, deploymentsList, deploymentsConfig, servicesInventory, servicesControl, workspaceShortcutStatus, issuesList, issuesGet, issuesExplain, fleetRead, runsList, runsRead]);
+    expect([...handlers.keys()]).toEqual([attentionList, blockersList, blockersRead, deploymentsList, deploymentsConfig, servicesInventory, servicesControl, workspaceShortcutStatus, issuesList, issuesGet, issuesExplain, fleetRead, runsList, runsRead]);
     const process = vi.spyOn(ReadPorts.prototype, 'process').mockImplementation(async (_id, op) => response(op.kind === 'gh-api-get' && op.resource === 'issues' ? [rest.issue] : []));
     const result = issuesList.output.parse(await handlers.get(issuesList)!({ deploymentId: 'demo', page: 1 }));
     expect(result.data?.records[0].state).toBe('Blocked');
@@ -1324,6 +1325,19 @@ describe('stop decisions', () => {
   const answer = { q: 'q1', action: 'accept', value: 'Local', by: 'runner' };
   const stop = `${marker()}\n${kind('failure')}\n${block('failure', reports.failure)}\n`;
   const first = comment(2, stop + block('question', question));
+  it('keeps the trusted stop link and both full options without forwarding option URLs', () => {
+    const options = [
+      { label: 'Local', description: 'Keep local', consequence: 'Requeue', recommended: true, reason: 'Safer', action: 'amend_requeue' },
+      { label: 'Review', description: 'Review manually', recommended: false, action: 'link' },
+    ];
+    const html_url = `https://github.com/${repo}/issues/4#issuecomment-2`;
+    const data = { ...prompt, details: 'Two policies', options: [options[0], { ...options[1], url: 'https://example.com' }] };
+    const record = { ...comment(2, stop + block('question', { ...question, question: data })), html_url };
+    const result = select([record, comment(3, block('answer', answer))]);
+    expect(result.questionUrl).toBe(html_url);
+    expect(result.question).toMatchObject({ status: 'available', data: { ...data, options, kind: 'choice' } });
+    expect(JSON.stringify(result)).not.toContain('example.com');
+  });
   it('matches only newer trusted formal answers to the selected stop', () => {
     const reply = block('answer', answer);
     const ignored = [comment(1, reply), comment(4, reply, 'attacker'), comment(5, `> ${reply}`), comment(6, `~~~\n${reply}\n~~~`), comment(7, block('answer', { ...answer, q: 'q2' }))];

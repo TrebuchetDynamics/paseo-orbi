@@ -333,7 +333,7 @@ it('repository_change_scopes_fresh_capacity_status_and_failed_refresh', async ()
   const observation = (repo: string, capacity: number, outcome: string) => fleetRead.output.parse({
     state: 'available', observedAt: new Date().toISOString(), lastSuccessfulAt: new Date().toISOString(), problems: [],
     data: { deploymentId: 'demo', repo, profile: 'orbi-0.7.41-release', configuredCapacity: capacity, units: [],
-      status: { capacity, slots: [], active: [], ready: { number: 3, title: outcome }, result: null } },
+      status: { capacity, slots: [], base: { branch: 'main', sha: null }, confirmed: null, active: [], ready: { number: 3, title: outcome }, result: null } },
   });
   const a = observation('Example/project', 2, 'A_STATUS'), b = observation('Reassigned/project', 5, 'B_STATUS');
   host.readCatalog.mockReset().mockResolvedValue(catalog('Example/project'));

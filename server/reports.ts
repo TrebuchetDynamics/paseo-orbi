@@ -3,14 +3,14 @@ import { Progress, Failure, StopAction, StopQuestion, Answer, Scene, BaseCi, Rec
 
 // Contracts checked against Orbi v0.7.48: public-contracts, journal, progress_summary,
 // comment_kind, failure, scene, base_ci_red and delivery_comment. No prose fallback.
-export const Comment = z.object({ id: z.number().int().positive(), updated_at: z.iso.datetime(), user: z.object({ login: z.string() }), body: z.string() });
+export const Comment = z.object({ html_url: z.string().optional(), id: z.number().int().positive(), updated_at: z.iso.datetime(), user: z.object({ login: z.string() }), body: z.string() });
 export type Comment = z.infer<typeof Comment>;
 const RunId = z.string().regex(/^[0-9a-f]{8}$/);
 const SceneInput = z.object({ schema: z.literal(1), run_id: RunId, base_branch: z.string().min(1), base_sha: z.string().min(1), pr_url: z.string().min(1), external: z.string(), review_round: z.number().int().nonnegative(), base_advance_round: z.number().int().nonnegative().optional(), verdict_head_unknown_round: z.number().int().nonnegative().optional() }).strict();
 const ProgressInput = Progress.extend({ activity: z.object({ at: z.iso.datetime().nullable(), kind: z.enum(['read', 'edit', 'command', 'analysis']), target: z.string().nullable() }).strict().nullable() });
 const BaseInput = z.object({ schema: z.literal(1), state: z.enum(['waiting', 'resuming', 'merged', 'stale']), base_branch: z.string().min(1), base_sha: z.string().min(1), pr: z.number().int(), failing_checks: z.array(z.string().min(1)) }).strict();
 
-// Orbi 69e9cfe, question.py: validate the full stop but keep diagnostics,
+// Orbi 69e9cfe, question.py: validate the full stop but keep confirm
 // criteria, answer reasons and option URLs out of the read model.
 const Text = z.string().trim().min(1);
 const Option = z.strictObject({
@@ -27,8 +27,9 @@ const QuestionInput = z.strictObject({
     z.strictObject({ ...prompt, kind: z.literal('text').optional() }),
   ]),
 }).transform(({ decision_class, question: q }) => ({
-  decision_class, id: q.id, question: q.question,
-  options: 'options' in q ? q.options.map(({ label, action }) => ({ label, action })) : [],
+  decision_class, id: q.id, summary: q.summary, question: q.question, details: q.details,
+  kind: q.kind ?? ('options' in q ? 'choice' as const : 'text' as const),
+  options: 'options' in q ? q.options.map(({ url, ...option }) => option) : [],
   action: 'action' in q ? q.action : undefined,
 }));
 const AnswerInput = Answer.extend({ reason: Text.optional() }).transform(({ q, action, value, by }) => ({ q, action, value, by }));
@@ -74,9 +75,15 @@ function formal(comment: Comment): Formal | null {
   }
   return { comment, run: run?.[1] ?? null, kind: kind?.[1] ?? null, prefix };
 }
+// The blocked exit adds the help line, then the GitHub writer adds the runner footer.
+function reportTail(record: Formal) {
+  const tail = unquoted(record.comment.body, ['#']).trimEnd()
+    .replace(/\n\n<!-- runner=[^>\n]+ -->$/, '');
+  return record.kind === 'failure' ? tail.replace(/\n\n(?:Need help\? Join the Orbi community: |需要帮助？加入 Orbi 用户群：)https:\/\/t\.me\/\+kJRTTpFGBRU0M2Y9$/, '') : tail;
+}
 export function selectReports(repo: string, issue: number, raw: unknown[], trusted: readonly string[], complete: boolean): ReportSelection {
   const missing = () => ({ status: 'missing' as const, attribution: null });
-  const result: ReportSelection = { selectedRunId: null, attribution: null, complete, problems: complete ? [] : [{ source: 'github', code: 'incomplete' }], progress: missing(), failure: missing(), question: missing(), answer: missing(), scene: missing(), baseCi: missing(), mergedReceipt: missing(), prIdentity: { status: 'missing' } };
+  const result: ReportSelection = { selectedRunId: null, attribution: null, complete, problems: complete ? [] : [{ source: 'github', code: 'incomplete' }], progress: missing(), failure: missing(), question: missing(), questionUrl: null, answer: missing(), scene: missing(), baseCi: missing(), mergedReceipt: missing(), prIdentity: { status: 'missing' } };
   // Initial incomplete reads cannot establish a current run.
   if (!complete) return result;
   const records = raw.flatMap(value => {
@@ -99,7 +106,7 @@ export function selectReports(repo: string, issue: number, raw: unknown[], trust
     // before checking the block's position and ignoring quoted/fenced examples.
     if (name === 'base-ci-red' && result.failure.status === 'available' && result.failure.data.reason_code === 'base_ci_red') {
       // Keep a placeholder for excluded lines so filtering can't create a valid tail.
-      const tail = unquoted(r.comment.body, ['#']).trimEnd()
+      const tail = reportTail(r)
         .replace(/\n\n<!-- orbi-base-ci-red-fix-issues scene=[0-9a-f]{16} -->$/, '');
       if (/\n<!-- orbi:base-ci-red:[^\n]*$/.test(tail)) source = tail.split('\n').filter(line => line.startsWith('<!-- orbi:base-ci-red:')).join('\n');
     }
@@ -126,19 +133,19 @@ export function selectReports(repo: string, issue: number, raw: unknown[], trust
     // failure_report + stop_comment append the question before the help line;
     // question.py ends an automatic requeue with a question/answer pair.
     // comment_format.with_runner_marker appends a final paragraph on GitHub.
-    const tail = unquoted(stop.comment.body, ['#']).trimEnd()
-      .replace(/\n\n<!-- runner=[^>\n]+ -->$/, '');
+    const tail = reportTail(stop);
     const automatic = stop.kind === 'requeued'
       ? tail.match(/\n(<!-- orbi:question:[^\n]*)\n(<!-- orbi:answer:[^\n]*)$/) : null;
     let source = stop.prefix.includes('<!-- orbi:question:') ? stop.prefix : automatic?.[1];
     if (stop.kind === 'failure' && result.failure.status === 'available') {
-      const final = tail.replace(/\n\n(?:Need help\? Join the Orbi community: |需要帮助？加入 Orbi 用户群：)https:\/\/t\.me\/\+kJRTTpFGBRU0M2Y9$/, '')
+      const final = tail
         .match(/\n\n(<!-- orbi:question:[^\n]*)$/);
       if (final) source = (source ?? '') + final[1];
     }
     const question = source ? parseBlock('question', QuestionInput, stop, source) : missing();
     result.question = question;
     if (question.status === 'available') {
+      result.questionUrl = stop.comment.html_url ?? null;
       for (const r of records) {
         if (r.run && r.run !== stop.run) continue;
         const reply = r === stop ? automatic?.[2] : r.kind === null ? r.prefix : undefined;

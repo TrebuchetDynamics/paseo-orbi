@@ -220,7 +220,7 @@ describe('package_and_registration boundaries', () => {
       }
       visit(source);
     }
-    expect(rpcNames.sort()).toEqual(['blockers.list', 'blockers.read', 'deployments.config', 'deployments.list', 'fleet.read', 'issues.explain', 'issues.get', 'issues.list', 'runs.list', 'runs.read', 'services.control', 'services.inventory', 'workspace.shortcut']);
+    expect(rpcNames.sort()).toEqual(['attention.list', 'blockers.list', 'blockers.read', 'deployments.config', 'deployments.list', 'fleet.read', 'issues.explain', 'issues.get', 'issues.list', 'runs.list', 'runs.read', 'services.control', 'services.inventory', 'workspace.shortcut']);
     const port = read('server/read-ports.ts');
     expect([...port.matchAll(/command = '([^']+)'/g)].map(m => m[1]).sort()).toEqual(['gh', 'journalctl', 'systemctl']);
     expect(port).toContain("'--method', 'GET'");

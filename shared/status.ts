@@ -10,12 +10,14 @@ export const StatusActivity = z.object({
   target: z.string().min(1).max(500).refine(path =>
     !/^[a-z]:|[\\<>\r\n\0]/i.test(path) && !path.split('/').some(part => ['', '.', '..', '.git'].includes(part))).nullable(),
 }).refine(entry => entry.target === null || entry.kind === 'read' || entry.kind === 'edit');
+const delivery = issue.extend({ state: z.string(), url: z.string(), labels: z.array(z.string()), observations: z.array(StatusActivity) });
 // Project only the selected repository and public display fields. In particular,
 // slot process IDs and any extra fields never enter the cache or RPC payload.
 export const DeploymentStatus = z.object({
   capacity: number,
   slots: z.array(z.object({ slot: number, held: z.boolean(), repo: z.string().nullable(), issue: number.nullable() })),
-  active: z.array(issue.extend({ state: z.string(), observations: z.array(StatusActivity) })),
+  base: z.object({ branch: z.string(), sha: z.string().nullable() }),
+  confirmed: delivery.nullable(), active: z.array(delivery),
   ready: issue.nullable(), result: issue.extend({ url: z.string() }).nullable(),
 });
 export type DeploymentStatus = z.infer<typeof DeploymentStatus>;

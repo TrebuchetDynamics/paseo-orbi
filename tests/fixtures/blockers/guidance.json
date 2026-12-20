@@ -7,6 +7,8 @@
     "credential_missing": "credentials are missing or were rejected",
     "provider_quota": "provider quota is used up",
     "base_branch_missing": "base branch does not exist",
+    "base_branch_changed": "repository changed its base branch",
+    "pr_body_fixes_missing": "pull request description no longer closes the issue",
     "base_ci_red": "check also fails on the base branch",
     "checks_permission_missing": "installation owner must allow Orbi to read checks",
     "release_failed": "The release failed",
