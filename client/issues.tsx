@@ -1,11 +1,13 @@
 import { ActionButton } from './action-button';
 import { LabeledInput, Row, Section } from './ui';
-import { useQueryClient } from '@tanstack/react-query';
-import { createIssueText as copy, labelText } from '../shared/copy';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { createIssueText as copy, labelText, jobText, refusedCopy, suggestText } from '../shared/copy';
 import { useState } from 'react';
 import { Text, View } from 'react-native';
 import { useRpc, type PluginClientContext, type PluginScreenProps } from '@getpaseo/plugin/client';
-import { issuesCreate, issuesList, issueBrowseStates, issueBrowseStateTitle, issueLabelShortcuts, validIssueLabel, type IssueBrowseState, type IssuePage } from '../shared/issues';
+import { IssueActions } from './issue-detail';
+import { issuesSuggest, issuesSuggestions, jobsList } from '../shared/jobs';
+import { issuesGet, type IssueDetail, issuesCreate, issuesList, issueBrowseStates, issueBrowseStateTitle, issueLabelShortcuts, validIssueLabel, type IssueBrowseState, type IssuePage } from '../shared/issues';
 import { claimOf, repairGuidance, statusWord, useObservationQuery } from './observation';
 import { LabelChips } from './label-chip';
 
@@ -16,7 +18,75 @@ function stage(badge: string | null, state: string) {
   return labelText(badge === 'ai-ready' ? 'queue' : badge.slice(3).replaceAll('-', '_'));
 }
 
-function NewIssue({ theme, deploymentId, hostId, repo, connected, onCreated }: Props & { onCreated: (issue: number) => void }) {
+function ExistingSuggestion({ props, issue, open }: { props: Props; issue: number; open: (issue: number) => void }) {
+  const { deploymentId, theme } = props;
+  const get = useRpc(issuesGet);
+  const detail = useObservationQuery<IssueDetail>({ ...props, selector: `suggestion:${props.repo}:${issue}`,
+    read: () => get({ deploymentId, issue }) });
+  const observation = detail.observation;
+  const queue = (observation?.state === 'available' || observation?.state === 'partial') && observation.data?.actions.includes('queue');
+  const label = suggestText.open(issue);
+  return <>
+    <ActionButton theme={theme} label={label} accessibilityName={label} onPress={() => open(issue)} />
+    <IssueActions deploymentId={deploymentId} issue={issue} theme={theme} actions={queue ? ['queue'] : []}
+      enabled={detail.canRefresh} refresh={detail.refresh} />
+  </>;
+}
+
+function Suggestions({ props, open, prefill }: { props: Props; open: (issue: number) => void; prefill: (title: string, body: string) => void }) {
+  const { deploymentId, hostId, theme } = props;
+  const list = useRpc(jobsList), read = useRpc(issuesSuggestions), start = useRpc(issuesSuggest);
+  const [confirm, setConfirm] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState('');
+  const enabled = props.connected && props.foreground;
+  const query = useQuery({
+    queryKey: ['paseo-orbi', hostId, deploymentId, `issues.suggestions:${props.repo}`], enabled, retry: false,
+    queryFn: async () => {
+      const job = (await list({ deploymentId })).find(j => j.action === 'suggest');
+      const cards = !job || job.state === 'succeeded' ? await read({ deploymentId }) : null;
+      return { job, cards };
+    },
+    refetchInterval: ({ state }) => {
+      if (state.error || state.data?.job?.state === 'running') return 5000;
+      const saved = state.data?.cards;
+      return saved ? Math.max(1000, Date.parse(saved.observedAt) + 86400000 - Date.now()) : false;
+    },
+  });
+  const { job, cards } = query.data ?? {};
+  const running = job?.state === 'running';
+  const submit = async () => {
+    setSending(true); setConfirm(false); setError('');
+    try {
+      const result = await start({ deploymentId, count: 3 });
+      if ('refused' in result) setError(refusedCopy[result.refused]);
+      await query.refetch();
+    } catch { setError(suggestText.failed); }
+    finally { setSending(false); }
+  };
+  const text = { color: theme.colors.foreground };
+  const message = error || (query.isError ? suggestText.failed : job && job.state !== 'succeeded' ? jobText(job, undefined, query.dataUpdatedAt) : '');
+  return <>
+    <ActionButton theme={theme} label={suggestText.suggest} accessibilityName={suggestText.suggest} expanded={confirm}
+      disabled={!enabled} busy={sending || running} onPress={() => setConfirm(!confirm)} />
+    {confirm && !running && <>
+      <Text style={text}>{suggestText.budget}</Text>
+      <ActionButton theme={theme} label={suggestText.confirm} accessibilityName={suggestText.confirm} disabled={!enabled || query.isLoading} onPress={submit} />
+    </>}
+    {!!message && <Text accessibilityLiveRegion="polite" style={text}>{message}</Text>}
+    {cards?.items.length === 0 && <Text style={text}>{suggestText.empty}</Text>}
+    {cards?.items.map((item, i) => <View key={`${cards.observedAt}:${i}`} style={{ gap: 6, padding: 12, borderWidth: 1, borderRadius: 8, borderColor: theme.colors.border }}>
+      <Text style={{ ...text, fontWeight: '600' }}>{item.title}</Text>
+      <Text style={text}>{item.why}</Text>
+      <Text style={{ ...text, fontFamily: 'monospace' }}>{item.code}</Text>
+      {item.kind === 'new' ? <ActionButton theme={theme} label={suggestText.create} accessibilityName={suggestText.create} onPress={() => prefill(item.title, item.body)} />
+        : <ExistingSuggestion props={props} issue={item.issue} open={open} />}
+    </View>)}
+  </>;
+}
+
+function NewIssue(props: Props & { onCreated: (issue: number) => void }) {
+  const { theme, deploymentId, hostId, repo, connected, onCreated } = props;
   const [expanded, setExpanded] = useState(false);
   const create = useRpc(issuesCreate);
   const client = useQueryClient();
@@ -41,6 +111,9 @@ function NewIssue({ theme, deploymentId, hostId, repo, connected, onCreated }: P
   };
   return <>
     <ActionButton theme={theme} label={copy.newIssue} accessibilityName={copy.newIssue} expanded={expanded} disabled={busy} onPress={() => setExpanded(!expanded)} />
+    {!expanded && <Suggestions props={props} open={onCreated} prefill={(title, body) => {
+      setTitle(title); setBody(body); setQueue(true); setError(''); setExpanded(true);
+    }} />}
     {expanded && <>
       <LabeledInput theme={theme} label={copy.title} value={title} onChangeText={setTitle} maxLength={256} editable={!busy} />
       <LabeledInput theme={theme} label={copy.body} value={body} onChangeText={setBody} multiline maxLength={60000} editable={!busy} style={{ minHeight: 100, textAlignVertical: 'top' }} />

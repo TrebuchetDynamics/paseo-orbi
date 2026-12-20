@@ -217,9 +217,10 @@ export function jobText(job: Job, slots?: number, now = Date.now()) {
   }
   if (state === 'running') {
     if (action === 'create') return job.phase === 'clone' ? creation.clone : job.phase === 'slots' ? creation.setup : creation.starting;
-    const progress = { start: 'Starting', stop: 'Stopping', update: 'Updating', slots: 'Setting slots' };
+    const progress = { suggest: 'Reading the repository', start: 'Starting', stop: 'Stopping', update: 'Updating', slots: 'Setting slots' };
     return `${progress[action]}… ${Math.max(0, Math.floor((now - Date.parse(job.startedAt)) / 60000))} min`;
   }
+  if (action === 'suggest') return state === 'succeeded' ? 'Suggestions ready' : `Couldn't get suggestions (${reason}).`;
   if (state === 'succeeded' && status) return {
     started: 'Started', 'already-running': 'Already running', stopped: 'Stopped', updated: 'Updated',
     unchanged: 'Already up to date', up_to_date: 'Already up to date', applied: slots ? `Slots set to ${slots}` : 'Slots updated',
@@ -250,4 +251,10 @@ export const creation = {
   success: 'Created. Waiting for the linked service…',
   modelLabel: (provider: string, model: string, count: number) => `${provider}/${model} · used by ${count}`,
   conflict: (repo: string) => `A different repository already uses /…/${repo.split('/')[1]}'s folder name.`,
+};
+
+export const suggestText = {
+  suggest: 'Suggest', confirm: 'Get suggestions', create: 'Create issue', open: (issue: number) => `Open #${issue}`,
+  budget: 'Orbi reads the repository with your model. This uses model budget and takes a few minutes.',
+  failed: "Couldn't get suggestions (suggest_failed).", empty: 'No suggestions this time.',
 };

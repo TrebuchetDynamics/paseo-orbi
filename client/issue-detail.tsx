@@ -212,7 +212,7 @@ function Diagnostics({ data, theme }: { data: Detail; theme: Props['theme'] }) {
   </Disclosure>;
 }
 
-function IssueActions({ deploymentId, issue, theme, actions, enabled, refresh }: Pick<Props, 'deploymentId' | 'issue' | 'theme'> & {
+export function IssueActions({ deploymentId, issue, theme, actions, enabled, refresh }: Pick<Props, 'deploymentId' | 'issue' | 'theme'> & {
   actions: RelabelAction[]; enabled: boolean; refresh: () => Promise<unknown>;
 }) {
   const relabel = useRpc(issuesRelabel);
