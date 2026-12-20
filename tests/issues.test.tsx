@@ -31,6 +31,7 @@ import { ReadPorts, type ProcessOperation } from '../server/read-ports';
 import { ConfigRepository } from '../server/config';
 import { fixture } from './helpers/fixtures';
 import contribute from '../index.server';
+import { homeOverview } from '../shared/overview';
 import { attentionList } from '../shared/attention';
 import { deploymentsList } from '../shared/common';
 import { deploymentsConfig, fleetRead } from '../shared/fleet';
@@ -554,7 +555,7 @@ describe('github_boundary_and_backoff', () => {
     const f = await fixture(); cleanups.push(f.cleanup); discoveryHost(f.entry);
     const handlers = new Map<unknown, (input: any) => Promise<unknown>>();
     cleanups.push(contribute({ handle: (contract: unknown, handler: (input: any) => Promise<unknown>) => { handlers.set(contract, handler); } } as unknown as PluginServerContext));
-    expect([...handlers.keys()]).toEqual([githubAccount, attentionList, blockersList, blockersRead, deploymentsList, deploymentsConfig, servicesInventory, deploymentsCandidates, deploymentsAct, jobsList, issuesSuggest, issuesSuggestions, workspaceShortcutStatus, issuesList, issuesGet, issuesCommand, issuesAnswer, issuesCreate, issuesRelabel, issuesExplain, fleetRead, runsList, runsRead]);
+    expect([...handlers.keys()]).toEqual([githubAccount, attentionList, homeOverview, blockersList, blockersRead, deploymentsList, deploymentsConfig, servicesInventory, deploymentsCandidates, deploymentsAct, jobsList, issuesSuggest, issuesSuggestions, workspaceShortcutStatus, issuesList, issuesGet, issuesCommand, issuesAnswer, issuesCreate, issuesRelabel, issuesExplain, fleetRead, runsList, runsRead]);
     const process = vi.spyOn(ReadPorts.prototype, 'process').mockImplementation(async (_id, op) => response(op.kind === 'gh-api-get' && op.resource === 'issues' ? [rest.issue] : []));
     const result = issuesList.output.parse(await handlers.get(issuesList)!({ deploymentId: 'demo', page: 1 }));
     expect(result.data?.records[0].state).toBe('Blocked');

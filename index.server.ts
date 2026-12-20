@@ -10,7 +10,9 @@ import { issuesList, issuesGet, issuesAnswer, issuesCreate, issuesRelabel, issue
 import { runsList, runsRead } from './shared/runs';
 import { RunsReader } from './server/runs';
 import { blockersList, blockersRead } from './shared/blockers';
+import { homeOverview } from './shared/overview';
 import { attentionList } from './shared/attention';
+import { OverviewReader } from './server/overview';
 import { AttentionReader } from './server/attention';
 import { BlockersReader } from './server/blockers';
 import { servicesInventory } from './shared/services';
@@ -30,6 +32,8 @@ export default function contribute(server: PluginServerContext) {
   const blockers = Promise.all([repository, github, ports]).then(([config, reader, reads]) => new BlockersReader(config, reader, reads));
   const attention = Promise.all([github, ports]).then(([reader, reads]) => new AttentionReader(config, reader, () => reads.clock()));
   server.handle(attentionList, async input => (await attention).list(input));
+  const overview = github.then(reader => new OverviewReader(config, reader));
+  server.handle(homeOverview, async input => (await overview).read(input.manualRefresh));
   server.handle(blockersList, async input => (await blockers).list(input));
   server.handle(blockersRead, async input => (await blockers).read(input));
   server.handle(deploymentsList, async input => {
@@ -60,7 +64,11 @@ export default function contribute(server: PluginServerContext) {
   server.handle(issuesList, async input => (await github).listIssues(input.deploymentId, input.page, input.state, input.label ?? null));
   server.handle(issuesGet, async input => (await github).getIssue(input.deploymentId, input.issue));
   server.handle(issuesCommand, async input => jobs.ticket(input, await github));
-  server.handle(issuesAnswer, async input => (await github).answer(input));
+  server.handle(issuesAnswer, async input => {
+    const result = await (await github).answer(input);
+    if (result.ok) (await overview).invalidate();
+    return result;
+  });
   server.handle(issuesCreate, async input => (await github).create(input));
   server.handle(issuesRelabel, async ({ deploymentId, issue, action }) => (await github).relabel(deploymentId, issue, action));
   server.handle(issuesExplain, async ({ deploymentId, issue, manualRefresh }) => (await github).explain(deploymentId, issue, manualRefresh));

@@ -224,7 +224,7 @@ describe('package_and_registration boundaries', () => {
       }
       visit(source);
     }
-    expect(rpcNames.sort()).toEqual(['attention.list', 'blockers.list', 'blockers.read', 'deployments.act', 'deployments.candidates', 'deployments.config', 'deployments.list', 'fleet.read', 'github.account', 'issues.answer', 'issues.command', 'issues.create', 'issues.explain', 'issues.get', 'issues.list', 'issues.relabel', 'issues.suggest', 'issues.suggestions', 'jobs.list', 'runs.list', 'runs.read', 'services.inventory', 'workspace.shortcut']);
+    expect(rpcNames.sort()).toEqual(['attention.list', 'blockers.list', 'blockers.read', 'deployments.act', 'deployments.candidates', 'deployments.config', 'deployments.list', 'fleet.read', 'github.account', 'home.overview', 'issues.answer', 'issues.command', 'issues.create', 'issues.explain', 'issues.get', 'issues.list', 'issues.relabel', 'issues.suggest', 'issues.suggestions', 'jobs.list', 'runs.list', 'runs.read', 'services.inventory', 'workspace.shortcut']);
     const port = read('server/read-ports.ts');
     expect([...port.matchAll(/command = '([^']+)'/g)].map(m => m[1]).sort()).toEqual(['gh', 'journalctl', 'systemctl']);
     expect(port.match(/'(?:POST|DELETE|PATCH|PUT)'/g)).toEqual(["'POST'", "'DELETE'", "'PATCH'", "'PATCH'", "'POST'", "'POST'"]);
@@ -241,6 +241,7 @@ describe('package_and_registration boundaries', () => {
     expect(port).toContain('const endpoint = `repos/${deployment.repo}/issues/${issue}/comments`;');
     expect(port).toContain('const endpoint = `repos/${deployment.repo}/issues/${issue}/labels`;');
     expect(port).toContain("'--method', 'GET'");
+    expect(port.replace(/\s+/g, ' ')).toContain("['api', '--hostname', 'github.com', '--method', 'GET', '--include', '-H', 'Accept: application/vnd.github+json', '-H', 'X-GitHub-Api-Version: 2022-11-28', 'search/issues', '-f', `q=${q}`, '-f', `per_page=${perPage}`, '-f', 'sort=updated', '-f', 'order=desc']");
     expect(port).toContain('constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK');
     expect(port).toContain('this.active >= 4');
     expect(port).toContain('length > 1024 * 1024');
@@ -321,6 +322,7 @@ describe('package_and_registration boundaries', () => {
     expect(read(port).match(/this\.operations\.run\(.*\)/g)).toEqual([
       'this.operations.run(binary, args, 20000, { orbi, priority })',
       "this.operations.run(command, args, timeoutMs, { priority, includeHttpError: github, deadline: github })",
+      "this.operations.run('gh', args, 10000, { includeHttpError: true, deadline: true })",
       "this.operations.run('gh', args, 10000, { githubWrite: true })",
       "this.operations.run('gh', args, 10000, { githubWrite: true })",
       "this.operations.run('gh', args, 10000, { githubWrite: true })",
