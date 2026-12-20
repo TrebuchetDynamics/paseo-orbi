@@ -1,12 +1,12 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { PluginClientContext, PluginHostProps } from '@getpaseo/plugin/client';
 import { useRpc } from '@getpaseo/plugin/client';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Text, View } from 'react-native';
-import type { ControlAction, DeploymentCatalog } from '../shared/common';
+import type { DeploymentCatalog } from '../shared/common';
 import type { InventoryGroup, InventoryUnit } from '../shared/services';
-import type { ControlObservation, ControlOutcome, ControlReason } from '../shared/service-control';
-import { servicesControl } from '../shared/service-control';
+import { deploymentsAct, jobsList, type Request } from '../shared/jobs';
+import { confirmation, jobText, missingHelper, refusedCopy } from '../shared/copy';
 import { Disclosure } from './ui';
 import { compareSlots, isFailed, isTemplate, serviceHealth, slotOf, slotState } from './copy';
 import { ActionButton } from './action-button';
@@ -40,168 +40,87 @@ function groupUnits(group: InventoryGroup) {
   return { numbered, templates, other };
 }
 
-// ---- Operator-authorized service controls -----------------------------------
-// The client only ever names an approved deployment, an observed slot inside
-// the catalog's approved bound, and an approved action. The exact unit and the
-// lifecycle command are derived on the daemon; a display label is never
-// authority and this screen cannot widen the operator grant.
-
-const actionText: Record<ControlAction, string> = { start: 'Start', stop: 'Stop', restart: 'Restart' };
-const effectText: Record<ControlAction, string> = {
-  start: 'start this runner slot so its scheduler can pick up work',
-  stop: 'stop this runner slot through its operator-bound Orbi lifecycle command',
-  restart: 'restart this runner slot through its operator-bound Orbi lifecycle command; the plugin refuses it unless the slot was observed idle or failed, but only that command can refuse or drain a slot that is active when it runs',
-};
-const reasonText: Record<ControlReason, string> = {
-  deployment_unavailable: 'Not approved: this repository is not in the current authorized configuration.',
-  action_not_approved: 'Not approved: the operator has not granted this action for this repository.',
-  target_out_of_range: "Not approved: this slot is outside the repository's approved targets.",
-  active_delivery: 'Restart refused: this slot is running or starting. Use Stop then Start when it’s safe to interrupt work.',
-  disposed: 'Not sent: the plugin is stopping or its operator grant was withdrawn.',
-  busy: 'Another action for this repository is still in progress. Nothing else was sent.',
-  process_failed: 'The lifecycle command failed. Check the slot state before trying again.',
-  process_timeout: 'Outcome unknown: the lifecycle command did not finish in time and may still be running. Recheck the slot before trying again.',
-  process_limit: 'Not sent: too many lifecycle commands are already running.',
-  observe_failed: 'Outcome unknown: the slot state could not be re-read. Recheck the slot before trying again.',
-};
-function observedText(observed: ControlObservation | null): string {
-  if (!observed) return 'state not re-observed';
-  if (observed.activeState === 'failed' || observed.subState === 'failed') return 'Failed';
-  if (observed.loadState === 'not-found') return 'Unit not found';
-  if (observed.activeState === 'inactive' && observed.subState === 'dead') return 'Idle';
-  if (observed.activeState === 'active' && observed.subState === 'running') return 'Running';
-  return `${observed.activeState}/${observed.subState}`;
-}
-// Numeric instances this row actually observed, bounded by the operator-approved
-// target range. An unobserved or out-of-range instance is never offered.
-function controlSlots(group: InventoryGroup, bound: number): number[] {
-  const slots = new Set<number>();
-  for (const unit of group.units) {
-    const match = /^(.+)@(\d+)\.(?:service|timer)$/.exec(unit.id);
-    if (!match || match[1] !== group.label) continue;
-    const slot = Number(match[2]);
-    if (Number.isSafeInteger(slot) && slot >= 1 && slot <= bound) slots.add(slot);
-  }
-  return [...slots].sort((left, right) => left - right);
-}
-type ControlFeedback = Readonly<{
-  action: ControlAction; slot: number; outcome: ControlOutcome; reason: ControlReason | null;
-  observed: ControlObservation | null; transport: boolean;
-}>;
-function feedbackText(feedback: ControlFeedback): string {
-  if (feedback.transport) return `${actionText[feedback.action]} outcome unknown · Slot ${feedback.slot} · the request did not complete. Nothing is reported as success; recheck the slot before trying again.`;
-  if (feedback.outcome === 'pending') return reasonText.busy;
-  // The daemon also refuses restart when it cannot confirm idle or failed.
-  const observed = feedback.observed;
-  if (feedback.reason === 'active_delivery' && observed && observed.activeState !== 'activating'
-    && !(observed.activeState === 'active' && observed.subState === 'running')) {
-    return `Restart refused · Slot ${feedback.slot} · ${observedText(observed)}. Recheck the slot before using Stop then Start.`;
-  }
-  if (feedback.outcome === 'denied') return feedback.reason === null ? 'Not sent.' : reasonText[feedback.reason];
-  const state = observedText(feedback.observed);
-  const reason = feedback.reason === null ? '' : ` ${reasonText[feedback.reason]}`;
-  if (feedback.outcome === 'succeeded') return `${actionText[feedback.action]} succeeded · Slot ${feedback.slot} · ${state}`;
-  if (feedback.outcome === 'failed') return `${actionText[feedback.action]} failed · Slot ${feedback.slot} · ${state}.${reason}`;
-  return `${actionText[feedback.action]} outcome unknown · Slot ${feedback.slot} · ${state}.${reason} No automatic retry was made.`;
-}
-
-function FamilyActions({ hostId, hostLabel, entry, group, theme, stale }: {
+function FamilyActions({ hostId, hostLabel, entry, group, theme, stale, reachable }: {
   hostId: string; hostLabel: string; entry: DeploymentCatalog['entries'][number];
-  group: InventoryGroup; theme: PluginHostProps['theme'];
-  // Retained evidence: the slot facts may already be untrue, so this view offers
-  // no new action until a current read succeeds again.
-  stale: boolean;
+  group: InventoryGroup; theme: PluginHostProps['theme']; stale: boolean; reachable: boolean;
 }) {
-  const text = { color: theme.colors.foreground };
-  const secondary = { ...text, fontSize: 12 };
-  const call = useRpc(servicesControl);
-  const queryClient = useQueryClient();
-  const controls = entry.controls;
-  const slots = controls === null ? [] : controlSlots(group, controls.slots);
-  const [open, setOpen] = useState(false);
-  const [confirming, setConfirming] = useState<{ action: ControlAction; slot: number } | null>(null);
-  const [sending, setSending] = useState<{ action: ControlAction; slot: number } | null>(null);
-  const [feedback, setFeedback] = useState<ControlFeedback | null>(null);
-  // A host switch unmounts this row (it is keyed by host and family). This guard
-  // only stops a late answer from publishing into a row that is already gone.
-  const mounted = useRef(true);
-  useEffect(() => () => { mounted.current = false; }, []);
-  // Stale evidence closes the disclosure and drops an unsubmitted confirmation;
-  // neither is restored when current evidence returns. A submit already on its
-  // way keeps its own progress and result, so a real outcome is never lost.
-  useEffect(() => { if (stale) { setOpen(false); setConfirming(null); } }, [stale]);
-  if (controls === null) return null;
-  // A confirmation is transient. It is only active while it still names a slot
-  // the current inventory observes and an action the current grant approves, so
-  // a poll that drops the instance (systemd unloads idle template instances) or a
-  // narrowed grant can never leave every action disabled with no Cancel shown.
-  const active = confirming !== null && slots.includes(confirming.slot) && controls.actions.includes(confirming.action)
-    ? confirming : null;
+  const deploymentId = entry.id;
+  const call = useRpc(deploymentsAct);
+  const list = useRpc(jobsList);
+  const client = useQueryClient();
+  const [confirm, setConfirm] = useState<keyof typeof confirmation | null>(null);
+  const [slots, setSlots] = useState(1);
+  const [sending, setSending] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [missing, setMissing] = useState(false);
+  const [submitted, setSubmitted] = useState<{ id: string; slots?: number } | null>(null);
+  const { data, refetch, isError, dataUpdatedAt } = useQuery({
+    queryKey: ['paseo-orbi', hostId, deploymentId, 'jobs.list'],
+    queryFn: () => list({ deploymentId }), enabled: reachable, retry: false,
+    refetchInterval: ({ state }) => state.error || state.data?.[0]?.state === 'running' ? 5000 : false,
+  });
+  const job = data?.[0];
+  const running = job?.state === 'running';
+  const unavailable = missing || !entry.helperInstalled;
+  const disabled = unavailable || sending || running || !data || isError;
+  useEffect(() => {
+    if (stale || disabled) setConfirm(null);
+  }, [stale, disabled]);
+  useEffect(() => {
+    if (!job?.endedAt || stale) return;
+    void client.invalidateQueries({ queryKey: ['paseo-orbi', hostId, 'catalog', 'deployments.list'] });
+    void client.invalidateQueries({ queryKey: ['paseo-orbi', hostId, 'host', 'services.inventory'] });
+  }, [job?.endedAt, stale, hostId, client]);
 
-  const submit = async (action: ControlAction, slot: number) => {
-    if (sending !== null) return;
-    setSending({ action, slot });
+  async function submit(input: Request) {
+    if (disabled) return;
+    setSending(true);
+    setConfirm(null);
+    setNotice(null);
     try {
-      const result = await call({ deploymentId: entry.id, slot, action });
-      if (result.outcome === 'succeeded') {
-        void queryClient.invalidateQueries({ queryKey: ['paseo-orbi', hostId, 'host', 'services.inventory'], exact: true });
-      }
-      if (!mounted.current) return;
-      setFeedback({ action, slot, outcome: result.outcome, reason: result.reason, observed: result.observed, transport: false });
-      setConfirming(null);
-    } catch {
-      // A failed transport is not evidence that nothing ran, so it is never
-      // reported as success and never retried automatically.
-      if (!mounted.current) return;
-      setFeedback({ action, slot, outcome: 'unknown', reason: null, observed: null, transport: true });
-      setConfirming(null);
-    } finally { if (mounted.current) setSending(null); }
-  };
-
-  return <View testID={`orbi-actions-${group.label}`} style={{ gap: 8, maxWidth: '100%' }}>
-    {stale
-      ? <Text style={text}>Actions are hidden until services are read again.</Text>
-      : <ActionButton label={open ? 'Hide actions' : 'Actions'} accessibilityName={`Actions for ${group.label}`}
-        expanded={open} theme={theme} onPress={() => { if (open) setConfirming(null); setOpen(!open); }} />}
-    {!stale && open && <View style={{ gap: 8 }}>
-      {slots.length === 0 && <Text style={text}>No observed slot is inside this repository's approved targets.</Text>}
-      {slots.map(slot => {
-        const service = group.units.find(unit => unit.kind === 'service' && unit.id === `${group.label}@${slot}.service`);
-        const pending = active !== null && active.slot === slot;
-        return <View key={`${hostId}:${group.label}:${slot}`} style={{ gap: 4 }}>
-          <Text style={text}>{`Slot ${slot} · ${slotState(service)}`}</Text>
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-            {controls.actions.map(action => <ActionButton key={action} label={actionText[action]}
-              accessibilityName={`${actionText[action]} slot ${slot}`}
-              variant={action === 'start' ? 'primary' : action === 'stop' ? 'danger' : 'secondary'}
-              disabled={sending !== null || active !== null}
-              busy={sending !== null && pending && active?.action === action} theme={theme}
-              onPress={() => { setFeedback(null); setConfirming({ action, slot }); }} />)}
-          </View>
-          {pending && active !== null && <View testID={`orbi-confirm-${group.label}-${slot}`} style={{ gap: 4 }}>
-            <Text style={text}>{`Confirm ${actionText[active.action].toLowerCase()} · Slot ${slot}`}</Text>
-            <Text style={text}>{`Host: ${hostLabel}`}</Text>
-            <Text style={text}>{`Repository: ${entry.repo}`}</Text>
-            <Text style={text}>{`Target: ${group.label}@${slot}.service`}</Text>
-            <Text style={text}>{`Effect: ${effectText[active.action]}`}</Text>
-            <Text style={secondary}>Confirmation is not authorization. The daemon rechecks the operator grant before it runs anything.</Text>
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-              <ActionButton label={sending !== null ? 'Submitting…' : `Confirm ${actionText[active.action].toLowerCase()}`}
-                accessibilityName={`Confirm ${actionText[active.action].toLowerCase()} slot ${slot}`}
-                variant={active.action === 'stop' ? 'danger' : 'primary'} disabled={sending !== null} busy={sending !== null} theme={theme}
-                onPress={() => void submit(active.action, slot)} />
-              <ActionButton label="Cancel" accessibilityName={`Cancel ${actionText[active.action].toLowerCase()} slot ${slot}`}
-                disabled={sending !== null} theme={theme} onPress={() => setConfirming(null)} />
-            </View>
-          </View>}
-        </View>;
-      })}
-      {feedback !== null && <Text accessibilityRole="alert" testID={`orbi-control-result-${group.label}`} style={text}>{feedbackText(feedback)}</Text>}
+      const result = await call(input);
+      if ('jobId' in result) setSubmitted({ id: result.jobId, slots: input.action === 'slots' ? input.slots : undefined });
+      else if (result.refused === 'helper_missing') {
+        setMissing(true);
+        void client.invalidateQueries({ queryKey: ['paseo-orbi', hostId, 'catalog', 'deployments.list'] });
+      } else setNotice(refusedCopy[result.refused]);
+    } catch { setNotice('Request outcome unknown. Check services before trying again.'); }
+    await refetch();
+    setSending(false);
+  }
+  const active = group.units.filter(unit => !unit.auxiliary && unit.runtime?.activeState === 'active');
+  const timer = active.some(unit => unit.kind === 'timer');
+  const text = { color: theme.colors.foreground };
+  const row = { flexDirection: 'row', flexWrap: 'wrap', gap: 8 } as const;
+  const confirmLabel = confirm === 'slots' ? 'Apply' : `Confirm ${confirm}`;
+  const progress = job ? jobText(job, submitted?.id === job.id ? submitted.slots : undefined, dataUpdatedAt) : null;
+  return <View style={{ gap: 8 }}>
+    {!stale && <View style={row}>
+      {!timer && <ActionButton label="Start" accessibilityName="Start" variant="primary" theme={theme} disabled={disabled || !!confirm}
+        onPress={() => void submit({ deploymentId, action: 'start' })} />}
+      {active.length > 0 && <ActionButton label="Stop" accessibilityName="Stop" variant="danger" theme={theme} disabled={disabled || !!confirm} onPress={() => setConfirm('stop')} />}
+      <ActionButton label="Update" accessibilityName="Update" theme={theme} disabled={disabled || !!confirm} onPress={() => setConfirm('update')} />
+      <ActionButton label={`Slots: ${entry.capacity}`} accessibilityName={`Slots: ${entry.capacity}`} theme={theme} disabled={disabled || !!confirm}
+        onPress={() => { setSlots(entry.capacity ?? 1); setConfirm('slots'); }} />
     </View>}
-    {stale && <View style={{ gap: 8 }}>
-      {sending !== null && <Text style={text}>{`Submitting ${actionText[sending.action].toLowerCase()} · Slot ${sending.slot}…`}</Text>}
-      {feedback !== null && <Text accessibilityRole="alert" testID={`orbi-control-result-${group.label}`} style={text}>{feedbackText(feedback)}</Text>}
-    </View>}
+    {!stale && confirm && !disabled && <>
+      <Text style={text}>{confirmation[confirm]}</Text>
+      <View style={row}>
+        {confirm === 'slots' && <>
+          <ActionButton label="−" accessibilityName="Decrease slots" theme={theme} disabled={slots <= 1} onPress={() => setSlots(slots - 1)} />
+          <Text style={{ ...text, alignSelf: 'center' }}>{slots}</Text>
+          <ActionButton label="+" accessibilityName="Increase slots" theme={theme} disabled={slots >= 5} onPress={() => setSlots(slots + 1)} />
+        </>}
+        <ActionButton label={confirmLabel} accessibilityName={confirmLabel}
+          theme={theme} variant={confirm === 'stop' ? 'danger' : 'primary'} onPress={() => void submit(confirm === 'slots'
+            ? { deploymentId, action: confirm, slots } : { deploymentId, action: confirm })} />
+        <ActionButton label="Cancel" accessibilityName="Cancel" theme={theme} onPress={() => setConfirm(null)} />
+      </View>
+    </>}
+    {unavailable && <Text style={text}>{missingHelper(hostLabel)}</Text>}
+    {notice && <Text accessibilityRole="alert" style={text}>{notice}</Text>}
+    {isError ? <Text style={text}>Couldn't check job progress. Retrying…</Text>
+      : sending ? <Text style={text}>Submitting…</Text> : progress && <Text style={text}>{progress}</Text>}
   </View>;
 }
 
@@ -210,7 +129,7 @@ function FamilyActions({ hostId, hostLabel, entry, group, theme, stale }: {
 // passed or stale unit/path can never become authority for what is shown. The
 // service name, health summary and freshness lead; setup material and
 // the raw unit records never occupy the default view.
-export function ServiceDetails({ hostId, hostLabel, group, name, theme, entries, openScreen, onBack, lastSeen, catalogEvidence }: {
+export function ServiceDetails({ hostId, hostLabel, group, name, theme, entries, openScreen, onBack, lastSeen, catalogEvidence, reachable }: {
   hostId: string; hostLabel: string; theme: PluginHostProps['theme'];
   group: InventoryGroup | null; name: string | null;
   entries: DeploymentCatalog['entries'] | null;
@@ -218,7 +137,7 @@ export function ServiceDetails({ hostId, hostLabel, group, name, theme, entries,
   onBack: () => void;
   // Retained evidence keeps its last successful time here too, so the facts on
   // this view never read as a current observation.
-  lastSeen: string | null;
+  lastSeen: string | null; reachable: boolean;
   // The shell's explicit catalog evidence: only a settled read can confirm or rule
   // out a link, so a pending read is never reported as a failure or an absence.
   catalogEvidence: CatalogEvidence;
@@ -253,10 +172,9 @@ export function ServiceDetails({ hostId, hostLabel, group, name, theme, entries,
       {entry && <ActionButton label="View" accessibilityName={`View repository ${entry.label}`} theme={theme}
         onPress={() => openScreen({ screenId: 'issues', params: { deploymentId: entry.id } })} />}
     </View>
-    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-      {count > 0 && <ActionButton label={label} accessibilityName={label} expanded={expanded} theme={theme} onPress={() => setExpanded(!expanded)} />}
-      {entry && <FamilyActions hostId={hostId} hostLabel={hostLabel} entry={entry} group={group} theme={theme} stale={lastSeen !== null} />}
-    </View>
+    {entry && <FamilyActions key={`${hostId}:${entry.id}:${entry.helperInstalled}`} hostId={hostId} hostLabel={hostLabel}
+      entry={entry} group={group} theme={theme} stale={lastSeen !== null} reachable={reachable} />}
+    {count > 0 && <ActionButton label={label} accessibilityName={label} expanded={expanded} theme={theme} onPress={() => setExpanded(!expanded)} />}
     {expanded && numbered.map(([id, { service, timer }]) =>
       <Text key={id} style={text}>{`Slot ${id} · ${slotState(service)} · ${slotState(timer, true)}`}</Text>)}
     <Disclosure theme={theme} label="diagnostics">

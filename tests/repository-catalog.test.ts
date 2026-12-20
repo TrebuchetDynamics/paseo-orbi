@@ -11,7 +11,7 @@ import { associationOf } from '../client/repository-catalog';
 // implementation.
 const demo: DeploymentCatalog['entries'][number] = {
   id: 'demo', label: 'Demo', repo: 'Example/project', adapter: 'orbi-0.7.41-release',
-  status: 'available', problems: [], controls: null,
+  status: 'available', problems: [], capacity: 2, helperInstalled: true,
 };
 const family = (association: InventoryGroup['association'], deploymentId: string | null = null): InventoryGroup =>
   ({ notSetUp: false, label: 'orbi-demo', kind: 'runner-family', units: [], association, deploymentId });

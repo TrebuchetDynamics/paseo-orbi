@@ -12,7 +12,7 @@ The plugin observes; it does not plan or execute work:
 - **Orbi** owns execution, recovery, code review, and PR delivery.
 - **Paseo** observes that work. This plugin is not another scheduler or orchestrator. Reported recovery actions and retry safety never grant permission; recovery stays Orbi/operator-owned.
 
-Monitoring stays read-only: no merging, unapproved Orbi commands, Git commands, arbitrary shell/path RPCs, or timer/unit mutation invented by this plugin. No service controls are available. No raw logs, prompts, reasoning, or interactive Pi attachment. External Pi sessions are not Paseo-managed sessions. Reading their projected activity does not establish interactive attachment, live steering, token streaming, or that a process is still alive. Future feature work may share entry files and must reconcile edits there.
+Monitoring stays read-only: no merging, unapproved Orbi commands, Git commands, arbitrary shell/path RPCs, or timer/unit mutation invented by this plugin. Only [explicit deployment actions](#deployment-jobs) run the Kit helper. No raw logs, prompts, reasoning, or interactive Pi attachment. External Pi sessions are not Paseo-managed sessions. Reading their projected activity does not establish interactive attachment, live steering, token streaming, or that a process is still alive. Future feature work may share entry files and must reconcile edits there.
 
 ## Setup
 
@@ -32,7 +32,7 @@ Open **Orbi** on the intended host. There is no separate plugin configuration. T
 
 ### Read-only Orbi commands
 
-Besides discovery’s `--version`, the server runner accepts only `orbi status --json [--issue N]`, `orbi explain N --json` and `orbi config --json`. Home reads status and reuses deployment settings for five minutes. Settings are informational and never grant permissions. Issue detail requests `explain` v3 on selection or Refresh, never on a timer. If `unsupported_version` appears, use a deployment binary that emits v3 and Refresh. The [document rules](../ORBI-API.md) specify versions and refresh budgets. A bare tick, `doctor`, `suggest` and all other forms are forbidden.
+Besides discovery’s `--version`, the monitoring runner accepts only `orbi status --json [--issue N]`, `orbi explain N --json` and `orbi config --json`. Home reads status and reuses deployment settings for five minutes. Settings are informational and never grant permissions. Issue detail requests `explain` v3 on selection or Refresh, never on a timer. If `unsupported_version` appears, use a deployment binary that emits v3 and Refresh. The [document rules](../ORBI-API.md) specify versions and refresh budgets. A bare tick, `doctor`, `suggest` and all other forms are forbidden.
 
 Trust and protect the deployment executable and its parent directories. Use `<deploy_home>/.orbi/bin/orbi` with a target inside the deployment home. The child runs in `deployHome` without a shell, with only inherited `PATH` and `HOME` plus `ORBI_CONFIG` set to the authorized `configPath`. It shares the two-child pool, with one request in flight per deployment and exact command, a 20-second timeout and a 1 MiB combined output cap.
 
@@ -60,7 +60,7 @@ The sidebar opens **Home**. Check the repository name first. If several reposito
 - **Partial** means some sources or records could not be read. **Unavailable** or missing evidence does not mean zero issues, idle workers or successful checks. Counts describe the observed scope, not repository totals. Home reads reports for at most 20 attention candidates. A direct issue lookup does not prove membership in a list.
 - A held slot is an Orbi status observation. The timer schedules a check and the worker runs it: they are two parts of one slot, not two workers. A waiting timer does not prove an issue is queued. Unit activity does not establish issue delivery. A unit-name match is display-only, not verified origin or authorization.
 - Reported stages, labels, receipts and retained history do not verify a merge or prove live execution. Check the associated GitHub PR and its current head. A retained failure may be historical. Automatic review or a maintainer merge wait is not a terminal failure. Missing artifacts do not clear a blocker, and presence does not guarantee retention.
-- Guidance and reported retry safety are **not permission to retry**. The plugin cannot requeue, approve or merge an issue. Orbi and the operator own recovery. Service controls require a separate explicit grant.
+- Guidance and reported retry safety are **not permission to retry**. The plugin cannot requeue, approve or merge an issue. Orbi and the operator own recovery.
 
 ## Issues and GitHub authentication
 
@@ -163,6 +163,18 @@ The response is `off`, `complete`, `partial` or `unavailable` with observation t
 Repair: `process_failed` (including authorization/DBus failures), `process_timeout` or `process_limit` means the selected host's user `systemctl`/DBus access or child limits need external repair, then call again after the snapshot window. `malformed_record`/`row_limit`/`read_limit` mean the host output exceeded the bounded parser/limits; do not infer an empty inventory. This RPC reports user-unit candidates only; it never controls, enables, disables or restarts a unit.
 
 [Services](#services) uses a host-specific cache. Switching hosts discards the previous service selection. A late result cannot replace another host's observations. An off response clears the previous families.
+
+## Deployment jobs
+
+Open **Services → Details** for a discovered deployment on the selected host. Anyone with access to these plugin RPCs can act on every valid deployment. Actions affect the entire deployment, not an individual slot. The plugin never accepts a client-supplied command, unit or path.
+
+- **Start** is immediate when no timer is active. **Stop** appears for active timers or workers. Confirm Stop to finish or stop work and disable the timers.
+- Confirm **Update** to stop workers, update the engine and start again.
+- Tap **Slots: N**, choose 1–5 with −/+, then **Apply**. Workers may take up to 30 minutes to drain.
+
+If controls are disabled and Kit's helper is missing, install or repair Kit for the daemon user on the named host, then Refresh services. Only the installed plugin entry is used, never a cached version selected by directory search. For a pinned version mismatch, restore the engine checkout to its pinned version before retrying.
+
+Progress refreshes every five seconds. A busy response means this deployment or both host job slots are occupied; wait for completion. Start and Update time out after 20 minutes, Stop after 15, Slots after 35. A timeout kills the helper process group and can leave scheduling paused. If changes may have been applied, Refresh and check timers and configuration before acting again. Disabling, updating or reloading the plugin or stopping the daemon kills running jobs and logs them as failed (`interrupted`); job history does not survive a restart.
 
 ## Authorized installation (not performed here)
 

@@ -151,7 +151,7 @@ export function HostServices({ hostId, hostLabel, theme, compact, connected, for
   const stale = claim.stale;
   if (selected !== null) {
     const group = families.find(candidate => candidate.label === selected) ?? null;
-    return <ServiceDetails key={selected} hostId={hostId} hostLabel={hostLabel} theme={theme} group={group}
+    return <ServiceDetails key={selected} reachable={claim.reach} hostId={hostId} hostLabel={hostLabel} theme={theme} group={group}
       name={group === null ? null : names.get(group.label)!} entries={entries} openScreen={openScreen} onBack={onBack}
       lastSeen={stale ? observation!.lastSuccessfulAt : null} catalogEvidence={catalogEvidence} />;
   }
