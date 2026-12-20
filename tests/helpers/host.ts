@@ -10,6 +10,11 @@ vi.mock('@getpaseo/plugin/client/ui', async () => {
   const { createElement } = await import('react');
   return {
     SidebarRow: 'SidebarRow',
+    Modal: Object.assign(({ open, children, ...props }: import('@getpaseo/plugin/client/ui').ModalProps) =>
+      open ? createElement('Modal', props, children) : null, { Content: 'Modal.Content' }),
+    TextInput: 'TextInput',
+    FlatList: <T>({ data, renderItem }: { data: T[]; renderItem: (info: { item: T; index: number }) => import('react').ReactNode }) =>
+      createElement('FlatList', null, ...data.map((item, index) => renderItem({ item, index }))),
     // Host component seam: documented link semantics and opener/onError contract.
     ExternalLink: ({ href, children, onError, ...props }: import('@getpaseo/plugin/client/ui').ExternalLinkProps) => createElement('ExternalLink', {
       ...props, href, accessibilityRole: 'link', onPress: async () => {

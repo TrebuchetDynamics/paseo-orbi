@@ -70,7 +70,7 @@ test('refresh coalesces, polls at 30 seconds and selection-only detail ages at 6
   await state(host, 'available'); await navigate(page, 'issue-detail'); await select(page, 'issue-detail');
   await assertState(page, 'issue-detail', 'available');
   const heading = page.getByTestId('orbi-issues').getByRole('heading', { name: 'Issue #42' }).locator('..');
-  await expect(heading).toContainText('Current · Updated just now');
+  await expect(heading).not.toContainText(/Current|Updated just now/);
   const agingStart = Date.now();
   await page.waitForTimeout(60100);
   expect(Date.now() - agingStart).toBeGreaterThanOrEqual(60000);

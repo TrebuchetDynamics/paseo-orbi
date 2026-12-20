@@ -2,7 +2,7 @@ import './helpers/host';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { Text, TextInput } from 'react-native';
 import { expect, it, vi } from 'vitest';
-import { Disclosure, LabeledInput, Row, Section, StatusBadge } from '../client/ui';
+import { Disclosure, LabeledInput, Row, Section, SectionHeader, StatusBadge } from '../client/ui';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const theme = { colors: { accent: 'blue', foreground: 'black', foregroundMuted: 'gray', statusWarning: 'orange', statusDanger: 'red', statusSuccess: 'green' } } as any;
@@ -17,7 +17,8 @@ it('groups freshness, title and busy refresh above the section body', () => {
   const root = render(<Section theme={theme} title="Waiting" claim={{ state: 'partial', reach: true }}
     observedAt={new Date(Date.now() - 120000).toISOString()} refreshing onRefresh={refresh}><Text>Body</Text></Section>);
   const [header, body] = root.findByType('View' as any).children as import('react-test-renderer').ReactTestInstance[];
-  expect(header.props.style.flexDirection).toBe('row');
+  expect(header.type).toBe(SectionHeader);
+  expect(header.findByProps({ accessibilityRole: 'header' }).parent!.props.style.flexDirection).toBe('row');
   expect(header.findAllByType(Text).map(t => t.children.join(''))).toEqual(['Waiting', 'Partial · Updated 2 min ago', 'Refresh']);
   expect(body.children).toEqual(['Body']);
   const button = header.findByProps({ accessibilityRole: 'button' });
@@ -55,4 +56,17 @@ it('keeps row selection, disabled presses, one meta line and a readable badge', 
   expect(button.findAllByType(Text).map(t => t.children.join(''))).toEqual(['Build', '#42', 'Blocked']);
   expect(button.findByProps({ children: '#42' }).props.numberOfLines).toBe(1);
   expect(root.findByType(StatusBadge).findByType(Text).props.style.color).toBe(theme.colors.statusDanger);
+});
+
+it('keeps fresh headings quiet and explains stale or failing readings', () => {
+  const section = (state: 'available' | 'stale' | 'unavailable', status?: string) => {
+    const observedAt = new Date(Date.now() - (state === 'stale' ? 720000 : 0)).toISOString();
+    return render(<Section theme={theme} title="Running" status={status} claim={{ state, reach: true }} observedAt={observedAt}
+      problems={state === 'unavailable' ? [{ source: 'systemd', code: 'process_limit' }] : []}><Text>Body</Text></Section>)
+      .findAllByType(Text).map(t => t.children.join(''));
+  };
+  expect(section('available')).toEqual(['Running', 'Body']);
+  expect(section('available', 'Current')).toEqual(['Running', 'Body']);
+  expect(section('stale')).toEqual(['Running', 'Stale · Updated 12 min ago', 'Body']);
+  expect(section('unavailable')).toEqual(['Running', 'The host is busy. Retrying shortly.', 'Body']);
 });

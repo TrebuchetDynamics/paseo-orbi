@@ -573,7 +573,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { PluginScreenProps } from '@getpaseo/plugin/client';
 import { Shell } from '../client/shell';
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-const screenProps = { theme: { colors: { foreground: '#eee', foregroundMuted: '#aaa', surface0: '#111' } }, host: { id: 'host-a', label: 'Host A' }, layout: { compact: true, platform: 'web' }, params: { deploymentId: 'demo' }, route: 'issues', openScreen: vi.fn() } as unknown as React.ComponentProps<typeof Shell>;
+const screenProps = { theme: { colors: { accent: '#abc', foreground: '#eee', foregroundMuted: '#aaa', surface0: '#111' } }, host: { id: 'host-a', label: 'Host A' }, layout: { compact: true, platform: 'web' }, params: { deploymentId: 'demo' }, route: 'issues', openScreen: vi.fn() } as unknown as React.ComponentProps<typeof Shell>;
 // Label chips derive their own contrast foreground from the repository color, so
 // they are the only Text exempt from the screen theme color.
 const themedTexts = (renderer: ReactTestRenderer) => renderer.root.findAllByType('Text' as any).filter(node => {
@@ -735,7 +735,7 @@ describe('Issues user journey', () => {
     expect(rpcCounts()).toEqual(beforeNewOpen);
     expect(host.openExternalUrl).toHaveBeenCalledTimes(5); // no render/selection/error-handler navigation
     // SDK does not revoke retained callbacks or cancel already-dispatched opens; no such claim here.
-    for (const text of themedTexts(renderer)) expect(['#eee', '#aaa']).toContain(text.props.style.color);
+    for (const text of themedTexts(renderer)) expect(text.children[0] === 'Refresh' ? ['#abc'] : ['#eee', '#aaa']).toContain(text.props.style.color);
   });
   it('opens safe selected repository, shows lifecycle evidence, paginates and inspects dependency/report uncertainty', async () => {
     vi.useFakeTimers();
@@ -767,7 +767,7 @@ describe('Issues user journey', () => {
     expect(JSON.stringify(renderer.toJSON())).toContain('#');
     expect(host.readIssues).toHaveBeenCalledWith({ deploymentId: 'demo', page: 2, state: 'open' });
     expect(renderer.root.findByProps({ accessibilityLabel: 'Next page' }).props.disabled).toBe(true);
-    for (const text of themedTexts(renderer)) expect(['#eee', '#aaa']).toContain(text.props.style.color);
+    for (const text of themedTexts(renderer)) expect(text.children[0] === 'Refresh' ? ['#abc'] : ['#eee', '#aaa']).toContain(text.props.style.color);
   });
   it('filters server-side state and one exact label, resets paging and renders literal wrapping label chips', async () => {
     vi.useFakeTimers(); vi.setSystemTime('2026-11-14T23:00:00Z');
@@ -965,7 +965,7 @@ it('shows compact issues, bounds paging and routes rows and exact numbers to sta
   const list = () => renderer.root.findByProps({ testID: 'orbi-issues' });
   const lines = list().findAllByType('Text' as any).map(node => node.children.join(''));
   expect(lines.slice(0, lines.indexOf('#1 PAGE_1_TITLE') + 1)).toEqual([
-    `Issues · Demo (${repo})`, 'Current', 'Refresh', 'New issue', 'Suggest', 'Issue number', 'Open', 'Open ▾', 'All labels ▾', '#1 PAGE_1_TITLE',
+    `Issues · Demo (${repo})`, 'Refresh', 'New issue', 'Suggest', 'Issue number', 'Open', 'Open ▾', 'All labels ▾', '#1 PAGE_1_TITLE',
   ]);
   expect(text()).toContain('Blocked · 30d ago');
   expect(text()).not.toMatch(/does not promise pickup|complete active scope|dependencies unknown/);
