@@ -708,6 +708,10 @@ it('configured_runs_uses_the_only_available_repository_with_or_without_a_link', 
   expect(renderer.root.findAll(node => node.props.accessibilityLabel?.startsWith('Select '))).toHaveLength(0);
   expect(host.readRuns).toHaveBeenCalledWith({ deploymentId: 'demo' });
   host.readRuns.mockClear();
+  await mount({ deploymentId: 'demo', runId: '22222222' });
+  expect(text()).toContain('Needs you');
+  expect(host.readRun).not.toHaveBeenCalled();
+  host.readRuns.mockClear();
   // A valid issue deep link opens detail for that repository.
   await mount({ deploymentId: 'demo', issue: '42' });
   expect(text()).toContain('Issue #42');

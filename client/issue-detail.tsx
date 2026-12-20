@@ -39,7 +39,8 @@ function StatusSentence({ data, theme, deploymentId, openScreen }: Props & { dat
 }
 
 function NeedsYou({ data, theme, repo }: Props & { data: Detail }) {
-  if (!data.reports.complete) return null;
+  const { state } = data.issue;
+  if (!data.reports.complete || state === 'Closed' || state === 'Merged') return null;
   const { question, questionUrl, answer, failure, baseCi } = data.reports;
   const text = { color: theme.colors.foreground };
   const heading = <Text accessibilityRole="header" style={{ ...text, fontWeight: '600' }}>Needs you</Text>;
@@ -59,6 +60,8 @@ function NeedsYou({ data, theme, repo }: Props & { data: Detail }) {
       <GitHubEvidenceLink repo={repo} kind="issues" number={data.issue.number} url={data.issue.url} questionUrl={questionUrl} label="Answer on GitHub" theme={theme} />
     </View>;
   }
+  // A retained failure can outlive the stop (for example during automatic review).
+  if (state !== 'Blocked' && state !== 'Needs detail') return null;
   if (failure.status !== 'available' || (failure.data.reason_code === 'base_ci_red' && baseCi.status === 'available'
     && (baseCi.data.state === 'waiting' || baseCi.data.state === 'resuming'))) return null;
   return <View style={{ gap: 4 }}>{heading}<Text style={text}>{failureGuidance(failure)}</Text></View>;

@@ -22,10 +22,10 @@ const text = () => renderer.root.findAllByType('Text' as any).map(n => n.childre
 async function press(accessibilityLabel: string) {
   await act(async () => renderer.root.findByProps({ accessibilityLabel }).props.onPress()); await settle();
 }
-async function open(route: string, reports: object = {}, focus?: string) {
+async function open(route: string, reports: object = {}, focus?: string, labels = ['ai-blocked']) {
   vi.useFakeTimers();
   host.readCatalog.mockResolvedValue({ state: 'configured', entries: [{ id: 'demo', label: 'Demo', repo, status: 'available', problems: [] }], problems: [] });
-  host.readIssue.mockResolvedValue(available({ issue: { number: 42, title: 'Restore builds', url, ...classifyIssue('open', ['ai-blocked']) },
+  host.readIssue.mockResolvedValue(available({ issue: { number: 42, title: 'Restore builds', url, labels, ...classifyIssue('open', labels) },
     reports: { ...selectReports(repo, 42, [], [], true), selectedRunId: runId, ...reports }, dependencies: { complete: true, records: [] }, mergeEvidence: 'unknown' }));
   host.readRun.mockImplementation(async ({ runId }) => available({ summary: { runId, observations: [], sessions: [{ sessionId: `session-${runId}`, kind: 'edit', at: now }], problems: [] },
     events: [{ at: now, event: 'run_start', runId, issue: 42 }], pr: { number: 15, checksState: runId === '11111111' ? 'failed' : 'pending', checks: [] } }));
@@ -83,4 +83,11 @@ it('keeps the issue usable when explain is unavailable on open and repairs it on
   expect(text()).toMatch(/Status.*Restore builds.*Unavailable.*rate_limited.*Wait for GitHub.*Refresh.*Progress.*Pull request.*Attempts unavailable/s);
   await press('Refresh selected issue');
   expect(text()).toContain('Waiting for'); expect(text()).not.toContain('rate_limited');
+});
+
+it.each(['ai-fix-needed', 'ai-merged', 'ai-ready'])('keeps retained failures out of Needs you for %s', async label => {
+  await open('issues', { failure: report({ outcome: 'fix_needed', reason_code: 'tests_failed', action_code: 'fix_ticket', retry_safe: false }) }, undefined, [label]);
+  expect(text()).not.toContain('Needs you');
+  await press('Show Diagnostics');
+  expect(text()).toContain('tests_failed');
 });
