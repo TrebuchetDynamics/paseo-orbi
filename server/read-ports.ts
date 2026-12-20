@@ -130,9 +130,12 @@ function environmentFile(bytes: Buffer) {
         if (' \t\r'.includes(c)) { if (unquoted) spaces += c; continue; }
         unquoted = true;
       }
-      if (c === '\\' && quote !== "'" && i < text.length) {
+      if (c === '\\' && quote !== "'") {
+        value += spaces;
+        spaces = '';
+        if (i === text.length) break;
         if (text[i] === '\n') { i++; continue; }
-        if (!quote || '"\\$`'.includes(text[i])) { value += spaces + text[i++]; spaces = ''; continue; }
+        if (!quote || '"\\$`'.includes(text[i])) { value += text[i++]; continue; }
       }
       value += spaces + c;
       spaces = '';
@@ -465,7 +468,12 @@ export class ReadPorts {
   async suggestEnvironment({ orbiCli, deployHome, configPath }: ValidatedDeployment) {
     await this.checkCli(orbiCli, deployHome);
     const bytes = await boundedOperation(lifetime => checkedFile(deployHome, resolve(deployHome, '.orbi/env'), false, lifetime, undefined, 'suggest'), this.lifetime.signal);
-    return { PATH: process.env.PATH, HOME: process.env.HOME, ...environmentFile(bytes as Buffer), ORBI_CONFIG: configPath };
+    const assignments = environmentFile(bytes as Buffer);
+    const env = { PATH: process.env.PATH, HOME: process.env.HOME, ...assignments, ORBI_CONFIG: configPath };
+    // The deployment sets this Python switch to 1. A line number containing
+    // that digit is not a disclosure of the switch.
+    if (assignments.PYTHONDONTWRITEBYTECODE === '1') delete assignments.PYTHONDONTWRITEBYTECODE;
+    return { env, privateValues: Object.values(assignments).filter(Boolean) };
   }
   async orbiVersion(deployHome: string): Promise<string> {
     this.assertActive();

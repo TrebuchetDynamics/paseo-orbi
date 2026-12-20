@@ -40,9 +40,10 @@ export const issuesSuggest = defineRpc({ name: 'issues.suggest',
   input: z.object({ deploymentId: DeploymentId, count: z.number().int().min(1).max(3) }).strict(),
   output: z.union([z.object({ jobId: id }).strict(), z.object({ refused: z.enum(['busy', 'deployment_unavailable', 'disposed']) }).strict()]),
 });
-const evidence = { title: z.string().min(1), why: z.string().min(1), code: z.string().min(1) };
+const nonBlank = z.string().regex(/\S/);
+const evidence = { title: nonBlank, why: nonBlank, code: nonBlank };
 const suggestion = z.discriminatedUnion('kind', [
-  z.object({ ...evidence, kind: z.literal('new'), issue: z.null(), body: z.string().min(1) }),
+  z.object({ ...evidence, kind: z.literal('new'), issue: z.null(), body: nonBlank }),
   z.object({ ...evidence, kind: z.literal('existing'), issue: z.number().int().positive(), body: z.null() }),
 ]);
 export const suggestions = z.object({ observedAt: z.iso.datetime(), items: z.array(suggestion).max(3) }).strict();

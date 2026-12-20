@@ -29,7 +29,7 @@ async function finish() {
 it('runs one deployment-local Suggest with systemd values, retaining only safe cards for a day', async () => {
   vi.stubEnv('HOST_ONLY', 'canary');
   const log = vi.spyOn(console, 'info');
-  await writeFile(env, `# ignored\n;A=no\nPROVIDER_API_KEY = "secret key"\nA='one\ntwo'\nB=one\\\ntwo\\ space  \nC="a\\qb\\$c"\n`);
+  await writeFile(env, `# ignored\nPYTHONDONTWRITEBYTECODE=1\n;A=no\nPROVIDER_API_KEY = "secret key"\nA='one\ntwo'\nB=one\\\ntwo\\ space  \nC="a\\qb\\$c"\nD=end\\`);
   expect(absolutePath(env)).toBe(false);
   await writeFile(cli, `#!/usr/bin/python3
 import os, sys
@@ -37,6 +37,7 @@ assert os.getcwd() == '${f.deployHome}'
 assert sys.argv == ['${cli}','suggest','--config','${f.configPath}','--repo','Acme/app','--json','--count','3']
 assert os.environ['ORBI_CONFIG'] == '${f.configPath}' and 'HOST_ONLY' not in os.environ
 assert os.environ['PROVIDER_API_KEY'] == 'secret key'
+assert os.environ['PYTHONDONTWRITEBYTECODE'] == '1' and os.environ['D'] == 'end'
 assert os.environ['A'] == 'one\\ntwo' and os.environ['B'] == 'onetwo space' and os.environ['C'] == 'a\\\\qb$c'
 print(os.environ['PROVIDER_API_KEY'], file=sys.stderr)
 print('${JSON.stringify({ ...doc, suggestions: doc.suggestions.map(s => ({ ...s, size: 3, private: 'secret key' })) })}')`, { mode: 0o755 });
@@ -59,9 +60,11 @@ it.each([
   [0, JSON.stringify({ ...doc, repo: 'Other/app' }), 'suggest_failed'],
   [0, JSON.stringify({ ...doc, suggestions: [{ ...doc.suggestions[0], body: 'echo secret key' }] }), 'suggest_failed'],
   [0, JSON.stringify({ ...doc, suggestions: [{ ...doc.suggestions[0], why: 'read /h/x' }] }), 'suggest_failed'],
+  [0, JSON.stringify({ ...doc, suggestions: [{ ...doc.suggestions[0], body: 'echo private-auth' }] }), 'suggest_failed'],
+  [0, JSON.stringify({ ...doc, suggestions: [{ ...doc.suggestions[0], code: '  ' }] }), 'suggest_failed'],
   [0, '{}{}', 'suggest_failed'], [1, JSON.stringify(doc), 'suggest_failed'],
 ] as const)('fails closed for exit %i and %s', async (code, stdout, reason) => {
-  await writeFile(env, 'PROVIDER_API_KEY=secret key');
+  await writeFile(env, 'PROVIDER_API_KEY=secret key\nAUTH=private-auth');
   await writeFile(cli, `#!/bin/sh\necho 'suggest_failed repo=… reason=x' >&2\necho '${stdout}'\nexit ${code}`, { mode: 0o755 });
   jobs.suggest(deploymentId, 3);
   expect(await finish()).toMatchObject({ state: 'failed', reason });

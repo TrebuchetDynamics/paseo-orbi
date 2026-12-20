@@ -76,7 +76,7 @@ export class Jobs {
     catch { return { refused: 'deployment_unavailable' } as const; }
     const { configPath, repo, deployHome, orbiCli } = deployment;
     return this.launch(deploymentId, deploymentId, 'suggest', async (run, job) => {
-      const env = await this.config.ports.suggestEnvironment(deployment);
+      const { env, privateValues } = await this.config.ports.suggestEnvironment(deployment);
       const { code, stdout } = await run('suggest', ['suggest', '--config', configPath, '--repo', repo, '--json', '--count', String(count)], deployHome, { orbiCli, env });
       if (code !== 0 || job.state !== 'running') return failed('suggest_failed');
       const doc = JSON.parse(stdout);
@@ -84,10 +84,7 @@ export class Jobs {
       const parsed = suggestionDocument.safeParse(doc);
       if (!parsed.success || parsed.data.repo !== repo || parsed.data.suggestions.length > count) return failed('suggest_failed');
       // Never publish credentials or a session path echoed in model-authored text.
-      const hidden = [parsed.data.session_dir];
-      for (const [name, value] of Object.entries(env)) {
-        if (value && /key|token|secret|password|credential/i.test(name)) hidden.push(value);
-      }
+      const hidden = [parsed.data.session_dir, ...privateValues];
       const items = parsed.data.suggestions;
       if (items.some(item => [item.title, item.why, item.code, item.body].some(text =>
         text && hidden.some(value => text.includes(value))))) return failed('suggest_failed');
