@@ -15,7 +15,7 @@ import { fixture, type FixtureProfile } from './helpers/fixtures';
 // Pass-through host filesystem spies record real opens/stats without replacing safety code.
 vi.mock('node:fs/promises', { spy: true });
 const cleanups: (() => unknown)[] = [];
-async function setup(profile: FixtureProfile = 'release') { const f = await fixture(profile); cleanups.push(f.cleanup); return f; }
+async function setup(profile: FixtureProfile = 'release') { const f = await fixture(profile); vi.stubEnv('HOME', f.root); cleanups.push(f.cleanup); return f; }
 afterEach(async () => { vi.restoreAllMocks(); vi.useRealTimers(); vi.unstubAllEnvs(); for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
 async function rpc(...entries: Awaited<ReturnType<typeof fixture>>['entry'][]) {
   discoveryHost(...entries);
@@ -63,7 +63,7 @@ describe('config_and_compatibility', () => {
     const repository = await discover(f.entry, { ...other.entry, id: 'other' });
     const catalog = repository.catalog();
     expect(catalog.entries.map(e => e.status)).toEqual(['available', 'invalid_config']);
-    expect(Object.keys(catalog.entries[0]).sort()).toEqual(['adapter', 'controls', 'id', 'label', 'problems', 'repo', 'status']);
+    expect(Object.keys(catalog.entries[0]).sort()).toEqual(['adapter', 'capacity', 'helperInstalled', 'id', 'label', 'problems', 'repo', 'status']);
     expect(JSON.stringify(catalog)).not.toContain(f.root);
     repository.catalog().entries[0].id = 'tampered';
     expect(repository.catalog().entries[0].id).toBe('demo');

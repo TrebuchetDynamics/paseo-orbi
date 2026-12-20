@@ -1,3 +1,4 @@
+import { jobMinutes, type Job } from './jobs';
 import type { GithubAccount } from './github-account';
 import type { ReportSelection } from './issues';
 
@@ -119,4 +120,48 @@ export function githubAccountText(account: GithubAccount, host: string) {
 
 export function githubBudgetText(name: 'REST' | 'GraphQL', remaining: number, limit: number, reset: string | null) {
   return `${name} ${remaining.toLocaleString('en-US')} of ${limit.toLocaleString('en-US')}${reset ? `, resets ${reset}` : ''}`;
+}
+
+export const confirmation = {
+  stop: 'Stop finishes or stops running work, then disables the timers.',
+  update: 'Update stops workers, updates the engine and starts again.',
+  slots: 'Changing slots waits for running work to finish, then changes how many workers can run.',
+};
+export const missingHelper = (host: string) => `Kit's Orbi helper isn't installed on ${host}.`;
+export const refusedCopy = {
+  busy: 'Another job is running. Try again when it finishes.',
+  deployment_unavailable: 'This deployment is unavailable. Refresh services.',
+  disposed: 'The plugin is stopping. Refresh services.',
+};
+const jobReasons: Record<string, string> = {
+  pin_mismatch: "the engine checkout doesn't match its pinned version",
+  update_busy: 'workers are still busy',
+  command_timeout: 'the helper timed out waiting for a command',
+  config_invalid: 'the deployment configuration is invalid',
+  config_mismatch: "the configuration doesn't match this deployment",
+  target_changed: 'the deployment changed during the operation',
+  unknown_target: 'the deployment could not be found',
+  scheduler_unavailable: 'the scheduler is unavailable',
+  unit_conflict: 'another service uses the same unit name',
+  source_unavailable: 'the engine source is unavailable',
+  release_unverified: 'the engine release could not be verified',
+  prerequisite_missing: 'a required tool is missing',
+  unknown_status: 'the helper returned an unexpected status',
+};
+export function jobText(job: Job, slots?: number, now = Date.now()) {
+  const { action, state, status, reason } = job;
+  if (state === 'running') {
+    const progress = { start: 'Starting', stop: 'Stopping', update: 'Updating', slots: 'Setting slots' };
+    return `${progress[action]}… ${Math.max(0, Math.floor((now - Date.parse(job.startedAt)) / 60000))} min`;
+  }
+  if (state === 'succeeded' && status) return {
+    started: 'Started', 'already-running': 'Already running', stopped: 'Stopped', updated: 'Updated',
+    unchanged: 'Already up to date', up_to_date: 'Already up to date', applied: slots ? `Slots set to ${slots}` : 'Slots updated',
+  }[status];
+  const verb = action === 'slots' ? 'set slots' : action;
+  const description = reason && Object.hasOwn(jobReasons, reason) ? jobReasons[reason] : null;
+  const message = reason === 'timeout'
+    ? `${action === 'slots' ? 'Setting slots' : action[0].toUpperCase() + action.slice(1)} didn't finish in ${jobMinutes[action]} minutes. The deployment may be paused.`
+    : `Couldn't ${verb}${description ? `: ${description}` : ` (${reason})`}.`;
+  return message + (job.mutated ? ' Some changes may have been applied.' : '');
 }

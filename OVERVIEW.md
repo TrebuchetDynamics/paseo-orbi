@@ -22,7 +22,7 @@ Discovered deployments have no workspace shortcut. Safe activity is metadata, no
 
 New readers use [public documents](ORBI-API.md) only: `orbi status --json [--issue N]`, `orbi explain N --json` and `orbi config --json`. The server coalesces identical calls per authorized deployment and pauses that deployment for 60 seconds on rate limit unless manually refreshed. Readers must check document versions, retain timestamped stale evidence on failure and project only documented fields (no paths or PIDs; path settings show set/unset). Host service inventory stays independent.
 
-Monitoring writes nothing: no Orbi state, file, label or GitHub writes, no other Orbi commands (including bare ticks or `doctor`), no Git execution, no arbitrary command/path RPCs, no retries, merges, session attachment or live steering. No service controls are available. Reported retry safety is never approval. Release cleanup may remove failed worktrees; retention settings do not guarantee presence or automatic cleanup.
+Monitoring writes nothing: no Orbi state, file, label or GitHub writes, no other Orbi commands (including bare ticks or `doctor`), no Git execution, no arbitrary command/path RPCs, no retries, merges, session attachment or live steering. Service Details separately offers [deployment jobs](docs/operator-guide.md#deployment-jobs) through Kit. Reported retry safety is never approval. Release cleanup may remove failed worktrees; retention settings do not guarantee presence or automatic cleanup.
 
 ## Qualification status
 

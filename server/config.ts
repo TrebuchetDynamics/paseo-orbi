@@ -1,10 +1,11 @@
 import { basename, dirname, isAbsolute, normalize, resolve } from 'node:path';
 import { parse } from 'smol-toml';
 import { createHash } from 'node:crypto';
+import { installedHelper } from './jobs';
 import { githubLogin } from './github-account';
 import { associate, createServiceInventory } from './service-inventory';
 import type { InventoryGroup } from '../shared/services';
-import { DeploymentId, type ControlAction, type DeploymentCatalog, type Problem } from '../shared/common';
+import { DeploymentId, type DeploymentCatalog, type Problem } from '../shared/common';
 import { absolutePath, boundedDirectory, ReadPorts, readBytes, ReadError } from './read-ports';
 import { contractFacts } from './contract-facts';
 
@@ -14,9 +15,6 @@ const repoPattern = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9_.-]{1,100}$/
 export type UnitFamilyClaim = Readonly<{
   id: string; unitName: string | null;
 }>;
-export type ControlGrant =
-  | Readonly<{ ok: true; argv: readonly string[] }>
-  | Readonly<{ ok: false; reason: 'deployment_unavailable' | 'action_not_approved' | 'target_out_of_range' }>;
 export type ValidatedDeployment = Readonly<{
   id: string; repo: string; orbiCli: string; configPath: string; repoDir: string; deployHome: string;
   adapter: string; unitName: string | null; capacity: number; trustedPublisherLogins: readonly string[];
@@ -88,12 +86,19 @@ export class ConfigRepository {
   constructor(private readonly signal?: AbortSignal) {
     this.inventory = createServiceInventory({ enabled: true, claims: () => [], port: this.ports, signal });
   }
+  invalidate() {
+    this.nextRead = 0;
+    this.inventory.invalidate();
+  }
   refresh(manual = true): Promise<void> {
-    if (this.pending) return this.pending;
+    if (this.pending) {
+      // A job may have ended during discovery. Do not reuse that pre-action pass.
+      return this.nextRead === 0 ? this.pending.then(() => this.refresh(false)) : this.pending;
+    }
     if (!manual && this.ports.clock().getTime() < this.nextRead) return Promise.resolve();
     this.inventory.invalidate();
+    this.nextRead = this.ports.clock().getTime() + 60_000;
     this.pending = this.discover().finally(() => {
-      this.nextRead = this.ports.clock().getTime() + 60_000;
       this.pending = undefined;
     });
     return this.pending;
@@ -119,6 +124,7 @@ export class ConfigRepository {
     const catalog: DeploymentCatalog = { state: 'unconfigured', entries: [], problems: [] };
     const valid = new Map<string, ValidatedDeployment>();
     const missing = new Set<string>();
+    const helperInstalled = families.length > 0 && await installedHelper() !== null;
     const versions = new Map<string, string>();
     const login = families.length ? await githubLogin() : null;
     const trustedPublisherLogins = Object.freeze(login ? [login] : []);
@@ -143,7 +149,7 @@ export class ConfigRepository {
       catalog.state = 'configured';
       const fallback = 'd-' + createHash('sha256').update(configPath).digest('hex').slice(0, 12);
       const safe: DeploymentCatalog['entries'][number] = { id: fallback, label: group.label, repo: '',
-        status: 'invalid_config', problems: [], adapter: 'orbi-unknown', controls: null };
+        status: 'invalid_config', problems: [], adapter: 'orbi-unknown', capacity: null, helperInstalled };
       catalog.entries.push(safe);
       try {
         const toml = parse(text), base = dirname(configPath);
@@ -175,6 +181,7 @@ export class ConfigRepository {
         safe.adapter = `orbi-${versions.get(deployHome)}`;
         if (safe.adapter === 'orbi-unknown') safe.problems.push(problem('adapter_unknown'));
         safe.status = 'available';
+        safe.capacity = capacity;
         valid.set(safe.id, Object.freeze({ id: safe.id, repo, configPath, repoDir, deployHome,
           orbiCli: resolve(deployHome, '.orbi/bin/orbi'), adapter: safe.adapter, labels: labels.labels,
           unitName: group.label === 'orbi' ? null : group.label.slice(5), capacity, trustedPublisherLogins,
@@ -197,8 +204,5 @@ export class ConfigRepository {
     const deployment = this.deployments.get(id);
     if (!deployment) throw new Error('deployment_unavailable');
     return deployment;
-  }
-  controlGrant(id: string, _action: ControlAction, _slot: number): ControlGrant {
-    return { ok: false, reason: this.deployments.has(id) ? 'action_not_approved' : 'deployment_unavailable' };
   }
 }

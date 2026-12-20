@@ -51,12 +51,13 @@ const nineGroups = (worker: 'failed' | 'idle' | 'running', timer: 'waiting' | 'f
     return family(label, 'unmatched', null, [unit(`${label}@1.service`, 'service', index === 0 ? 'activating' : 'inactive', index === 0 ? 'start' : 'dead')]);
   }),
 ] });
-const demo: DeploymentCatalog['entries'][number] = { id: 'demo', label: 'Demo', repo: 'Example/project', adapter: 'orbi-0.7.41-release', status: 'available', problems: [], controls: null };
+const demo: DeploymentCatalog['entries'][number] = { id: 'demo', label: 'Demo', repo: 'Example/project', adapter: 'orbi-0.7.41-release', status: 'available', problems: [], capacity: 2, helperInstalled: true };
 const second = { ...demo, id: 'second', label: 'Second', repo: 'Other/repository' };
 const catalog = (entries: DeploymentCatalog['entries']): DeploymentCatalog => ({ state: 'configured', problems: [], entries });
 const props = (id = 'host-a'): PluginScreenProps => ({ theme: { colors: { surface0: '#111', surface1: '#222', surface2: '#2a2a2a', border: '#555', foreground: '#eee', foregroundMuted: '#aaa', accent: '#abc', accentForeground: '#000', statusSuccess: '#0f0', statusWarning: '#ff0', statusDanger: '#f00' } }, host: { id, label: host.hosts.find(item => item.serverId === id)?.label ?? (id === 'host-a' ? 'Host A' : 'Host B') }, layout: { compact: true, platform: 'ios' }, params: {} } as PluginScreenProps);
 beforeEach(() => {
   host.readControl.mockReset();
+  host.jobs.mockReset().mockResolvedValue([]);
   host.readCatalog.mockReset().mockResolvedValue(catalog([demo]));
   host.readInventory.mockReset().mockResolvedValue(inventory({ state: 'off' }));
   host.readFleet.mockReset().mockResolvedValue({ state: 'available', observedAt: stamp, lastSuccessfulAt: stamp, problems: [] });
@@ -322,7 +323,7 @@ describe('Services screen without accordions', () => {
     expect(missing.props.children).toContain('not in the current host evidence');
     expect(renderer.root.findAllByProps({ testID: 'orbi-service-units' })).toHaveLength(0);
     expect(text(renderer)).not.toContain('orbi-demo@1.service');
-    expect(renderer.root.findAllByProps({ accessibilityLabel: 'Actions for orbi-demo' })).toHaveLength(0);
+    expect(renderer.root.findAllByProps({ accessibilityLabel: 'Stop' })).toHaveLength(0);
     // Back returns to the surviving list without the removed family.
     await press('Back to Services');
     expect(detailRows(renderer).map(node => node.props.testID)).toEqual(['orbi-family-orbi', 'orbi-family-orbi-aux', 'orbi-family-orbi-clash', 'orbi-family-orbi-core']);
@@ -535,18 +536,17 @@ describe('service details lead with the service and slot status', () => {
     expect(text(renderer)).toContain('Worker running\nSlot 1 · Timer not observed');
   });
 
-  it('keeps granted actions and their confirmation beside the leading facts', async () => {
-    host.readCatalog.mockResolvedValue(catalog([{ ...demo, controls: { actions: ['start', 'stop'], slots: 2 } }]));
+  it('keeps deployment actions and their confirmation beside the leading facts', async () => {
     host.readInventory.mockResolvedValue(hostA);
     const { renderer, press } = await render();
     await press('Details for Example/project');
     expect(text(renderer).indexOf('Worker idle · Timer waiting'))
       .toBeLessThan(text(renderer).indexOf('Repository: Example/project'));
-    await press('Actions for orbi-demo');
-    expect(renderer.root.findAllByProps({ accessibilityLabel: 'Start slot 1' })).toHaveLength(1);
+    await press('Stop');
+    expect(renderer.root.findAllByProps({ accessibilityLabel: 'Confirm stop' })).toHaveLength(1);
     await press('Show diagnostics');
     expect(host.readControl).not.toHaveBeenCalled();
-    expect(renderer.root.findAllByProps({ accessibilityLabel: 'Start slot 1' })).toHaveLength(1);
+    expect(renderer.root.findAllByProps({ accessibilityLabel: 'Confirm stop' })).toHaveLength(1);
     expect(text(renderer)).toContain('orbi-demo@1.service: inactive/dead, load loaded');
   });
 });
@@ -971,386 +971,77 @@ describe('host states and authority', () => {
   });
 });
 
-describe('operator-authorized service controls on the diagnostic view', () => {
-  const controlled: DeploymentCatalog['entries'][number] = { ...demo, controls: { actions: ['start', 'stop', 'restart'], slots: 2 } };
-  const answer = (overrides: Record<string, unknown> = {}) => ({
-    operationId: 'ctl-1', deploymentId: 'demo', slot: 1, action: 'start', outcome: 'succeeded', reason: null,
-    actor: null, submittedAt: stamp, finishedAt: stamp,
-    observed: { loadState: 'loaded', activeState: 'active', subState: 'running' }, ...overrides,
-  });
-  const openActions = async (press: (label: string) => Promise<void>) => { await press('Details for Example/project'); await press('Actions for orbi-demo'); };
-
-  it('offers actions only for a linked repository the operator granted, bounded to approved slots', async () => {
-    host.readCatalog.mockResolvedValue(catalog([controlled]));
+describe('deployment jobs in Service Details', () => {
+  const running = { id: 'job-1', deploymentId: 'demo', action: 'stop', state: 'running', status: null,
+    reason: null, mutated: false, startedAt: '2026-11-19T17:58:00.000Z', endedAt: null };
+  const control = (renderer: ReactTestRenderer, name: string) => renderer.root.findByProps({ accessibilityLabel: name });
+  beforeEach(() => {
     host.readInventory.mockResolvedValue(hostA);
+    host.readControl.mockResolvedValue({ jobId: running.id });
+  });
+  it('confirms Stop, disables actions while running and polls to a real result', async () => {
     const { renderer, press } = await render();
-    // Unlinked and ambiguous rows never gain control actions.
-    for (const [label, name] of [['orbi', 'orbi'], ['orbi-clash', 'orbi-clash'], ['orbi-core', 'orbi-core'], ['orbi-aux', 'orbi-aux']] as const) {
-      await press(`Details for ${name}`);
-      expect(renderer.root.findAllByProps({ accessibilityLabel: 'Actions for ' + label })).toHaveLength(0);
-      await press('Back to Services');
-    }
     await press('Details for Example/project');
-    expect(renderer.root.findByProps({ accessibilityLabel: 'Actions for orbi-demo' }).props)
-      .toMatchObject({ accessibilityRole: 'button', accessibilityState: { expanded: false } });
-    expect(renderer.root.findByProps({ accessibilityLabel: 'Actions for orbi-demo' }).props.style({ pressed: false }))
-      .toMatchObject({ minHeight: 44 });
-    await press('Actions for orbi-demo');
-    expect(renderer.root.findAllByProps({ accessibilityLabel: 'Start slot 1' })).toHaveLength(1);
-    expect(renderer.root.findAllByProps({ accessibilityLabel: 'Start slot 2' })).toHaveLength(0);
-    expect(text(renderer)).toContain('Slot 1 · Worker idle');
+    expect(renderer.root.findAllByProps({ accessibilityLabel: 'Start' })).toHaveLength(0);
+    await press('Stop');
+    expect(text(renderer)).toContain('Stop finishes or stops running work, then disables the timers.');
     expect(host.readControl).not.toHaveBeenCalled();
-  });
-
-  it('confirms host, repository, exact target and effect without treating confirmation as authorization', async () => {
-    host.readCatalog.mockResolvedValue(catalog([controlled]));
-    host.readInventory.mockResolvedValue(hostA);
-    const { renderer, press } = await render();
-    await openActions(press);
-    await press('Start slot 1');
-    expect(host.readControl).not.toHaveBeenCalled();
-    const lines = renderer.root.findByProps({ testID: 'orbi-confirm-orbi-demo-1' }).findAllByType('Text' as any).map(node => node.children.join(''));
-    expect(lines).toContain('Host: Host A');
-    expect(lines).toContain('Repository: Example/project');
-    expect(lines).toContain('Target: orbi-demo@1.service');
-    expect(lines.some(line => line.startsWith('Effect: start this runner slot'))).toBe(true);
-    expect(lines).toContain('Confirmation is not authorization. The daemon rechecks the operator grant before it runs anything.');
-    await press('Cancel start slot 1');
-    expect(host.readControl).not.toHaveBeenCalled();
-    host.readControl.mockResolvedValue(answer());
-    await press('Start slot 1');
-    await press('Confirm start slot 1');
-    expect(host.readControl).toHaveBeenCalledTimes(1);
-    expect(host.readControl.mock.calls[0][0]).toEqual({ deploymentId: 'demo', slot: 1, action: 'start' });
-    expect(text(renderer)).toContain('Start succeeded · Slot 1 · Running');
-  });
-
-  it('rereads services after a successful start and shows the new slot state', async () => {
-    host.readCatalog.mockResolvedValue(catalog([controlled]));
-    host.readInventory.mockResolvedValue(hostA);
-    host.readControl.mockResolvedValue(answer());
-    const { renderer, press } = await render();
-    await openActions(press);
-    await press('Start slot 1');
-    expect(text(renderer)).toContain('Worker idle · Timer waiting');
-    expect(host.readInventory).toHaveBeenCalledTimes(1);
-    host.readInventory.mockResolvedValue(inventory({ state: 'complete', groups: [
-      family('orbi-demo', 'matched', 'demo', [
-        unit('orbi-demo@1.service', 'service', 'active', 'running'), unit('orbi-demo@1.timer', 'timer', 'active', 'waiting'),
-      ]),
-    ] }));
-    await press('Confirm start slot 1');
+    host.jobs.mockResolvedValue([running]);
+    await press('Confirm stop');
+    expect(host.readControl).toHaveBeenCalledWith({ deploymentId: 'demo', action: 'stop' });
+    expect(text(renderer)).toContain('Stopping… 2 min');
+    expect(control(renderer, 'Stop').props.disabled).toBe(true);
+    expect(control(renderer, 'Update').props.disabled).toBe(true);
+    host.jobs.mockResolvedValue([{ ...running, state: 'succeeded', status: 'stopped', endedAt: stamp }]);
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000); }); await settle();
+    expect(host.jobs).toHaveBeenCalledWith({ deploymentId: 'demo' });
+    expect(text(renderer)).toContain('Stopped');
+    expect(control(renderer, 'Update').props.disabled).toBe(false);
     expect(host.readInventory).toHaveBeenCalledTimes(2);
-    expect(text(renderer)).toContain('Worker running · Timer waiting');
   });
-
-  it('names the operator\'s restart command, not the plugin, as the guard for an active slot', async () => {
-    host.readCatalog.mockResolvedValue(catalog([controlled]));
-    host.readInventory.mockResolvedValue(hostA);
-    const { renderer, press } = await render();
-    await openActions(press);
-    await press('Restart slot 1');
-    const lines = renderer.root.findByProps({ testID: 'orbi-confirm-orbi-demo-1' }).findAllByType('Text' as any).map(node => node.children.join(''));
-    const effect = lines.find(line => line.startsWith('Effect: restart this runner slot')) ?? '';
-    // The plugin's state check is an early refusal only: the bound command owns
-    // the guard, because the check is not atomic with that command.
-    expect(effect).toContain('the plugin refuses it unless the slot was observed idle or failed');
-    expect(effect).toContain('only that command can refuse or drain a slot that is active when it runs');
-    expect(effect).not.toContain('never during a possible delivery');
-    await press('Cancel restart slot 1');
-    expect(host.readControl).not.toHaveBeenCalled();
-  });
-
-  it('sends one action for repeated clicks and reports only the re-observed state', async () => {
-    host.readCatalog.mockResolvedValue(catalog([controlled]));
-    host.readInventory.mockResolvedValue(hostA);
-    let finish!: (value: unknown) => void;
-    host.readControl.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
-    const { renderer, press } = await render();
-    await openActions(press);
-    await press('Start slot 1');
-    await press('Confirm start slot 1');
-    expect(host.readControl).toHaveBeenCalledTimes(1);
-    expect(renderer.root.findByProps({ accessibilityLabel: 'Confirm start slot 1' }).props)
-      .toMatchObject({ disabled: true, accessibilityState: { disabled: true, busy: true } });
-    expect(renderer.root.findByProps({ accessibilityLabel: 'Start slot 1' }).props.disabled).toBe(true);
-    await press('Confirm start slot 1');
-    expect(host.readControl).toHaveBeenCalledTimes(1);
-    await act(async () => finish(answer())); await settle();
-    expect(text(renderer)).toContain('Start succeeded · Slot 1 · Running');
-    expect(host.readControl).toHaveBeenCalledTimes(1);
-  });
-
-  it.each([
-    ['denied active delivery', { action: 'restart', outcome: 'denied', reason: 'active_delivery' }, 'Restart refused: this slot is running or starting. Use Stop then Start'],
-    ['denied restart while stopping', { action: 'restart', outcome: 'denied', reason: 'active_delivery', observed: { loadState: 'loaded', activeState: 'deactivating', subState: 'stop' } }, 'Restart refused · Slot 1 · deactivating/stop. Recheck the slot before using Stop then Start'],
-    ['denied unapproved action', { outcome: 'denied', reason: 'action_not_approved', observed: null, finishedAt: null }, 'Not approved: the operator has not granted this action'],
-    ['unknown timeout', { outcome: 'unknown', reason: 'process_timeout' }, 'Outcome unknown: the lifecycle command did not finish in time'],
-    ['failed command', { outcome: 'failed', reason: 'process_failed', observed: { loadState: 'loaded', activeState: 'failed', subState: 'failed' } }, 'Start failed · Slot 1 · Failed.'],
-    ['pending duplicate', { outcome: 'pending', reason: 'busy', observed: null, finishedAt: null }, 'Another action for this repository is still in progress'],
-  ])('reports %s without claiming unobserved success', async (_name, overrides, copy) => {
-    host.readCatalog.mockResolvedValue(catalog([controlled]));
-    host.readInventory.mockResolvedValue(hostA);
-    host.readControl.mockResolvedValue(answer(overrides as Record<string, unknown>));
-    const { renderer, press } = await render();
-    await openActions(press);
-    const restart = overrides.reason === 'active_delivery';
-    await press(restart ? 'Restart slot 1' : 'Start slot 1');
-    await press(restart ? 'Confirm restart slot 1' : 'Confirm start slot 1');
-    expect(text(renderer)).toContain(copy);
-    expect(host.readControl).toHaveBeenCalledTimes(1);
-    expect(host.readInventory).toHaveBeenCalledTimes(1);
-  });
-
-  it('treats a failed transport as unknown and never retries it automatically', async () => {
-    host.readCatalog.mockResolvedValue(catalog([controlled]));
-    host.readInventory.mockResolvedValue(hostA);
-    host.readControl.mockRejectedValue(new Error('SECRET raw transport error'));
-    const { renderer, press } = await render();
-    await openActions(press);
-    await press('Start slot 1');
-    await press('Confirm start slot 1');
-    const page = text(renderer);
-    expect(page).toContain('Start outcome unknown');
-    expect(page).toContain('did not complete');
-    expect(page).not.toContain('SECRET');
-    expect(page).not.toContain('succeeded');
-    expect(host.readControl).toHaveBeenCalledTimes(1);
-    expect(host.readInventory).toHaveBeenCalledTimes(1);
-  });
-
-  it('never publishes a pending result or action into another host', async () => {
-    host.readCatalog.mockResolvedValue(catalog([controlled]));
-    host.readInventory.mockResolvedValue(hostA);
-    let finish!: (value: unknown) => void;
-    host.readControl.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
-    const { renderer, press, switchTo } = await render();
-    await openActions(press);
-    await press('Start slot 1');
-    await press('Confirm start slot 1');
-    host.hosts.push({ serverId: 'host-b', label: 'Host B', status: 'online' });
-    host.readInventory.mockResolvedValue(inventory({ state: 'complete', groups: [family('orbi-demo', 'matched', 'demo', [unit('orbi-demo@1.service', 'service', 'inactive', 'dead')])] }));
-    await switchTo('host-b');
-    await act(async () => finish(answer())); await settle();
-    expect(text(renderer)).not.toContain('Start succeeded');
-    expect(rowPage(renderer, 'orbi-demo')).toContain('Example/project');
-    host.readInventory.mockResolvedValue(hostA);
-    await switchTo('host-a');
-    expect(text(renderer)).not.toContain('Start succeeded');
-  });
-
-  // systemd may unload an inactive template instance, so a poll can stop listing
-  // the slot the operator is confirming. The confirmation is transient: it must
-  // never be the state that leaves every granted action unusable.
-  const twoSlots = inventory({ state: 'complete', groups: [family('orbi-demo', 'matched', 'demo', [
-    unit('orbi-demo@1.service', 'service', 'inactive', 'dead'), unit('orbi-demo@2.service', 'service', 'active', 'running'),
-  ])] });
-  const slotOneOnly = inventory({ state: 'complete', groups: [family('orbi-demo', 'matched', 'demo', [
-    unit('orbi-demo@1.service', 'service', 'inactive', 'dead'),
-  ])] });
-  const refreshInventory = async () => { await act(async () => { await vi.advanceTimersByTimeAsync(31000); }); await settle(); };
-
-  it('keeps the granted actions usable when the inventory drops the confirmed slot', async () => {
-    host.readCatalog.mockResolvedValue(catalog([controlled]));
-    host.readInventory.mockResolvedValue(twoSlots);
-    const { renderer, press } = await render();
-    await openActions(press);
-    await press('Stop slot 2');
-    expect(renderer.root.findAllByProps({ testID: 'orbi-confirm-orbi-demo-2' })).toHaveLength(1);
-    expect(renderer.root.findByProps({ accessibilityLabel: 'Start slot 1' }).props.disabled).toBe(true);
-    // The next poll no longer lists the confirmed instance.
-    host.readInventory.mockResolvedValue(slotOneOnly);
-    await refreshInventory();
-    expect(renderer.root.findAllByProps({ testID: 'orbi-confirm-orbi-demo-2' })).toHaveLength(0);
-    expect(renderer.root.findAllByProps({ accessibilityLabel: 'Cancel stop slot 2' })).toHaveLength(0);
-    for (const action of ['Start', 'Stop', 'Restart']) {
-      expect(renderer.root.findByProps({ accessibilityLabel: `${action} slot 1` }).props)
-        .toMatchObject({ disabled: false, accessibilityState: { disabled: false } });
-    }
-    expect(host.readControl).not.toHaveBeenCalled();
-    // The slot that is still observed still confirms and sends normally.
-    host.readControl.mockResolvedValue(answer());
-    await press('Start slot 1');
-    expect(renderer.root.findAllByProps({ accessibilityLabel: 'Cancel start slot 1' })).toHaveLength(1);
-    await press('Confirm start slot 1');
-    expect(host.readControl.mock.calls[0][0]).toEqual({ deploymentId: 'demo', slot: 1, action: 'start' });
-  });
-
-  it('drops a confirmation that the current grant no longer approves', async () => {
-    host.readCatalog.mockResolvedValue(catalog([controlled]));
-    host.readInventory.mockResolvedValue(twoSlots);
-    const { renderer, press } = await render();
-    await openActions(press);
-    await press('Stop slot 2');
-    expect(renderer.root.findAllByProps({ testID: 'orbi-confirm-orbi-demo-2' })).toHaveLength(1);
-    // The operator narrows the grant while the confirmation is open.
-    host.readCatalog.mockResolvedValue(catalog([{ ...demo, controls: { actions: ['start'], slots: 2 } }]));
-    await refreshInventory();
-    expect(renderer.root.findAllByProps({ testID: 'orbi-confirm-orbi-demo-2' })).toHaveLength(0);
-    expect(renderer.root.findAllByProps({ accessibilityLabel: 'Stop slot 2' })).toHaveLength(0);
-    expect(renderer.root.findByProps({ accessibilityLabel: 'Start slot 2' }).props.disabled).toBe(false);
-    expect(host.readControl).not.toHaveBeenCalled();
-  });
-
-  it('clears a confirmation when Actions is collapsed so it cannot block again', async () => {
-    host.readCatalog.mockResolvedValue(catalog([controlled]));
-    host.readInventory.mockResolvedValue(twoSlots);
-    const { renderer, press } = await render();
-    await openActions(press);
-    await press('Stop slot 2');
-    expect(renderer.root.findAllByProps({ testID: 'orbi-confirm-orbi-demo-2' })).toHaveLength(1);
-    await press('Actions for orbi-demo');
-    expect(renderer.root.findByProps({ accessibilityLabel: 'Actions for orbi-demo' }).props.accessibilityState).toMatchObject({ expanded: false });
-    await press('Actions for orbi-demo');
-    expect(renderer.root.findByProps({ accessibilityLabel: 'Actions for orbi-demo' }).props.accessibilityState).toMatchObject({ expanded: true });
-    expect(renderer.root.findAllByProps({ testID: 'orbi-confirm-orbi-demo-2' })).toHaveLength(0);
-    for (const action of ['Start', 'Stop', 'Restart']) {
-      expect(renderer.root.findByProps({ accessibilityLabel: `${action} slot 2` }).props.disabled).toBe(false);
-    }
-    expect(host.readControl).not.toHaveBeenCalled();
-  });
-
-  it('keeps a repository read-only when the operator granted no actions', async () => {
-    host.readCatalog.mockResolvedValue(catalog([demo]));
-    host.readInventory.mockResolvedValue(hostA);
+  it('offers Start without a timer even with a worker, and disables it for a running job', async () => {
+    host.readInventory.mockResolvedValue(inventory({ state: 'complete', groups: [family('orbi-demo', 'matched', 'demo', [unit('orbi-demo@1.service', 'service', 'active', 'running')])] }));
     const { renderer, press } = await render();
     await press('Details for Example/project');
-    expect(renderer.root.findAllByProps({ accessibilityLabel: 'Actions for orbi-demo' })).toHaveLength(0);
-    expect(host.readControl).not.toHaveBeenCalled();
+    expect(control(renderer, 'Stop').props.disabled).toBe(false);
+    host.jobs.mockResolvedValue([{ ...running, action: 'start' }]);
+    await press('Start');
+    expect(host.readControl).toHaveBeenCalledWith({ deploymentId: 'demo', action: 'start' });
+    expect(control(renderer, 'Start').props.disabled).toBe(true);
+    expect(text(renderer)).toContain('Starting… 2 min');
   });
-
-  it('styles granted actions as buttons and keeps a busy confirm from submitting twice', async () => {
-    host.readCatalog.mockResolvedValue(catalog([controlled]));
-    host.readInventory.mockResolvedValue(hostA);
-    let finish!: (value: unknown) => void;
-    host.readControl.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+  it('confirms update, cancels and applies a stepped capacity only after confirmation', async () => {
     const { renderer, press } = await render();
-    const colors = props().theme.colors;
-    await openActions(press);
-    const control = (name: string) => renderer.root.findByProps({ accessibilityLabel: name });
-    const controlStyle = (name: string) => control(name).props.style({ pressed: false });
-    expect(control('Start slot 1').findAllByType('Text' as any).map(node => node.children.join(''))).toEqual(['Start']);
-    expect(controlStyle('Start slot 1')).toMatchObject({ backgroundColor: colors.accent, borderColor: colors.accent });
-    expect(control('Start slot 1').findByType('Text' as any).props.style.color).toBe(colors.accentForeground);
-    expect(controlStyle('Stop slot 1')).toMatchObject({ backgroundColor: colors.surface1, borderColor: colors.statusDanger });
-    expect(control('Stop slot 1').findByType('Text' as any).props.style.color).toBe(colors.statusDanger);
-    expect(controlStyle('Restart slot 1')).toMatchObject({ backgroundColor: colors.surface1, borderColor: colors.border });
-    expect(control('Restart slot 1').findByType('Text' as any).props.style.color).toBe(colors.foreground);
-    const danger = renderer.root.findAll(node => node.type === ('Pressable' as any))
-      .filter(node => typeof node.props.style === 'function' && node.props.style({ pressed: false }).borderColor === colors.statusDanger);
-    expect(danger.map(node => node.props.accessibilityLabel)).toEqual(['Stop slot 1']);
-    await press('Start slot 1');
-    expect(controlStyle('Confirm start slot 1')).toMatchObject({ backgroundColor: colors.accent, borderColor: colors.accent });
-    expect(controlStyle('Cancel start slot 1')).toMatchObject({ backgroundColor: colors.surface1, borderColor: colors.border });
-    await act(async () => { control('Confirm start slot 1').props.onPress(); await vi.advanceTimersByTimeAsync(2); });
-    expect(host.readControl).toHaveBeenCalledTimes(1);
-    const busy = control('Confirm start slot 1');
-    expect(busy.props.disabled).toBe(true);
-    expect(busy.props.accessibilityState).toEqual({ disabled: true, busy: true });
-    expect(busy.findByType('Text' as any).children.join('')).toBe('Submitting…');
-    expect(busy.props.style({ pressed: false }).opacity).toBeLessThan(0.7);
-    await act(async () => { busy.props.onPress(); await vi.advanceTimersByTimeAsync(2); });
-    expect(host.readControl).toHaveBeenCalledTimes(1);
-    expect(control('Cancel start slot 1').props.disabled).toBe(true);
-    await act(async () => { finish(answer()); }); await settle();
-    expect(text(renderer)).toContain('Start succeeded · Slot 1 · Running');
-    await press('Stop slot 1');
-    expect(controlStyle('Confirm stop slot 1')).toMatchObject({ borderColor: colors.statusDanger, backgroundColor: colors.surface1 });
-    await press('Cancel stop slot 1');
-    expect(renderer.root.findAllByProps({ accessibilityLabel: 'Confirm stop slot 1' })).toHaveLength(0);
-    expect(host.readControl).toHaveBeenCalledTimes(1);
-  });
-
-  // A retained snapshot is not a current slot state. Acting on it could start or
-  // stop a slot that no longer is what the view still shows, so the details offer
-  // no new action until a current read succeeds again.
-  const actionControls = (renderer: ReactTestRenderer) => renderer.root.findAll(node =>
-    typeof node.props.accessibilityLabel === 'string' && /^(Start|Stop|Restart|Confirm|Cancel) /.test(node.props.accessibilityLabel));
-  const hiddenLine = 'Actions are hidden until services are read again.';
-
-  it('hides the actions disclosure and slot controls while the details show Last seen data', async () => {
-    host.readCatalog.mockResolvedValue(catalog([controlled]));
-    host.readInventory.mockResolvedValue(hostA);
-    const { renderer, press } = await render();
-    await openActions(press);
-    await press('Start slot 1');
-    expect(actionControls(renderer).length).toBeGreaterThan(0);
-    // A failed Refresh services keeps the previous data and turns it into Last seen
-    // evidence; the retained slot facts stay readable, but they are not actionable.
-    await press('Back to Services');
-    host.readInventory.mockRejectedValue(new Error('failed'));
-    await press('Refresh services');
-    expect(text(renderer)).toContain('Stale · current activity unknown');
     await press('Details for Example/project');
-    expect(text(renderer)).toContain(`Last seen ${localStamp}. Current activity unknown.`);
-    expect(text(renderer)).toContain('Worker idle · Timer waiting');
-    expect(text(renderer)).toContain(hiddenLine);
-    expect(renderer.root.findAllByProps({ accessibilityLabel: 'Actions for orbi-demo' })).toHaveLength(0);
-    expect(renderer.root.findAllByProps({ testID: 'orbi-confirm-orbi-demo-1' })).toHaveLength(0);
-    expect(actionControls(renderer)).toHaveLength(0);
+    await press('Update');
+    expect(text(renderer)).toContain('Update stops workers, updates the engine and starts again.');
+    await press('Cancel');
+    await press('Slots: 2'); await press('Decrease slots');
+    expect(control(renderer, 'Decrease slots').props.disabled).toBe(true);
+    await press('Increase slots'); await press('Increase slots');
     expect(host.readControl).not.toHaveBeenCalled();
+    host.jobs.mockResolvedValue([{ ...running, action: 'slots', state: 'succeeded', status: 'applied', endedAt: stamp }]);
+    await press('Apply');
+    expect(host.readControl).toHaveBeenCalledWith({ deploymentId: 'demo', action: 'slots', slots: 3 });
+    expect(text(renderer)).toContain('Slots set to 3');
   });
-
-  it('hides the actions when a disconnect leaves the open details on Last seen data', async () => {
-    host.readCatalog.mockResolvedValue(catalog([controlled]));
-    host.readInventory.mockResolvedValue(hostA);
+  it('disables the controls without Kit and names the selected host', async () => {
+    host.hosts[0].label = 'BlueBlack';
+    host.readCatalog.mockResolvedValue(catalog([{ ...demo, helperInstalled: false }]));
+    const { renderer, press } = await render();
+    await press('Details for Example/project');
+    expect(text(renderer)).toContain("Kit's Orbi helper isn't installed on BlueBlack.");
+    for (const label of ['Stop', 'Update', 'Slots: 2']) expect(control(renderer, label).props.disabled).toBe(true);
+  });
+  it('drops confirmations and hides actions on stale evidence', async () => {
     const { renderer, press, switchTo } = await render();
-    await openActions(press);
-    expect(renderer.root.findAllByProps({ accessibilityLabel: 'Stop slot 1' })).toHaveLength(1);
-    host.hosts[0].status = 'offline';
-    await switchTo('host-a');
+    await press('Details for Example/project'); await press('Stop');
+    host.hosts[0].status = 'offline'; await switchTo('host-a');
     expect(text(renderer)).toContain(`Last seen ${localStamp}. Current activity unknown.`);
-    expect(text(renderer)).toContain(hiddenLine);
-    expect(renderer.root.findAllByProps({ accessibilityLabel: 'Actions for orbi-demo' })).toHaveLength(0);
-    expect(actionControls(renderer)).toHaveLength(0);
+    expect(renderer.root.findAllByProps({ accessibilityLabel: 'Stop' })).toHaveLength(0);
+    host.hosts[0].status = 'online'; await switchTo('host-a');
+    expect(renderer.root.findAllByProps({ accessibilityLabel: 'Confirm stop' })).toHaveLength(0);
     expect(host.readControl).not.toHaveBeenCalled();
-  });
-
-  it('drops an unsubmitted confirmation on Last seen data and restores the actions collapsed after a reread', async () => {
-    host.readCatalog.mockResolvedValue(catalog([controlled]));
-    host.readInventory.mockResolvedValue(hostA);
-    const { renderer, press } = await render();
-    await openActions(press);
-    await press('Start slot 1');
-    expect(renderer.root.findAllByProps({ testID: 'orbi-confirm-orbi-demo-1' })).toHaveLength(1);
-    host.readInventory.mockRejectedValue(new Error('failed'));
-    await refreshInventory();
-    expect(renderer.root.findAllByProps({ testID: 'orbi-confirm-orbi-demo-1' })).toHaveLength(0);
-    expect(host.readControl).not.toHaveBeenCalled();
-    // Current evidence returns: the disclosure is back, collapsed, and the
-    // confirmation that was open during the stale period is not restored. The read
-    // answers at the current time, so the retained 60 s age rule does not apply.
-    host.readInventory.mockImplementation(async () => inventory({ state: 'complete', observedAt: new Date().toISOString(), groups: hostA.groups }));
-    await refreshInventory();
-    expect(text(renderer)).not.toContain(hiddenLine);
-    expect(text(renderer)).not.toContain('Last seen');
-    expect(renderer.root.findByProps({ accessibilityLabel: 'Actions for orbi-demo' }).props.accessibilityState).toMatchObject({ expanded: false });
-    expect(renderer.root.findAllByProps({ testID: 'orbi-confirm-orbi-demo-1' })).toHaveLength(0);
-    await press('Actions for orbi-demo');
-    expect(renderer.root.findAllByProps({ testID: 'orbi-confirm-orbi-demo-1' })).toHaveLength(0);
-    expect(renderer.root.findByProps({ accessibilityLabel: 'Start slot 1' }).props.disabled).toBe(false);
-    expect(host.readControl).not.toHaveBeenCalled();
-  });
-
-  it('keeps an in-flight submit and its result visible when the evidence turns stale', async () => {
-    host.readCatalog.mockResolvedValue(catalog([controlled]));
-    host.readInventory.mockResolvedValue(hostA);
-    let finish!: (value: unknown) => void;
-    host.readControl.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
-    const { renderer, press } = await render();
-    await openActions(press);
-    await press('Start slot 1');
-    await press('Confirm start slot 1');
-    host.readInventory.mockRejectedValue(new Error('failed'));
-    await refreshInventory();
-    expect(text(renderer)).toContain(hiddenLine);
-    expect(text(renderer)).toContain('Submitting start · Slot 1…');
-    expect(renderer.root.findAllByProps({ accessibilityLabel: 'Actions for orbi-demo' })).toHaveLength(0);
-    await act(async () => finish(answer())); await settle();
-    // The real outcome is never lost, even though no new action may be offered.
-    expect(text(renderer)).toContain('Start succeeded · Slot 1 · Running');
-    expect(renderer.root.findAllByProps({ accessibilityLabel: 'Actions for orbi-demo' })).toHaveLength(0);
-    expect(host.readControl).toHaveBeenCalledTimes(1);
   });
 });
 const fiveSlots = (change?: 'idle' | 'failed') => family('orbi', 'unmatched', null,

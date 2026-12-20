@@ -10,7 +10,7 @@ examples are anonymized as `orbi-project-01` … `orbi-project-08`.
 
 `deployments.list({manualRefresh?: boolean})` discovers up to 32 deployments from the [host inventory](docs/operator-guide.md#host-service-inventory). For each runner family the daemon reads `systemctl --user show <unit> -p WorkingDirectory -p Environment` (lowest loaded service instance, otherwise `@1`). It parses named properties, not positional values. Absolute `ORBI_CONFIG` wins over `WorkingDirectory/orbi.toml`. Only a validated single-repository deployment can be read by ID. Environment, configuration paths and CLI locations stay on the daemon. Local `<deploy_home>/.orbi/bin/orbi --version` supplies the retention profile once per home per discovery; failure yields `orbi-unknown` without disabling reads. Startup and manual refresh bypass the one-minute discovery interval.
 
-The plugin allows exactly these [public contracts](https://github.com/orbi-build/orbi/blob/69e9cfe84fe52429e25ea5ddb1d02b4646dc4a09/docs/public-contracts.mdx#machine-readable-output). `N` is a positive safe integer. Other commands below are host reference, **not** plugin permissions.
+The monitoring reader allows exactly these [public contracts](https://github.com/orbi-build/orbi/blob/69e9cfe84fe52429e25ea5ddb1d02b4646dc4a09/docs/public-contracts.mdx#machine-readable-output). `N` is a positive safe integer. Other commands below are host reference, **not** plugin permissions.
 
 | Invocation | Document | When a reader may request it |
 |---|---|---|
@@ -22,7 +22,18 @@ Separately, `github.account({ manualRefresh?: boolean })` reads the host's `gh a
 
 Issues and Blockers use `issues.explain` for the selected issue. Configured repositories reads effective settings through the server runner. Each reader declares supported integer document versions, not an engine release. Require one JSON object and exit zero, except for config v1 policy diagnostics (exit 1 with `read_failed`, exit 3 with `invalid`). Any other nonzero exit (even with stdout), `*_failed`, timeout, output overflow, malformed response or unsupported version fails only that feature. Keep its last good observation stale with its timestamp. Never couple host systemd inventory to a command.
 
-Use the discovered deployment binary and configuration [described in setup](docs/operator-guide.md#setup). Share identical in-flight requests per deployment. A rate limit in a `*_failed ... reason=` line pauses all its commands for 60 seconds or until manual Refresh. Never send raw output, stderr, local paths or PIDs over RPC. Project documented fields only; path settings become set/unset. Monitoring writes no Orbi state, GitHub data, labels or files. Service controls are disabled.
+Use the discovered deployment binary and configuration [described in setup](docs/operator-guide.md#setup). Share identical in-flight requests per deployment. A rate limit in a `*_failed ... reason=` line pauses all its commands for 60 seconds or until manual Refresh. Never send raw output, stderr, local paths or PIDs over RPC. Project documented fields only; path settings become set/unset. Monitoring writes no Orbi state, GitHub data, labels or files.
+
+### Deployment jobs
+
+`deployments.list` includes configured `capacity` and `helperInstalled` for Service Details. `deployments.act({deploymentId, action})` accepts `start`, `stop`, `update`, or `slots` (only this last action requires `slots: 1..5`, integer). It returns `{jobId}` or `{refused}` (`busy`, `deployment_unavailable`, `helper_missing`, `disposed`). One job per deployment and two per host can run concurrently.
+
+The daemon resolves the ID through discovery and reads `plugins["kit@kit"][0].installPath` from `~/.claude/plugins/installed_plugins.json` before each job. It launches `python3 -B <installPath>/skills/orbi/scripts/orbi_control.py` without a shell in `repo_dir`, followed by exactly one of:
+
+- `start|stop|update --repo-dir <repo_dir> --config <config> --json`
+- `set <config> slots <N> --json`
+
+`jobs.list({deploymentId?})` returns newest first: `{id, deploymentId, action, state, status, reason, mutated, startedAt, endedAt}`. Times are ISO UTC; `endedAt` is null while `running`. Only exit 0 and matching JSON action/status yield `succeeded`: `started`/`already-running`, `stopped`, `updated`/`up_to_date`/`unchanged`, or `applied` for `set`. Otherwise `failed` carries a bounded error code and mutation flag from exit 1/2, `unknown_status`, `exit_<code>` or `timeout`. No helper text or paths cross RPC. Completion invalidates discovery and inventory. History is in memory only (50 jobs, 24 hours); see [operating limits](docs/operator-guide.md#deployment-jobs).
 
 ---
 
