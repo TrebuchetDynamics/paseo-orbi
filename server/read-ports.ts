@@ -109,11 +109,11 @@ export async function readBytes(root: string, path: string, signal?: AbortSignal
 // process group (helpers can inherit the output pipes), then reap the child.
 class ChildOperations {
   constructor(private readonly children: Map<ChildProcess, () => Promise<void>>) {}
-  async run(command: string, args: string[], timeoutMs: number, options: { labelWrite?: boolean; includeHttpError?: boolean; fixedLocale?: boolean; orbi?: Pick<ValidatedDeployment, 'deployHome'> & { configPath?: string } } = {}): Promise<string> {
+  async run(command: string, args: string[], timeoutMs: number, options: { githubWrite?: boolean; includeHttpError?: boolean; fixedLocale?: boolean; orbi?: Pick<ValidatedDeployment, 'deployHome'> & { configPath?: string } } = {}): Promise<string> {
     if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > (options.orbi ? 20000 : 10000)) throw new ReadError('unsafe_path');
     if (this.children.size >= 2) throw new ReadError('process_limit');
-    const { labelWrite } = options;
-    const env = labelWrite ? { ...process.env, GH_HOST: 'github.com' } : options.orbi ? { PATH: process.env.PATH, HOME: process.env.HOME, ORBI_CONFIG: options.orbi.configPath }
+    const { githubWrite } = options;
+    const env = githubWrite ? { ...process.env, GH_HOST: 'github.com' } : options.orbi ? { PATH: process.env.PATH, HOME: process.env.HOME, ORBI_CONFIG: options.orbi.configPath }
       : options.fixedLocale ? { ...process.env, LC_ALL: 'C', LANG: 'C', SYSTEMD_COLORS: '0' } : process.env;
     return new Promise((resolveResult, reject) => {
       const account = command === 'gh' && (args[1] === 'user' || args[1] === 'rate_limit');
@@ -145,8 +145,8 @@ class ChildOperations {
             if (account && code !== 0 && (code === 4 || /gh auth login|HTTP(?:\/[\d.]+)? 401\b/i.test(diagnosticText) || /^HTTP(?:\/[\d.]+)? 401\b/.test(text))) {
               reject(new GithubAccountError('auth_denied')); return;
             }
-            // Label writes use plain gh api (no --include); gh reports HTTP failures on stderr.
-            if (labelWrite && code !== 0) {
+            // GitHub writes use plain gh api (no --include); gh reports HTTP failures on stderr.
+            if (githubWrite && code !== 0) {
               const status = diagnosticText.match(/\bHTTP (403|429)\b/)?.[1];
               if (status) {
                 reject(new LabelError(status === '429' || /rate limit/i.test(diagnosticText) ? 'rate_limited' : 'forbidden'));
@@ -169,7 +169,7 @@ class ChildOperations {
         length += chunk.length;
         if (length > 1024 * 1024) stop('read_limit');
         else if (stdout && !failure) output.push(chunk);
-        else if ((options.orbi || account || labelWrite) && !failure) stderr.push(chunk);
+        else if ((options.orbi || account || githubWrite) && !failure) stderr.push(chunk);
       };
       child.stdout!.on('data', collect(true)); child.stderr!.on('data', collect(false));
     });
@@ -366,7 +366,15 @@ export class ReadPorts {
     const args = change === 'add'
       ? ['api', '--method', 'POST', endpoint, '-f', `labels[]=${label}`]
       : ['api', '--method', 'DELETE', `${endpoint}/${encodeURIComponent(label)}`];
-    await this.operations.run('gh', args, 10000, { labelWrite: true });
+    await this.operations.run('gh', args, 10000, { githubWrite: true });
+  }
+  async postAnswer(id: string, repo: string, issue: number, body: string) {
+    this.assertActive();
+    const deployment = this.repository.resolve(id);
+    if (deployment.repo !== repo || !Number.isSafeInteger(issue) || issue < 1) throw new ReadError('unsafe_path');
+    const endpoint = `repos/${deployment.repo}/issues/${issue}/comments`;
+    const args = ['api', '--method', 'POST', endpoint, '-f', `body=${body}`];
+    await this.operations.run('gh', args, 10000, { githubWrite: true });
   }
   async githubAccount(endpoint: 'user' | 'rate_limit'): Promise<string> {
     this.assertActive();

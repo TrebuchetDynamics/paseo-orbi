@@ -36,6 +36,20 @@ Use the discovered deployment binary and configuration [described in setup](docs
 
 The only label writes are `gh api --method POST repos/R/issues/N/labels -f 'labels[]=NAME'` and `gh api --method DELETE repos/R/issues/N/labels/ENCODED_NAME`. The result is `{ok:true}` or `{ok:false, reason}`. A changed precondition returns `stale` without writing. Other reasons are `forbidden` (403 without a rate limit), `rate_limited` (a write pauses GitHub requests for 60 seconds), and `failed`. If the second Retry write fails, the result is `{ok:false, reason:'failed', partial:'blocked_removed'}`. Tap **Queue for Orbi** to finish. The server invalidates cached reads and the screen requests the issue again after each action.
 
+### Stop answers
+
+`issues.answer({deploymentId, issue, questionId, action, value?, reason?})` answers the latest unanswered `orbi:question:v1` from `issues.get`. Confirm once in issue detail. For `accept`, send the exact option label, free text (up to 2,000 characters), or `true` for Yes. No and Decline require `decline` plus a nonblank `reason`, copied to both `value` and `reason`. Only a blocked issue permits `cancel` (`value: true`). This does not answer draft questions or change labels.
+
+The daemon resolves the repository and GitHub login, re-reads the issue and comments, then runs `gh api --method POST repos/R/issues/N/comments -f body=…` without a shell. The first line is JSON with `>` escaped as `\u003e`, followed by a blank line and the visible answer:
+
+```text
+<!-- orbi:answer:v1 {"q":"q1","action":"accept","value":"Use REST","by":"octo"} -->
+
+Answered from Paseo: Use REST
+```
+
+The daemon account must be a repository writer or the runner. `logged_out` means sign in on the host; `stale` means refresh before answering a changed or already answered stop. For `failed`, check the issue before retrying. On `{ok:true}` the screen refreshes the invalidated issue. `canCancel` reflects the blocked label. `answerPending` tracks the matching answer while the pre-answer stage label remains (in memory on this daemon). Orbi checks within about five minutes; there is no public receipt marker.
+
 ### Deployment jobs
 
 `deployments.list` includes configured `capacity` and `helperInstalled` for Service Details. `deployments.act({deploymentId, action})` accepts `start`, `stop`, `update`, or `slots` (only this last action requires `slots: 1..5`, integer). It returns `{jobId}` or `{refused}` (`busy`, `deployment_unavailable`, `helper_missing`, `disposed`). One job per deployment and two per host can run concurrently.

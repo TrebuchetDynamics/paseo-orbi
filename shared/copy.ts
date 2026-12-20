@@ -182,3 +182,10 @@ export function jobText(job: Job, slots?: number, now = Date.now()) {
     : `Couldn't ${verb}${description ? `: ${description}` : ` (${reason})`}.`;
   return message + (job.mutated ? ' Some changes may have been applied.' : '');
 }
+
+export const answerText = {
+  pending: 'Answered — Orbi acts on it at its next check (within about 5 minutes).',
+  stale: 'Question changed or already answered. Refresh the issue.',
+  logged_out: 'Sign in to GitHub with gh on the daemon host, then refresh the issue.',
+  failed: 'Could not verify the answer. Refresh the issue before trying again.',
+};

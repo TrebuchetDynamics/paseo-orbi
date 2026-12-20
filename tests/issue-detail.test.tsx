@@ -25,7 +25,7 @@ async function press(accessibilityLabel: string) {
 async function open(route: string, reports: object = {}, focus?: string, labels = ['ai-blocked'], actions: string[] = []) {
   vi.useFakeTimers();
   host.readCatalog.mockResolvedValue({ state: 'configured', entries: [{ id: 'demo', label: 'Demo', repo, status: 'available', problems: [] }], problems: [] });
-  host.readIssue.mockResolvedValue(available({ actions, issue: { number: 42, title: 'Restore builds', url, labels, ...classifyIssue('open', labels) },
+  host.readIssue.mockResolvedValue(available({ actions, canCancel: labels.includes('ai-blocked'), issue: { number: 42, title: 'Restore builds', url, labels, ...classifyIssue('open', labels) },
     reports: { ...selectReports(repo, 42, [], [], true), selectedRunId: runId, ...reports }, dependencies: { complete: true, records: [] }, mergeEvidence: 'unknown' }));
   host.readRun.mockImplementation(async ({ runId }) => available({ summary: { runId, observations: [], sessions: [{ sessionId: `session-${runId}`, kind: 'edit', at: now }], problems: [] },
     events: [{ at: now, event: 'run_start', runId, issue: 42 }], pr: { number: 15, checksState: runId === '11111111' ? 'failed' : 'pending', checks: [] } }));
@@ -108,4 +108,40 @@ it.each([
   expect(host.readIssue).toHaveBeenCalledTimes(2);
   expect(host.explain).toHaveBeenCalledTimes(2);
   expect(text()).toContain(message);
+});
+
+const stop = { id: 'q1', summary: 'Choose API', question: 'Which?', decision_class: 'authority', options: [] };
+it('confirms the consequence once and refreshes to the waiting message', async () => {
+  const question = report({ ...stop, kind: 'choice', options: [{ label: 'Use REST', description: 'HTTP', recommended: true, consequence: 'Changes API' }] });
+  await open('issues', { question });
+  await press('Use REST'); expect(text()).toContain('Changes API'); expect(host.answer).not.toHaveBeenCalled();
+  const detail = await host.readIssue.mock.results[0].value;
+  host.readIssue.mockResolvedValue({ ...detail, data: { ...detail.data, answerPending: true, reports: { ...detail.data.reports, answer: report({ q: 'q1' }) } } });
+  host.answer.mockResolvedValue({ ok: true }); await press('Confirm answer');
+  expect(host.answer).toHaveBeenCalledExactlyOnceWith({ deploymentId: 'demo', issue: 42, questionId: 'q1', action: 'accept', value: 'Use REST' });
+  expect(text()).toContain('Answered — Orbi acts on it at its next check (within about 5 minutes).');
+});
+it.each(['No', 'Decline…'])('%s requires a reason and cannot cancel a PR stage', async label => {
+  await open('issues', { question: report({ ...stop, kind: 'confirm' }) }, undefined, ['ai-pr-opened']);
+  expect(text()).not.toContain('Cancel delivery'); await press(label); await press('Send');
+  expect(text()).not.toContain('Confirm answer');
+  await act(async () => renderer.root.findByProps({ accessibilityLabel: 'Reason' }).props.onChangeText('needs tests'));
+  host.answer.mockResolvedValue({ ok: false, reason: 'stale' }); await press('Send'); await press('Confirm answer');
+  expect(host.answer).toHaveBeenCalledExactlyOnceWith({ deploymentId: 'demo', issue: 42, questionId: 'q1', action: 'decline', reason: 'needs tests' });
+  expect(text()).toContain('Question changed or already answered. Refresh the issue.');
+});
+it.each([
+  ['text', 'Send', 'accept', 'Use HTTP'], ['confirm', 'Yes', 'accept', true], ['text', 'Cancel delivery', 'cancel', true],
+] as const)('confirms %s via %s before submitting', async (kind, label, action, value) => {
+  await open('issues', { question: report({ ...stop, kind }) });
+  if (label === 'Send') {
+    const field = renderer.root.findByProps({ accessibilityLabel: 'Answer' });
+    expect(field.props.maxLength).toBe(2000);
+    await act(async () => field.props.onChangeText(value));
+  }
+  await press(label); await press('Back'); expect(host.answer).not.toHaveBeenCalled();
+  host.answer.mockResolvedValue({ ok: false, reason: 'logged_out' });
+  await press(label); await press('Confirm answer');
+  expect(host.answer).toHaveBeenCalledExactlyOnceWith({ deploymentId: 'demo', issue: 42, questionId: 'q1', action, value });
+  expect(text()).toContain('Sign in to GitHub');
 });

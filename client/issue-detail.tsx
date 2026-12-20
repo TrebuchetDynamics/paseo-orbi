@@ -1,14 +1,14 @@
 import { useRef, useState } from 'react';
 import { Text, View } from 'react-native';
 import { useRpc, type PluginClientContext, type PluginScreenProps } from '@getpaseo/plugin/client';
-import { issuesGet, issuesExplain, issuesRelabel, type RelabelAction, type Explanation, type IssueDetail as Detail } from '../shared/issues';
+import { issuesGet, issuesAnswer, type AnswerRequest, type StopQuestion, issuesExplain, issuesRelabel, type RelabelAction, type Explanation, type IssueDetail as Detail } from '../shared/issues';
 import { runsRead, type RunDetails } from '../shared/runs';
 import { ActionButton } from './action-button';
-import { relabelMessage, relabelText, explainReasonText, failureGuidance, attemptReasonText, questionClassText, stageText } from '../shared/copy';
+import { answerText, relabelMessage, relabelText, explainReasonText, failureGuidance, attemptReasonText, questionClassText, stageText } from '../shared/copy';
 import { waitGuidance } from '../shared/blockers';
 import { claimOf, ObservationView, sessionWriterGuidance, useObservationQuery, type Reach } from './observation';
 import { GitHubEvidenceLink } from './github-evidence-link';
-import { Disclosure, Section, StatusBadge } from './ui';
+import { LabeledInput, Disclosure, Section, StatusBadge } from './ui';
 import { formatLocalTime } from './time';
 
 type Props = Reach & { issue: number; runId?: string; deploymentLabel: string; deploymentId: string; repo: string;
@@ -39,25 +39,89 @@ function StatusSentence({ data, theme, deploymentId, openScreen }: Props & { dat
     : data.claim?.claimable ? 'Orbi can pick up this issue.' : 'Orbi cannot pick up this issue.'}</Text>;
 }
 
-function NeedsYou({ data, theme, repo }: Props & { data: Detail }) {
+type AnswerControls = Pick<Props, 'deploymentId' | 'issue' | 'theme'> & { enabled: boolean; refresh: () => Promise<unknown> };
+function AnswerForm({ deploymentId, issue, theme, enabled, refresh, q, canCancel }: AnswerControls & {
+  q: StopQuestion; canCancel: boolean;
+}) {
+  const answer = useRpc(issuesAnswer);
+  const [input, setInput] = useState('');
+  const [reason, setReason] = useState<string | null>(null);
+  const [draft, setDraft] = useState<Pick<AnswerRequest, 'action' | 'value' | 'reason'> | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<'stale' | 'logged_out' | 'failed' | null>(null);
+  const text = { color: theme.colors.foreground };
+  const button = (label: string, onPress: () => void, disabled = false) =>
+    <ActionButton theme={theme} label={label} accessibilityName={label} disabled={!enabled || busy || disabled} onPress={onPress} />;
+  async function submit() {
+    if (!draft || busy) return;
+    setBusy(true);
+    try {
+      const result = await answer({ deploymentId, issue, questionId: q.id, ...draft });
+      if (result.ok) await refresh();
+      else setError(result.reason);
+    } catch { setError('failed'); }
+    setBusy(false);
+    setDraft(null);
+  }
+  if (error === 'stale') return <Text accessibilityLiveRegion="polite" style={text}>{answerText[error]}</Text>;
+  const back = button('Back', () => { setDraft(null); setReason(null); });
+  if (draft) {
+    const option = q.options.find(o => o.label === draft.value);
+    const label = draft.action === 'cancel' ? 'Cancel delivery' : draft.reason ? `Decline: ${draft.reason}` : draft.value === true ? 'Yes' : draft.value;
+    return <>
+      <Text style={text}>Post this answer? {label}</Text>
+      {option?.consequence && <Text style={text}>Consequence: {option.consequence}</Text>}
+      <ActionButton theme={theme} label="Confirm answer" accessibilityName="Confirm answer" variant={draft.action === 'cancel' ? 'danger' : 'primary'}
+        busy={busy} disabled={!enabled} onPress={() => void submit()} />
+      {back}
+    </>;
+  }
+  return <>
+    {!!error && <Text accessibilityLiveRegion="polite" style={text}>{answerText[error]}</Text>}
+    {reason !== null ? <>
+      <LabeledInput theme={theme} label="Reason" value={reason} onChangeText={setReason} maxLength={2000} multiline />
+      {button('Send', () => setDraft({ action: 'decline', reason: reason.trim() }), !reason.trim())}
+      {back}
+    </> : <>
+      {q.options.map(option => <ActionButton key={option.label} theme={theme} accessibilityName={option.label} disabled={!enabled}
+        onPress={() => setDraft({ action: 'accept', value: option.label })}>
+        <View style={{ flexShrink: 1, paddingVertical: 6 }}>
+          <Text style={{ ...text, fontWeight: '600' }}>{option.label}{option.recommended ? ' · Recommended' : ''}</Text>
+          <Text style={text}>{option.description}</Text>
+          {option.consequence && <Text style={text}>Consequence: {option.consequence}</Text>}
+        </View>
+      </ActionButton>)}
+      {q.kind === 'text' && <>
+        <LabeledInput theme={theme} label="Answer" value={input} onChangeText={setInput} maxLength={2000} multiline />
+        {button('Send', () => setDraft({ action: 'accept', value: input.trim() }), !input.trim())}
+      </>}
+      {q.kind === 'confirm' && <>
+        {button('Yes', () => setDraft({ action: 'accept', value: true }))}
+        {button('No', () => setReason(''))}
+      </>}
+      {button('Decline…', () => setReason(''))}
+      {canCancel && button('Cancel delivery', () => setDraft({ action: 'cancel', value: true }))}
+    </>}
+  </>;
+}
+
+function NeedsYou({ data, theme, repo, hostId, ...controls }: Props & AnswerControls & { data: Detail }) {
   const { state } = data.issue;
   if (!data.reports.complete || state === 'Closed' || state === 'Merged') return null;
   const { question, questionUrl, answer, failure, baseCi } = data.reports;
   const text = { color: theme.colors.foreground };
   const heading = <Text accessibilityRole="header" style={{ ...text, fontWeight: '600' }}>Needs you</Text>;
   if (question.status === 'available') {
-    if (answer.status === 'available') return null;
     const q = question.data;
+    if (answer.status === 'available') return data.answerPending && answer.data.q === q.id
+      ? <Text accessibilityLiveRegion="polite" style={text}>{answerText.pending}</Text> : null;
     return <View style={{ gap: 6 }}>
       {heading}
       <Text style={text}>{q.decision_class === 'authority' ? 'Needs your decision' : questionClassText(q.decision_class)}</Text>
       <Text style={text}>{q.summary}</Text>
       {q.question !== q.summary && <Text style={text}>{q.question}</Text>}
-      {q.options.map(option => <View key={option.label}>
-        <Text style={{ ...text, fontWeight: '600' }}>{option.label}{option.recommended ? ' · Recommended' : ''}</Text>
-        <Text style={text}>{option.description}</Text>
-        {option.consequence && <Text style={text}>Consequence: {option.consequence}</Text>}
-      </View>)}
+      {answer.status === 'missing' && <AnswerForm key={`${hostId}:${controls.deploymentId}:${repo}:${controls.issue}:${q.id}:${data.canCancel}`}
+        {...controls} theme={theme} q={q} canCancel={data.canCancel} />}
       <GitHubEvidenceLink repo={repo} kind="issues" number={data.issue.number} url={data.issue.url} questionUrl={questionUrl} label="Answer on GitHub" theme={theme} />
     </View>;
   }
@@ -168,7 +232,7 @@ export function IssueDetail(props: Props) {
     <ObservationView {...props} {...explanation}>{value => <StatusSentence {...props} data={value} />}</ObservationView>
     <IssueActions key={`${props.hostId}:${deploymentId}:${repo}:${issue}`} {...props} actions={data?.actions ?? []} enabled={detail.canRefresh && !explanation.refreshing}
       refresh={() => Promise.all([detail.refresh(), explanation.refresh()])} />
-    {data && <NeedsYou {...props} data={data} />}
+    {data && <NeedsYou {...props} data={data} enabled={detail.canRefresh} refresh={detail.refresh} />}
     {heading('Progress')}
     <Text style={text}>{progress ? stageText(progress.step) : 'Progress unavailable'}</Text>
     {progress?.activity && <Text style={text}>Last activity: {progress.activity.kind} · {progress.activity.at ? formatLocalTime(progress.activity.at) : 'time unknown'}</Text>}
