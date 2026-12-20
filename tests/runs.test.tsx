@@ -677,7 +677,7 @@ it('runs_catalog_loading_invalid_rejected_and_unavailable_are_never_mislabeled_u
   expect(host.listeners.size).toBe(0); expect(vi.getTimerCount()).toBe(0);
 });
 
-it('configured_runs_keeps_a_usable_selector_and_a_valid_deployment_link', async () => {
+it('configured_runs_uses_the_only_available_repository_with_or_without_a_link', async () => {
   vi.useFakeTimers();
   host.hosts = [{ serverId: 'host-a', label: 'Host A', status: 'online' }];
   host.readCatalog.mockReset().mockResolvedValue({ state: 'configured', entries: [
@@ -700,14 +700,10 @@ it('configured_runs_keeps_a_usable_selector_and_a_valid_deployment_link', async 
   cleanups.push(async () => { if (renderer) { await act(async () => renderer.unmount()); client.clear(); } });
   const text = () => renderer.root.findAllByType('Text' as any).map(node => node.children.join('')).join('\n');
   await mount({});
-  // Available repositories but no selection: the selector stays usable and only
-  // an available entry can be selected.
-  expect(text()).toContain('Runs — select a repository to browse');
-  expect(renderer.root.findAll(node => node.props.accessibilityLabel === 'Select Demo')).toHaveLength(1);
-  expect(renderer.root.findAll(node => node.props.accessibilityLabel === 'Select Rejected')).toHaveLength(0);
-  expect(host.readRuns).not.toHaveBeenCalled();
-  await act(async () => { renderer.root.findAll(node => node.props.accessibilityLabel === 'Select Demo')[0].props.onPress(); });
-  expect(openScreen).toHaveBeenCalledWith({ screenId: 'runs', params: { deploymentId: 'demo' } });
+  expect(text()).not.toContain('select a repository to browse');
+  expect(renderer.root.findAll(node => node.props.accessibilityLabel?.startsWith('Select '))).toHaveLength(0);
+  expect(host.readRuns).toHaveBeenCalledWith({ deploymentId: 'demo' });
+  host.readRuns.mockClear();
   // A valid deployment deep link still opens the runs read for that repository.
   await mount({ deploymentId: 'demo' });
   expect(text()).toContain('Observed active issue scope');

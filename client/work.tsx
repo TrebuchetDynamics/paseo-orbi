@@ -84,19 +84,13 @@ function serviceHealthSummary(observation: Observation<ServiceInventory> | undef
 export function Work(props: PluginScreenProps & {
   openScreen: PluginClientContext['openScreen'];
   catalog: DeploymentCatalog | null;
+  selected: DeploymentCatalog['entries'][number] | null;
   catalogEvidence: CatalogEvidence;
   connected: boolean; foreground: boolean;
   query: ReturnType<typeof useHostServicesQuery>;
 }) {
   const text = { color: props.theme.colors.foreground };
-  const available = (props.catalog?.entries ?? []).filter(entry => entry.status === 'available');
-  // Selection is local to this host+catalog mount (Shell keys Work by both) and
-  // only ever names a currently available, authorized entry.
-  const [chosen, setChosen] = useState<string | null>(null);
-  const requested = props.params.deploymentId;
-  const selected = available.find(entry => entry.id === chosen)
-    ?? available.find(entry => entry.id === requested)
-    ?? available[0] ?? null;
+  const { selected } = props;
   const [browseState, setBrowseState] = useState<IssueBrowseState>('open');
   const [label, setLabel] = useState<string | null>(null);
   const read = useRpc(issuesList);
@@ -135,10 +129,6 @@ export function Work(props: PluginScreenProps & {
   const empty = page !== null && page.records.length === 0 && state === 'available';
   return <View testID="orbi-work" style={{ gap: 8 }}>
     {selected !== null && <Text testID="orbi-work-repository" style={text}>{`Repository: ${selected.label} (${selected.repo})`}</Text>}
-    {available.length > 1 && <View testID="orbi-work-repositories" style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-      {available.map(entry => <ActionButton key={entry.id} label={`${entry.label} (${entry.repo})`} accessibilityName={`Work repository ${entry.label}`}
-        selected={entry.id === selected?.id} theme={props.theme} onPress={() => setChosen(entry.id)} />)}
-    </View>}
     {/* The health summary is readable text; the separate View services action is
         the only navigation to this host's Services list. */}
     <View testID="orbi-work-services" style={{ gap: 8 }}>

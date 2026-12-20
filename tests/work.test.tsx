@@ -85,7 +85,7 @@ async function render(params: PluginScreenProps['params'] = {}, theme?: PluginSc
 const text = (renderer: ReactTestRenderer) => renderer.root.findAllByType('Text' as any).map(node => node.children.join('')).join('\n');
 const rowText = (row: ReactTestInstance) => row.findAllByType('Text' as any).map(node => node.children.join('')).join('\n');
 const row = (renderer: ReactTestRenderer, number: number) => renderer.root.findByProps({ testID: `orbi-work-issue-${number}` });
-const navLabels = ['Open Work', 'Open Services', 'Open Runs'];
+const navLabels = ['Open Home', 'Open Issues', 'Open Services'];
 const contrast = (left: string, right: string) => {
   const [high, low] = [labelLuminance(left), labelLuminance(right)].sort((a, b) => b - a);
   return (high + 0.05) / (low + 0.05);
@@ -101,9 +101,9 @@ describe('Work first screen', () => {
     host.readInventory.mockResolvedValue(hostA);
     const { renderer, openScreen } = await render();
     const page = text(renderer);
-    // Persistent Work / Services / Runs navigation is the first surface, then the
+    // Persistent Home / Issues / Services navigation is the first surface, then the
     // configured repository's real issue rows; no service accordion, no Fleet title.
-    expect(page.startsWith('Work\nServices\nRuns')).toBe(true);
+    expect(page.startsWith('Home\nIssues\nServices')).toBe(true);
     // The persistent navigation already names the Work surface: no duplicate
     // inner Work · host title is rendered.
     expect(page).not.toContain('Work · Host A');
@@ -252,7 +252,7 @@ describe('Work first screen', () => {
     expect(text(renderer)).toContain('Rejected (Other/repo): invalid_config');
     // Only one available repository, so no selector is needed.
     expect(renderer.root.findAll(node => typeof node.props.accessibilityLabel === 'string'
-      && node.props.accessibilityLabel.startsWith('Work repository '))).toHaveLength(0);
+      && node.props.accessibilityLabel.startsWith('Select '))).toHaveLength(0);
   });
 
   it('names unavailable GitHub reads with a concrete repair and never claims an empty list', async () => {
@@ -351,13 +351,28 @@ describe('Work first screen', () => {
     expect(client.getQueryData(['paseo-orbi', 'host-a', 'demo', `issues.list:${repo}:open:ai-ready:1`])).toBeUndefined();
   });
 
+  it('carries the Home repository through Issues and Services', async () => {
+    host.readCatalog.mockResolvedValue(catalog([demo, second]));
+    const { renderer, press, switchTo, openScreen } = await render();
+    for (const [label, route] of [['Select Second', 'fleet'], ['Open Issues', 'issues'], ['Open Services', 'services'], ['Open Home', 'fleet']]) {
+      await press(label);
+      const target = openScreen.mock.lastCall![0];
+      expect(target).toMatchObject({ screenId: route, params: { deploymentId: 'second' } });
+      await switchTo('host-a', target.screenId, target.params);
+      expect(renderer.root.findByProps({ accessibilityLabel: 'Select Second' }).props.accessibilityState.selected).toBe(true);
+      if (route === 'issues') expect(text(renderer)).toContain('Issues · Second (Other/repository)');
+    }
+  });
+
   it('keeps host identity authoritative for rows, repository choice and a late previous-host response', async () => {
     host.readCatalog.mockResolvedValue(catalog([demo, second]));
     host.readInventory.mockResolvedValue(hostA);
     host.readIssues.mockImplementation(async input => pageAt([issue(42, { title: input.deploymentId === 'second' ? 'SECOND_REPOSITORY_TITLE' : 'HOST_A_TITLE' })]));
-    const { renderer, press, switchTo } = await render();
+    const { renderer, press, switchTo, openScreen } = await render();
     expect(host.readIssues).toHaveBeenLastCalledWith({ deploymentId: 'demo', page: 1, state: 'open' });
-    await press('Work repository Second');
+    await press('Select Second');
+    expect(openScreen).toHaveBeenLastCalledWith({ screenId: 'fleet', params: { deploymentId: 'second' } });
+    await switchTo('host-a', 'fleet', openScreen.mock.lastCall![0].params);
     expect(host.readIssues).toHaveBeenLastCalledWith({ deploymentId: 'second', page: 1, state: 'open' });
     expect(text(renderer)).toContain('SECOND_REPOSITORY_TITLE');
     let finishLate!: (value: unknown) => void;
@@ -470,9 +485,9 @@ describe('Work first screen', () => {
     expect(text(renderer)).toContain(`Repository: ${longLabel} (${longRepo})`);
     expect(text(renderer)).toContain('x'.repeat(400));
     expect(renderer.root.findByProps({ testID: 'orbi-work-issues-heading' }).props.accessibilityRole).toBe('header');
-    const repositories = renderer.root.findByProps({ testID: 'orbi-work-repositories' });
+    const repositories = renderer.root.findByProps({ testID: 'orbi-repositories' });
     expect(repositories.props.style).toMatchObject({ flexDirection: 'row', flexWrap: 'wrap' });
-    for (const control of work.findAll(node => node.type === ('Pressable' as any))) {
+    for (const control of [work, repositories].flatMap(section => section.findAll(node => node.type === ('Pressable' as any)))) {
       const style = typeof control.props.style === 'function' ? control.props.style({ pressed: false }) : control.props.style;
       expect(style).toMatchObject({ minHeight: 44 });
     }
@@ -513,9 +528,9 @@ describe('Work first screen', () => {
     expect(controlStyle('Browse closed issues')).toMatchObject({ backgroundColor: colors.surface1, borderColor: colors.border });
     expect(control('All labels').props.accessibilityState.selected).toBe(true);
     expect(control('Filter by label ai-ready').props.accessibilityState.selected).toBe(false);
-    expect(control('Work repository Demo').props.accessibilityState.selected).toBe(true);
-    expect(controlStyle('Work repository Demo')).toMatchObject({ backgroundColor: colors.surface2, borderColor: colors.accent });
-    expect(control('Work repository Second').props.accessibilityState.selected).toBe(false);
+    expect(control('Select Demo').props.accessibilityState.selected).toBe(true);
+    expect(controlStyle('Select Demo')).toMatchObject({ backgroundColor: colors.surface2, borderColor: colors.accent });
+    expect(control('Select Second').props.accessibilityState.selected).toBe(false);
     // Only the separate View services action is a button; the health summary is text.
     expect(control('View services').props.accessibilityRole).toBe('button');
     expect(controlStyle('View services')).toMatchObject({ minHeight: 44, backgroundColor: colors.surface1 });
@@ -523,8 +538,8 @@ describe('Work first screen', () => {
     expect(health.props.accessibilityRole).toBeUndefined();
     expect(health.findAll(node => node.type === ('Pressable' as any))).toHaveLength(0);
     for (const tab of navLabels) expect(control(tab).props.accessibilityRole).toBe('button');
-    expect(control('Open Work').props.accessibilityState).toMatchObject({ selected: true });
-    expect(controlStyle('Open Work')).toMatchObject({ minHeight: 44, backgroundColor: colors.surface2, borderColor: colors.accent });
+    expect(control('Open Home').props.accessibilityState).toMatchObject({ selected: true });
+    expect(controlStyle('Open Home')).toMatchObject({ minHeight: 44, backgroundColor: colors.surface2, borderColor: colors.accent });
     expect(control('Open Services').props.accessibilityState).toMatchObject({ selected: false });
     expect(controlStyle('Open Services')).toMatchObject({ backgroundColor: colors.surface1, borderColor: colors.border });
     // GitHub labels keep their literal fill and are not buttons.
@@ -588,9 +603,9 @@ describe('Work first screen', () => {
     const colors = props().theme.colors;
     const control = (name: string) => renderer.root.findByProps({ accessibilityLabel: name });
     const controlStyle = (name: string) => control(name).props.style({ pressed: false });
-    expect(control('Open Work').props.accessibilityRole).toBe('button');
-    expect(control('Open Work').props.accessibilityState).toMatchObject({ selected: true });
-    expect(controlStyle('Open Work')).toMatchObject({ minHeight: 44, minWidth: 44, backgroundColor: colors.surface2, borderColor: colors.accent });
+    expect(control('Open Home').props.accessibilityRole).toBe('button');
+    expect(control('Open Home').props.accessibilityState).toMatchObject({ selected: true });
+    expect(controlStyle('Open Home')).toMatchObject({ minHeight: 44, minWidth: 44, backgroundColor: colors.surface2, borderColor: colors.accent });
     expect(control('Open Services').props.accessibilityState).toMatchObject({ selected: false });
     expect(controlStyle('Open Services')).toMatchObject({ minHeight: 44, backgroundColor: colors.surface1, borderColor: colors.border });
     await press('Configured repositories');

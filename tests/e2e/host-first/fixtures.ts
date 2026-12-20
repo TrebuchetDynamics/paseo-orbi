@@ -14,23 +14,23 @@ export async function pressEnter(page: Page, role: 'button' | 'link', name: stri
 }
 
 // The single Orbi sidebar entry opens the default route: a configured host lands
-// on Work, a confirmed unconfigured host lands on Services.
+// on Home, a confirmed unconfigured host lands on Services.
 export async function openPlugin(page: Page, host: LeaseHost) {
   await page.goto(host.url);
   await menu(page);
   await pressEnter(page, 'button', 'Orbi');
-  await expect(page.getByTestId('plugin-surface-title')).toHaveText(/^(Work|Services)$/);
+  await expect(page.getByTestId('plugin-surface-title')).toHaveText(/^(Home|Services)$/);
 }
 
-// Persistent Work / Services / Runs navigation, keyboard-only activation.
-export async function openNav(page: Page, route: 'Work' | 'Services' | 'Runs') {
+// Persistent Home / Issues / Services navigation, keyboard-only activation.
+export async function openNav(page: Page, route: 'Home' | 'Issues' | 'Services') {
   await pressEnter(page, 'button', `Open ${route}`);
   await expect(page.getByTestId('plugin-surface-title')).toHaveText(route);
 }
 
 export async function openWork(page: Page, host: LeaseHost) {
   await openPlugin(page, host);
-  await openNav(page, 'Work');
+  await openNav(page, 'Home');
   await expect(page.getByTestId('orbi-work')).toBeVisible();
 }
 

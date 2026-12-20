@@ -339,7 +339,7 @@ describe('package_and_registration', () => {
     const cleanup = contributeClient({ addScreen: (s: PluginScreenContribution) => { screens.push(s); return remove; }, addSidebarHeaderItem: (s: PluginSidebarItemContribution) => { sidebar.push(s); return remove; }, openScreen } as unknown as PluginClientContext);
     // The stable ids plus the host-scoped Services screen.
     expect(screens.map(s => s.id)).toEqual(['fleet', 'services', 'issues', 'runs', 'blockers']);
-    expect(screens.map(s => s.title)).toEqual(['Work', 'Services', 'Issues', 'Runs', 'Blockers']);
+    expect(screens.map(s => s.title)).toEqual(['Home', 'Services', 'Issues', 'Runs', 'Blockers']);
     const client = queryClient();
     for (const screen of screens) {
       const renderer = await render(client, React.createElement(screen.Component, { ...props, params: { deploymentId: 'demo' } }));
@@ -353,7 +353,7 @@ describe('package_and_registration', () => {
       if (screen.id === 'fleet') {
         // Work first: persistent navigation, then real issue rows; no embedded
         // service inventory or technical-details disclosure.
-        expect(screenText()).toMatch(/^Work\nServices\nRuns\n/);
+        expect(screenText()).toMatch(/^Home\nIssues\nServices\n/);
         // The persistent navigation names the surface; no duplicate inner title.
         expect(screenText()).not.toContain('Work · Host A');
         expect(screenText()).toContain('Repository: Demo (Example/project)');
@@ -381,18 +381,18 @@ describe('package_and_registration', () => {
       const navigation = renderer.root.findByProps({ testID: 'orbi-navigation' });
       expect(navigation.props.style).toMatchObject({ flexDirection: 'row', flexWrap: 'wrap' });
       const tabs = navigation.findAllByType('Pressable' as any);
-      // Persistent Work / Services / Runs navigation; Issues and Blockers keep
+      // Persistent Home / Issues / Services navigation; Runs and Blockers keep
       // their ids and links without a tab of their own.
-      expect(tabs.map(tab => tab.props.accessibilityLabel)).toEqual(['Open Work', 'Open Services', 'Open Runs']);
-      const selected = screen.id === 'fleet' ? 'Open Work' : screen.id === 'services' ? 'Open Services' : screen.id === 'runs' ? 'Open Runs' : null;
+      expect(tabs.map(tab => tab.props.accessibilityLabel)).toEqual(['Open Home', 'Open Issues', 'Open Services']);
+      const selected = screen.id === 'fleet' ? 'Open Home' : screen.id === 'services' ? 'Open Services' : screen.id === 'issues' ? 'Open Issues' : null;
       for (const tab of tabs) {
         expect(tab.props.accessibilityRole).toBe('button'); // RN web supplies Enter/Space activation for onPress.
         expect(tab.props.accessibilityState).toMatchObject({ selected: tab.props.accessibilityLabel === selected });
       }
       const targets = [
         { screenId: 'fleet', params: { deploymentId: 'demo', surface: 'work' } },
+        { screenId: 'issues', params: { deploymentId: 'demo' } },
         { screenId: 'services', params: { deploymentId: 'demo' } },
-        { screenId: 'runs', params: { deploymentId: 'demo' } },
       ];
       for (const [index, tab] of tabs.entries()) {
         await act(async () => tab.props.onPress());
@@ -412,7 +412,7 @@ describe('package_and_registration', () => {
         expect(screenText()).toContain('Selected host is offline. No other host will be used.');
         expect(screenText()).not.toContain('Selected host:');
       }
-      await act(async () => renderer.root.findByProps({ accessibilityLabel: 'Open Work' }).props.onPress());
+      await act(async () => renderer.root.findByProps({ accessibilityLabel: 'Open Home' }).props.onPress());
       expect(openScreen).toHaveBeenLastCalledWith({ screenId: 'fleet', params: { surface: 'work' } });
     }
     const renderer = await render(client, React.createElement(sidebar[0].Component, { ...props, currentScreen: null, openScreen, openPopover: vi.fn() }));
@@ -420,8 +420,10 @@ describe('package_and_registration', () => {
     expect(rows).toHaveLength(1); expect(rows[0].props.label).toBe('Orbi');
     rows[0].props.onPress(); expect(openScreen).toHaveBeenCalledWith({ screenId: 'fleet' });
     for (const screen of screens) {
-      await act(async () => renderer.update(tree(client, React.createElement(sidebar[0].Component, { ...props, currentScreen: { screenId: screen.id, params: {} }, openScreen, openPopover: vi.fn() }))));
+      await act(async () => renderer.update(tree(client, React.createElement(sidebar[0].Component, { ...props, currentScreen: { screenId: screen.id, params: { deploymentId: 'demo' } }, openScreen, openPopover: vi.fn() }))));
       expect(renderer.root.findByType('SidebarRow' as any).props.active).toBe(true);
+      renderer.root.findByType('SidebarRow' as any).props.onPress();
+      expect(openScreen).toHaveBeenLastCalledWith({ screenId: 'fleet', params: { deploymentId: 'demo' } });
     }
     cleanup(); expect(remove).toHaveBeenCalledTimes(6);
   });
@@ -444,7 +446,7 @@ describe('package_and_registration', () => {
       const renderer = await render(client, React.createElement(screen.Component, { ...props, params: { deploymentId: 'demo' } }));
       const json = () => JSON.stringify(renderer.toJSON());
       expect(renderer.root.findAllByProps({ testID: 'orbi-catalog' })).toHaveLength(1);
-      // The Work / Services / Runs navigation is persistent in every catalog state.
+      // The Home / Issues / Services navigation is persistent in every catalog state.
       expect(renderer.root.findAllByProps({ testID: 'orbi-navigation' })).toHaveLength(1);
       expect(renderer.root.findAllByProps({ accessibilityLabel: 'Orbi setup' })).toHaveLength(setupLabel(catalog) ? 1 : 0);
       if (setupLabel(catalog)) {
