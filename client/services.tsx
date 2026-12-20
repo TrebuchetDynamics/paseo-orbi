@@ -6,7 +6,7 @@ import type { DeploymentCatalog, Observation } from '../shared/common';
 import { servicesInventory, type InventoryGroup, type ServiceInventory } from '../shared/services';
 import { ServiceDetails } from './service-details';
 import { Section, StatusBadge } from './ui';
-import { isFailed, serviceHealth } from './copy';
+import { serviceHealth } from './copy';
 import { claimOf, readingEvidence, statusWord, useObservationQuery } from './observation';
 import { ActionButton } from './action-button';
 import { authorizedEntry, displayNames, type CatalogEvidence } from './repository-catalog';
@@ -39,18 +39,6 @@ export function useHostServicesQuery(options: { hostId: string; connected: boole
       };
     },
   });
-}
-
-// One compact attention summary for the Work surface, computed from the same
-// evidence the detailed rows use. A denied, off or failed check publishes no
-// count at all; a partial check counts only observed groups.
-export function serviceAttention(inventory: ServiceInventory | null | undefined) {
-  if (!inventory || !readingEvidence(inventory.state)) return null;
-  return {
-    failed: inventory.groups.filter(group => group.units.some(isFailed)).length,
-    total: inventory.groups.length,
-    partial: inventory.state === 'partial',
-  };
 }
 
 // Configured deployments that this host check actually observed through a

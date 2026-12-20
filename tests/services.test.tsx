@@ -963,43 +963,25 @@ describe('host states and authority', () => {
     expect(host.readFleet).not.toHaveBeenCalled();
   });
 
-  it('mounts rich repositories only on expansion from Work, stops collapsed polling and resets on host switch', async () => {
-    const { renderer, press, switchTo } = await render({}, 'fleet');
-    const disclosure = () => renderer.root.findByProps({ accessibilityLabel: 'Configured repositories' });
-    expect(disclosure().props).toMatchObject({ accessibilityRole: 'button', accessibilityState: { expanded: false } });
-    expect(disclosure().props.style({ pressed: false })).toMatchObject({ minHeight: 44 });
-    expect(host.readFleet).not.toHaveBeenCalled();
-    await press('Configured repositories');
-    expect(disclosure().props.accessibilityState.expanded).toBe(true);
-    expect(host.readFleet.mock.calls.map(([input]) => input.deploymentId)).toEqual(['demo']);
-    await press('Configured repositories');
-    const calls = host.readFleet.mock.calls.length;
-    await act(async () => { await vi.advanceTimersByTimeAsync(61000); }); await settle();
-    expect(host.readFleet).toHaveBeenCalledTimes(calls);
-    await press('Configured repositories');
-    host.hosts.push({ serverId: 'host-b', label: 'Host B', status: 'online' });
-    await switchTo('host-b', 'fleet');
-    expect(disclosure().props.accessibilityState.expanded).toBe(false);
-    await switchTo('host-a', 'fleet');
-    expect(disclosure().props.accessibilityState.expanded).toBe(false);
-  });
-
-  it('lists unobserved configured deployments, loads only one detail and preserves selected navigation', async () => {
+  it('polls status only on Home and scopes the scheduler to the selected repository', async () => {
     host.readCatalog.mockResolvedValue(catalog([demo, second]));
-    host.readInventory.mockResolvedValue(inventory({ state: 'complete', groups: [family('orbi-second', 'matched', 'second', [unit('orbi-second@1.service', 'service', 'active', 'running')])] }));
-    const { renderer, press, openScreen } = await render({ deploymentId: 'demo' }, 'fleet');
-    // An explicit deployment deep link opens the configured-repository detail.
-    expect(renderer.root.findByProps({ accessibilityLabel: 'Configured repositories' }).props.accessibilityState.expanded).toBe(true);
-    expect(text(renderer)).toContain('Not observed in this host service check');
-    expect(text(renderer)).toContain('Observed in this host service check');
+    host.readInventory.mockResolvedValue(inventory({ state: 'complete', groups: [
+      family('orbi-demo', 'matched', 'demo', [unit('orbi-demo@1.timer', 'timer', 'active', 'waiting')]),
+      family('orbi-second', 'matched', 'second', [unit('orbi-second@1.timer', 'timer', 'failed', 'failed')]),
+    ] }));
+    const { renderer, press, openScreen, switchTo } = await render({}, 'fleet');
+    expect(text(renderer)).toContain('Scheduler: Timer waiting');
+    expect(text(renderer)).not.toContain('Timer failed');
     expect(host.readFleet.mock.calls.map(([input]) => input.deploymentId)).toEqual(['demo']);
-    await press('Show details for Second');
-    expect(host.readFleet.mock.calls.map(([input]) => input.deploymentId)).toEqual(['demo', 'second']);
+    await press('Select Second');
+    expect(openScreen).toHaveBeenCalledWith({ screenId: 'fleet', params: { deploymentId: 'second' } });
+    await switchTo('host-a', 'fleet', { deploymentId: 'second' });
+    expect(text(renderer)).toContain('Scheduler: Timer failed');
     await press('Open Issues');
-    expect(openScreen).toHaveBeenCalledWith({ screenId: 'issues', params: { deploymentId: 'demo' } });
-    expect(renderer.root.findByProps({ accessibilityLabel: 'Configured repositories' }).props.accessibilityState.expanded).toBe(true);
-    await press('Configured repositories');
-    expect(renderer.root.findByProps({ accessibilityLabel: 'Configured repositories' }).props.accessibilityState.expanded).toBe(false);
+    expect(openScreen).toHaveBeenCalledWith({ screenId: 'issues', params: { deploymentId: 'second' } });
+    await switchTo('host-a', 'services');
+    await act(async () => { await vi.advanceTimersByTimeAsync(61000); }); await settle();
+    for (const read of [host.readFleet, host.readRuns]) expect(read.mock.calls.map(([input]) => input.deploymentId)).toEqual(['demo', 'second']);
   });
 });
 

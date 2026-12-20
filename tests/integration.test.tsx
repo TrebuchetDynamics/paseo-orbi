@@ -105,7 +105,7 @@ it('four_views_read_only_journey', async () => {
     });
   } } as PluginServerContext);
   cleanups.push(stopServer);
-  for (const [name, mock] of Object.entries({ 'deployments.list': host.readCatalog, 'services.inventory': host.readInventory, 'fleet.read': host.readFleet, 'issues.list': host.readIssues, 'issues.get': host.readIssue, 'runs.list': host.readRuns, 'runs.read': host.readRun, 'blockers.list': host.readBlockers, 'blockers.read': host.readBlocker, 'workspace.shortcut': host.readShortcut })) {
+  for (const [name, mock] of Object.entries({ 'deployments.list': host.readCatalog, 'services.inventory': host.readInventory, 'fleet.read': host.readFleet, 'attention.list': host.readAttention, 'deployments.config': host.readConfig, 'issues.list': host.readIssues, 'issues.get': host.readIssue, 'runs.list': host.readRuns, 'runs.read': host.readRun, 'blockers.list': host.readBlockers, 'blockers.read': host.readBlocker, 'workspace.shortcut': host.readShortcut })) {
     mock.mockReset().mockImplementation(input => handlers.get(name)!(input));
   }
   const screens = new Map<string, React.ComponentType<PluginScreenProps>>();
@@ -136,35 +136,20 @@ it('four_views_read_only_journey', async () => {
   const press = async (label: string) => { await act(async () => renderer.root.findByProps({ accessibilityLabel: label }).props.onPress()); await settle(); };
   await settle();
   expect(cli).toHaveBeenCalledWith('demo', { kind: 'status' }, [1]);
-  expect(text()).toContain('Configured capacity: 2; Occupancy: 1 of 2'); expect(text()).toContain('Second (Other/repository)');
-  // Mounting the detail is not an operator request: no shortcut inspection is made.
-  expect(text()).toContain('Workspace shortcut: Not inspected');
+  expect(text()).toContain('Capacity: 2'); expect(text()).toContain('Second (Other/repository)');
   expect(host.readShortcut).not.toHaveBeenCalled();
-  // Persistent Home / Issues / Services navigation, then the configured Work
-  // surface. Host inventory is not opted in here, so no service row exists.
   expect(text().startsWith('Home\nIssues\nServices\n')).toBe(true);
   expect(host.readInventory).toHaveBeenCalledTimes(1);
-  // The persistent navigation already names the surface: no duplicate inner title.
-  expect(text()).not.toContain('Work · Host A');
   expect(text()).toContain('Repository: Demo (Example/project)');
-  expect(text()).toContain('Issues: Current');
-  expect(text()).toContain('#42 Issue 42');
-  // The readable health line and its separate View services action precede the
-  // issue rows; the configured-repository detail stays below them.
-  expect(text().indexOf('Service check off')).toBeLessThan(text().indexOf('#42 Issue 42'));
-  expect(text().indexOf('#42 Issue 42')).toBeLessThan(text().indexOf('Configured repositories'));
-  expect(text()).toContain('Service check off · current activity unknown');
-  expect(renderer.root.findAllByProps({ testID: 'orbi-work-health' })).toHaveLength(1);
+  expect(text()).toMatch(/Needs you[\s\S]*#4 Issue 4[\s\S]*Running now[\s\S]*Slot 1 · #42 Issue 42[\s\S]*Waiting[\s\S]*#420 Issue 420/);
+  expect(text()).toContain('Scheduler: Unknown');
   expect(renderer.root.findAllByProps({ accessibilityLabel: 'View services' })).toHaveLength(1);
   expect(renderer.root.findAllByProps({ testID: 'orbi-host-services' })).toHaveLength(0);
-  expect(renderer.root.findAllByProps({ accessibilityLabel: 'Refresh services' })).toHaveLength(0);
-  expect(text()).not.toContain('View repository');
-  expect(text().indexOf('Fleet — read-only')).toBeGreaterThan(text().indexOf('#42 Issue 42'));
   partial = true;
   await act(async () => { await vi.advanceTimersByTimeAsync(31000); }); await settle();
   expect(text()).toContain('Partial'); expect(text()).toContain('systemd: process_failed');
-  expect(text()).toContain('Occupancy: 1 of 2'); partial = false;
-  await press('Active work for Demo'); expect(openScreen).toHaveBeenCalledWith({ screenId: 'issues', params: { deploymentId: 'demo' } });
+  expect(text()).toContain('Slot 1 · #42 Issue 42'); partial = false;
+  await press('Open Issues'); expect(openScreen).toHaveBeenCalledWith({ screenId: 'issues', params: { deploymentId: 'demo' } });
   await act(async () => renderer.update(tree('issues'))); await settle();
   expect(text()).toContain('#42 Issue 42');
   await press('Inspect issue 42'); expect(text()).toContain('Dependencies: no open blockers observed'); expect(text()).toContain('Reported run: 22222222; reports complete');
@@ -233,22 +218,22 @@ it('four_views_read_only_journey', async () => {
   await act(async () => renderer.update(tree('issues', { ...props, params: { deploymentId: 'second' } }))); await settle();
   expect(text()).not.toContain('Dependencies: no open blockers observed');
   host.hosts.splice(1);
-  await act(async () => renderer.update(tree('runs'))); await settle();
+  await act(async () => renderer.update(tree('runs', { ...props, params: { deploymentId: 'demo', issue: '42' } }))); await settle();
   expect(text()).toContain('status-session'); expect(text()).toContain('server/fleet.ts');
   expect(text()).toContain('22222222'); expect(text()).toContain('33333333'); expect(text()).not.toContain('11111111');
   await press('Inspect run 42 22222222'); expect(text()).toContain('session-42'); expect(text()).toContain('unit tests');
   await act(async () => renderer.root.findByProps({ accessibilityLabel: 'Issue number for history' }).props.onChangeText('99'));
   await press('Inspect issue history'); expect(text()).toContain('11111111'); expect(text()).toContain('history');
   const detailCalls = host.readRun.mock.calls.length;
-  await act(async () => renderer.update(tree('runs', { ...props, params: { deploymentId: 'second' } }))); await settle();
+  await act(async () => renderer.update(tree('runs', { ...props, params: { deploymentId: 'second', issue: '42' } }))); await settle();
   expect(renderer.root.findByProps({ accessibilityLabel: 'Issue number for history' }).props.value).toBe('');
   expect(text()).not.toContain('Detail evidence — loaded only on selection');
   expect(text()).not.toContain('Issue #99 history');
   expect(host.readRun).toHaveBeenCalledTimes(detailCalls);
-  await act(async () => renderer.update(tree('blockers'))); await settle();
+  await act(async () => renderer.update(tree('blockers', { ...props, params: { deploymentId: 'demo', issue: '4' } }))); await settle();
   await press('Inspect blocker 4'); expect(text()).toContain('test.log: present'); expect(text()).toContain('complete report read');
   // Selected deployment changes use the other deployment, never shared data.
-  const second = { ...props, params: { deploymentId: 'second' } };
+  const second = { ...props, params: { deploymentId: 'second', issue: '4' } };
   await act(async () => renderer.update(tree('blockers', second))); await settle();
   await press('Inspect blocker 4'); expect(text()).toContain('Other/repository'); expect(text()).toContain('keep_failed_worktrees: true');
   malformed = true;
