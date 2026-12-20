@@ -45,6 +45,12 @@ State changes use `gh api --method PATCH repos/R/issues/N -f state=closed -f sta
 
 The only label writes are `gh api --method POST repos/R/issues/N/labels -f 'labels[]=NAME'` and `gh api --method DELETE repos/R/issues/N/labels/ENCODED_NAME`. The result is `{ok:true}` or `{ok:false, reason}`. A changed precondition returns `stale` without writing. Other reasons are `forbidden` (403 without a rate limit), `rate_limited` (a write pauses GitHub requests for 60 seconds), and `failed`. If the second Retry write fails, the result is `{ok:false, reason:'failed', partial:'blocked_removed'}`. Tap **Queue for Orbi** to finish. If the second Drop write fails, `partial` is `in_progress_removed`. Tap **Take out of queue** to finish. The server invalidates cached reads and the screen requests the issue and explanation again after each action.
 
+### New issue
+
+`issues.create({deploymentId, title, body, queue})` trims the title (1–256 characters) and accepts a description up to 60,000 characters. The daemon resolves the deployment repository and runs `gh api --method POST repos/R/issues -f title=TITLE -f body=BODY` as argv. **Start with Orbi** defaults on: only when `queue` is true, append `-f 'labels[]=NAME'` using the same effective dispatch label and fallback as Queue above. With it off, no workflow config read or label is required.
+
+On `{ok:true, issue:N}`, invalidate issue lists and open issue N. On `{ok:false, reason}`, keep the draft. `forbidden` means check repository permissions, `logged_out` means sign in on the host, `rate_limited` pauses GitHub requests for 60 seconds, and `failed` means check GitHub before retrying to avoid duplicates.
+
 ### Stop answers
 
 `issues.answer({deploymentId, issue, questionId, action, value?, reason?})` answers the latest unanswered `orbi:question:v1` from `issues.get`. Confirm once in issue detail. For `accept`, send the exact option label, free text (up to 2,000 characters), or `true` for Yes. No and Decline require `decline` plus a nonblank `reason`, copied to both `value` and `reason`. Only a blocked issue permits `cancel` (`value: true`). This does not answer draft questions or change labels.

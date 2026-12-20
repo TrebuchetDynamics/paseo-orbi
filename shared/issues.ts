@@ -114,6 +114,15 @@ export const issuesList = defineRpc({ name: 'issues.list', input: z.object({
 }).strict(), output: observationSchema(IssuePage) });
 export const issuesGet = defineRpc({ name: 'issues.get', input: z.object({ deploymentId: DeploymentId, issue: z.number().int().positive() }).strict(), output: observationSchema(IssueDetail) });
 
+export const issuesCreate = defineRpc({ name: 'issues.create', input: z.strictObject({
+  deploymentId: DeploymentId, title: z.string().trim().min(1).max(256).refine(value => !value.includes('\0')),
+  body: z.string().max(60000).refine(value => !value.includes('\0')), queue: z.boolean(),
+}), output: z.discriminatedUnion('ok', [
+  z.strictObject({ ok: z.literal(true), issue: z.number().int().positive() }),
+  z.strictObject({ ok: z.literal(false), reason: z.enum(['forbidden', 'rate_limited', 'failed', 'logged_out']) }),
+]) });
+export type CreateIssueResult = z.infer<typeof issuesCreate.output>;
+
 const AnswerText = z.string().trim().min(1).max(2000).refine(text => !text.includes('\0'));
 export const issuesAnswer = defineRpc({ name: 'issues.answer', input: issuesGet.input.extend({
   questionId: Answer.shape.q, action: Answer.shape.action, value: z.union([AnswerText, z.literal(true)]).optional(), reason: AnswerText.optional(),

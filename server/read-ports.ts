@@ -144,7 +144,7 @@ class ChildOperations {
           else {
             const text = Buffer.concat(output).toString('utf8');
             const diagnosticText = Buffer.concat(stderr).toString('utf8');
-            if (account && code !== 0 && (code === 4 || /gh auth login|HTTP(?:\/[\d.]+)? 401\b/i.test(diagnosticText) || /^HTTP(?:\/[\d.]+)? 401\b/.test(text))) {
+            if ((account || githubWrite) && code !== 0 && (code === 4 || /gh auth login|HTTP(?:\/[\d.]+)? 401\b/i.test(diagnosticText) || /^HTTP(?:\/[\d.]+)? 401\b/.test(text))) {
               reject(new GithubAccountError('auth_denied')); return;
             }
             // GitHub writes use plain gh api (no --include); gh reports HTTP failures on stderr.
@@ -387,6 +387,15 @@ export class ReadPorts {
     const endpoint = `repos/${deployment.repo}/issues/${issue}/comments`;
     const args = ['api', '--method', 'POST', endpoint, '-f', `body=${body}`];
     await this.operations.run('gh', args, 10000, { githubWrite: true });
+  }
+  async createIssue(id: string, repo: string, title: string, body: string, dispatch?: string) {
+    this.assertActive();
+    const deployment = this.repository.resolve(id);
+    if (deployment.repo !== repo || (dispatch !== undefined && !validIssueLabel(dispatch))) throw new ReadError('unsafe_path');
+    const endpoint = `repos/${deployment.repo}/issues`;
+    const args = ['api', '--method', 'POST', endpoint, '-f', `title=${title}`, '-f', `body=${body}`];
+    if (dispatch !== undefined) args.push('-f', `labels[]=${dispatch}`);
+    return this.operations.run('gh', args, 10000, { githubWrite: true });
   }
   async githubRepositories(repo?: string) {
     this.assertActive();

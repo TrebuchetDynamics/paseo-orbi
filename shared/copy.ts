@@ -1,6 +1,6 @@
 import { jobMinutes, type Job } from './jobs';
 import type { GithubAccount } from './github-account';
-import type { RelabelAction, RelabelResult, ReportSelection } from './issues';
+import type { CreateIssueResult, RelabelAction, RelabelResult, ReportSelection } from './issues';
 
 function lookup(table: Record<string, string>, code: string): string {
   return Object.hasOwn(table, code) ? table[code] : `Unknown reason (${code})`;
@@ -126,6 +126,20 @@ export const controlWarning = {
   stop: 'Stops within about a minute. Work already committed is pushed to the task branch; no pull request is opened.',
   close: (issue: number) => `Close #${issue}?`,
 };
+export const createIssueText = {
+  newIssue: 'New issue', title: 'Title', body: 'Description', create: 'Create', queue: 'Start with Orbi',
+  toggle: (on: boolean) => `Start with Orbi: ${on ? 'On' : 'Off'}`,
+  error(repo: string, reason: Extract<CreateIssueResult, { ok: false }>['reason']) {
+    const reasons = {
+      forbidden: `this GitHub account can't create issues in ${repo}.`,
+      rate_limited: 'GitHub is limiting requests. Wait a minute, then try again.',
+      logged_out: 'sign in to GitHub on the host, then try again.',
+      failed: `check ${repo} on GitHub before trying again.`,
+    };
+    return `Couldn't create the issue: ${reasons[reason]}`;
+  },
+};
+
 export const relabelText = {
   stop: { label: 'Stop delivery', success: 'Issue closed. Orbi will stop within about a minute.' },
   hold: { label: 'Hold merge', success: 'Merge on hold.' },

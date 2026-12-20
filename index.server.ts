@@ -6,7 +6,7 @@ import { ConfigRepository } from './server/config';
 import { createGithubAccount } from './server/github-account';
 import { githubAccount } from './shared/github-account';
 import { GitHubReader } from './server/github';
-import { issuesList, issuesGet, issuesAnswer, issuesRelabel, issuesExplain } from './shared/issues';
+import { issuesList, issuesGet, issuesAnswer, issuesCreate, issuesRelabel, issuesExplain } from './shared/issues';
 import { runsList, runsRead } from './shared/runs';
 import { RunsReader } from './server/runs';
 import { blockersList, blockersRead } from './shared/blockers';
@@ -52,6 +52,7 @@ export default function contribute(server: PluginServerContext) {
   server.handle(issuesList, async input => (await github).listIssues(input.deploymentId, input.page, input.state, input.label ?? null));
   server.handle(issuesGet, async input => (await github).getIssue(input.deploymentId, input.issue));
   server.handle(issuesAnswer, async input => (await github).answer(input));
+  server.handle(issuesCreate, async input => (await github).create(input));
   server.handle(issuesRelabel, async ({ deploymentId, issue, action }) => (await github).relabel(deploymentId, issue, action));
   server.handle(issuesExplain, async ({ deploymentId, issue, manualRefresh }) => (await github).explain(deploymentId, issue, manualRefresh));
   server.handle(fleetRead, async input => readFleet(await repository, await ports, input));
