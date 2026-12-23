@@ -10,7 +10,8 @@ import { creation, confirmation, jobText, missingHelper, refusedCopy } from '../
 import { deploymentsConfig, fleetRead, type FleetSnapshot } from '../shared/fleet';
 import { useObservationQuery } from './observation';
 import { LabeledInput, Disclosure, ProblemDiagnostics, relativeTime, Sheet } from './ui';
-import { compareSlots, isFailed, isTemplate, serviceHealth, slotOf, slotState } from './copy';
+import { instancesOf, isFailed, isScheduled, isTemplate, isWorking, serviceState } from '../shared/service-state';
+import { compareSlots, serviceHealth, slotOf, slotState, stoppedText } from './copy';
 import { ActionButton } from './action-button';
 import { associationOf, authorizedEntry, type CatalogEvidence } from './repository-catalog';
 import { formatLocalTime } from './time';
@@ -45,31 +46,32 @@ function groupUnits(group: InventoryGroup) {
 // systemctl prints UTC timestamps with a weekday, which native Date.parse need not accept.
 const triggerTime = (value?: string | null) => value?.replace(/^\w{3} (\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d)(?:\.\d+)? UTC$/, '$1T$2Z') ?? '';
 
-function deploymentStatus(group: InventoryGroup, fleet?: FleetSnapshot) {
-  const instances = group.units.filter(unit => !unit.auxiliary && !isTemplate(unit));
-  const workers = instances.filter(unit => unit.kind === 'service' && unit.runtime?.activeState === 'active' && unit.runtime.subState === 'running');
-  const timers = instances.filter(unit => unit.kind === 'timer' && unit.runtime?.activeState === 'active');
-  const stop = !!(workers.length || timers.length);
-  const failed = instances.find(isFailed);
-  if (failed) {
-    const timerId = failed.id.replace(/\.service$/, '.timer');
-    const last = fleet?.units.find(unit => unit.id === timerId)?.lastTrigger;
-    const age = failed.kind === 'service' && relativeTime(triggerTime(last));
-    return { stop, line: age ? `Failed · last run failed ${age}` : 'Failed' };
-  }
-  if (workers.length) {
+function deploymentStatus(group: InventoryGroup, complete: boolean, fleet?: FleetSnapshot): { stop: boolean; line: string; issue?: number | null } {
+  const instances = instancesOf(group);
+  const workers = instances.filter(isWorking);
+  const timers = instances.filter(isScheduled);
+  const { state, interrupted } = serviceState(group, complete);
+  // Which control is offered keeps its own rule: a starting or finishing worker alone does not offer Stop.
+  const status = { stop: timers.length > 0 || workers.some(({ runtime }) => runtime?.activeState === 'active' && runtime.subState === 'running') };
+  if (state === 'running') {
     const issue = fleet?.status?.slots.find(slot => slot.held && slot.issue && slot.repo === fleet.repo &&
       workers.some(worker => slotOf(group, worker) === String(slot.slot)))?.issue;
-    return { stop, issue, line: issue ? `Running · working on #${issue}` : 'Running' };
+    return { ...status, issue, line: issue ? `Running · working on #${issue}` : 'Running' };
   }
-  if (timers.length) {
+  if (state === 'failed') {
+    const failed = instances.find(isFailed);
+    const timerId = failed?.id.replace(/\.service$/, '.timer');
+    const last = fleet?.units.find(unit => unit.id === timerId)?.lastTrigger;
+    const age = failed?.kind === 'service' && relativeTime(triggerTime(last));
+    return { ...status, line: age ? `Failed · last run failed ${age}` : 'Failed' };
+  }
+  if (state === 'idle') {
     const now = Date.now();
     const next = Math.min(...(fleet?.units ?? []).filter(unit => timers.some(timer => timer.id === unit.id))
       .map(unit => Date.parse(triggerTime(unit.nextTrigger))).filter(time => time > now));
-    return { stop, line: Number.isFinite(next) ? `Idle · next check in ${Math.ceil((next - now) / 60000)} min` : 'Idle' };
+    return { ...status, line: Number.isFinite(next) ? `Idle · next check in ${Math.ceil((next - now) / 60000)} min` : 'Idle' };
   }
-  const stopped = instances.length && instances.every(unit => unit.runtime?.loadState === 'loaded' && unit.runtime.activeState === 'inactive');
-  return { stop, line: stopped ? 'Stopped' : 'Activity unknown' };
+  return { ...status, line: state === 'stopped' ? stoppedText(interrupted) : 'Unknown' };
 }
 
 function SettingChoices({ hostId, deploymentId, action, theme, submit, cancel }: {
@@ -232,9 +234,9 @@ function RemoveDeployment({ entry, hostLabel, theme, started }: {
 // passed or stale unit/path can never become authority for what is shown. The
 // service name, health summary and freshness lead; setup material and
 // the raw unit records never occupy the default view.
-export function ServiceDetails({ hostId, hostLabel, group, name, theme, entries, openScreen, lastSeen, catalogEvidence, reachable }: {
+export function ServiceDetails({ hostId, hostLabel, group, complete, name, theme, entries, openScreen, lastSeen, catalogEvidence, reachable }: {
   hostId: string; hostLabel: string; theme: PluginHostProps['theme'];
-  group: InventoryGroup | null; name: string | null;
+  group: InventoryGroup | null; complete: boolean; name: string | null;
   entries: DeploymentCatalog['entries'] | null;
   openScreen: PluginClientContext['openScreen'];
   // Retained evidence keeps its last successful time here too, so the facts on
@@ -281,7 +283,7 @@ export function ServiceDetails({ hostId, hostLabel, group, name, theme, entries,
   const { numbered, templates, other } = groupUnits(group);
   const count = numbered.length;
   const fleet = observation?.state === 'available' || observation?.state === 'partial' ? observation.data : null;
-  const { line, issue, stop } = deploymentStatus(group, fleet && fleet.repo === entry?.repo ? fleet : undefined);
+  const { line, issue, stop } = deploymentStatus(group, complete, fleet && fleet.repo === entry?.repo ? fleet : undefined);
   const concurrency = config.data?.keys.max_concurrency;
   const configured = concurrency && 'value' in concurrency ? concurrency.value : null;
   const capacity = typeof configured === 'number' && Number.isInteger(configured) && configured >= 1 && configured <= 5
@@ -307,7 +309,7 @@ export function ServiceDetails({ hostId, hostLabel, group, name, theme, entries,
     {entry && issue ? <ActionButton theme={theme} variant="quiet" accessibilityName={line} style={{ paddingHorizontal: 0 }}
       onPress={() => openScreen({ screenId: 'issues', params: { deploymentId, issue: String(issue) } })}>
       <Text testID="orbi-service-status" style={{ color: theme.colors.accent }}>{line}</Text>
-    </ActionButton> : <Text testID="orbi-service-status" style={text}>{entry ? line : serviceHealth(group).summary}</Text>}
+    </ActionButton> : <Text testID="orbi-service-status" style={text}>{entry ? line : serviceHealth(group, complete).summary}</Text>}
     {!entry && !expanded && numbered.map(([id, { service, timer }]) => {
       const exceptions = [];
       if (!service?.runtime || isFailed(service)) exceptions.push(slotState(service));

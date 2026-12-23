@@ -60,14 +60,14 @@ test(titles[0], async ({ page, lease }) => {
   const demo = page.getByTestId('orbi-family-orbi-demo');
   // Every observed group is listed without a tap: no chevron, no accordion.
   await expect(demo.getByText('Slot 2 · Timer failed', { exact: true })).toBeVisible();
-  await expect(demo.getByText('Failed', { exact: true }).first()).toBeVisible();
+  await expect(demo.getByText('Running', { exact: true }).first()).toBeVisible();
   await expect(page.getByTestId('orbi-family-orbi-analytics-pipeline-with-a-very-long-family-name')).toBeVisible();
   await expect(page.locator('[data-testid^="orbi-chevron-"]')).toHaveCount(0);
   await expect(page.getByRole('button', { name: /^(Expand|Collapse) / })).toHaveCount(0);
   // Keyboard-only diagnostics; raw unit data stays off every row.
   await pressEnter(page, 'button', 'Details for Example/project');
   await expect(page.getByTestId('orbi-service-details-heading')).toHaveText('project');
-  await expect(page.getByTestId('orbi-service-status')).toHaveText('Failed');
+  await expect(page.getByTestId('orbi-service-status')).toHaveText('Running');
   await expect(page.getByText('Slot 2 · Timer failed', { exact: true })).toHaveCount(0);
   await expect(page.getByText('Slot 3 · Timer not observed', { exact: true })).toHaveCount(0);
   await expect(page.getByText('Slot 1 · Worker running · Timer waiting', { exact: true })).toHaveCount(0);

@@ -11,6 +11,7 @@ import type { DeploymentCatalog, Observation } from '../shared/common';
 import { servicesInventory, type InventoryGroup, type ServiceInventory } from '../shared/services';
 import { ServiceDetails } from './service-details';
 import { ProblemDiagnostics, Section, StatusBadge } from './ui';
+import { runtimeComplete } from '../shared/service-state';
 import { serviceHealth } from './copy';
 import { claimOf, readingEvidence, statusWord, useObservationQuery } from './observation';
 import { ActionButton } from './action-button';
@@ -78,7 +79,7 @@ function ServiceRow({ group, health, name, theme, entries, openScreen, showUnlin
       <Text style={{ ...text, fontSize: 16, fontWeight: '600', flexGrow: 1 }}>{name}</Text>
       <StatusBadge theme={theme} {...badge} />
     </View>
-    <Text style={secondary}>{failure ?? summary}</Text>
+    {(failure ?? summary) !== badge.text && <Text style={secondary}>{failure ?? summary}</Text>}
     <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
       {lastSeen !== null && <Text testID={`orbi-last-seen-${group.label}`} style={secondary}>{`Last seen ${formatLocalTime(lastSeen)}`}</Text>}
       {group.notSetUp && <Text style={secondary}>Not set up: no Orbi config found</Text>}
@@ -236,16 +237,17 @@ export function HostServices({ hostId, hostLabel, theme, compact, connected, for
   const families = data?.groups ?? [];
   const names = displayNames(families, entries);
   const stale = claim.stale;
+  const complete = data !== null && runtimeComplete(data);
   if (creating) return <NewDeployment key={hostId} hostId={hostId} hostLabel={hostLabel} theme={theme}
     active={connected && foreground} onBack={() => openScreen({ screenId: 'services' })} onSelect={onSelect}
     linked={repo => families.find(group => authorizedEntry(group, entries)?.repo.toLowerCase() === repo.toLowerCase())?.label} />;
   if (selected) {
     const group = families.find(candidate => candidate.label === selected) ?? null;
-    return <ServiceDetails key={`${hostId}:${selected}`} reachable={claim.reach} hostId={hostId} hostLabel={hostLabel} theme={theme} group={group}
+    return <ServiceDetails key={`${hostId}:${selected}`} reachable={claim.reach} hostId={hostId} hostLabel={hostLabel} theme={theme} group={group} complete={complete}
       name={group === null ? null : names.get(group.label)!} entries={entries} openScreen={openScreen}
       lastSeen={stale ? observation!.lastSuccessfulAt : null} catalogEvidence={catalogEvidence} />;
   }
-  const rows = families.map(group => ({ group, health: serviceHealth(group) }));
+  const rows = families.map(group => ({ group, health: serviceHealth(group, complete) }));
   rows.sort((a, b) => a.health.rank - b.health.rank || (a.group.label < b.group.label ? -1 : a.group.label > b.group.label ? 1 : 0));
   const attention = rows.filter(row => !row.group.notSetUp && row.health.failure !== null && row.group.units.some(unit =>
     !unit.auxiliary && unit.runtime && !['not-found', 'masked'].includes(unit.runtime.loadState))).length;
