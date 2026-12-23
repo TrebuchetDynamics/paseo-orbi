@@ -42,7 +42,7 @@ elif program.name == 'systemctl':
             for unit in sorted((home / '.config/systemd/user').glob('orbi-*@.service')):
                 print(unit.name.replace('@.', '@1.'), 'loaded active running')
     elif verb == 'list-unit-files':
-        if '--state=enabled' in args:
+        if 'orbi-new*' in args:
             print('orbi-new-insights@1.timer enabled')
     elif verb == 'show':
         name = args[2].split('@')[0][5:]

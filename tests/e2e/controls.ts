@@ -165,7 +165,7 @@ export async function exerciseControls() {
     expect(await rpc(issuesSuggestions, target)).toMatchObject({ items: [{ issue: 42, title: 'Tags' }] });
     discover(true);
     expected.push(ctl('list-units', 'orbi-new-insights@*.service', '--state=active,activating', '--plain', ...flags),
-      ctl('list-unit-files', 'orbi-new*', '--state=enabled', '--plain', ...flags), service('stop'),
+      ctl('list-unit-files', 'orbi-new*', '--plain', ...flags), service('stop'),
       ctl('disable', '--now', 'orbi-new-insights@1.timer'), ctl('daemon-reload'), ctl('reset-failed', 'orbi-new@*', 'orbi-new-insights@*'));
     discover(false);
     await finish(await rpc(deploymentsAct, { ...target, action: 'remove' }), { action: 'remove', mutated: true });
