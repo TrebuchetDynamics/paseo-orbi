@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, readdir, readlink, stat, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, readlink, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { Jobs } from '../server/jobs';
 import { jobText } from '../shared/copy';
 import { deploymentsAct, jobsList } from '../shared/jobs';
@@ -64,7 +64,7 @@ it('stops, archives just this family and its wants links, reloads and rediscover
   expect(jobText(await finish())).toBe('Removed. The archive can restore it.');
   expect((await log()).trim().split('\n')).toEqual([
     expect.stringContaining(`--user list-units ${prefix}-insights@*.service --state=active,activating`),
-    expect.stringContaining(`--user list-unit-files ${prefix}* --state=enabled`), 'stop',
+    expect.stringContaining(`--user list-unit-files ${prefix}* --plain`), 'stop',
     `--user disable --now ${insights}`, '--user daemon-reload', `--user reset-failed ${prefix}@* ${prefix}-insights@*`,
   ]);
   const [dir] = await readdir(state);
@@ -124,4 +124,22 @@ it('records and disables enabled template instances omitted by list-unit-files',
   expect(await log()).toContain(`--user disable --now ${instance}`);
   const [dir] = await readdir(state);
   expect(await readFile(`${state}/${dir}/enabled-timers.txt`, 'utf8')).toContain(`${instance}\n`);
+});
+
+it('removes an already stopped deployment with no enabled timers', async () => {
+  await rm(`${units}/timers.target.wants/${runner}`);
+  await writeFile(script, `print('{"action":"stop","status":"stopped","disabled_timers":[]}')`);
+  // Like systemd 255: a state filter that matches nothing exits 1.
+  await writeFile(`${f.root}/systemctl`, `#!/bin/sh
+echo "$*" >> "$HOME/calls"
+case "$*" in
+*list-unit-files*--state=*) exit 1;;
+*list-unit-files*) echo '${prefix}@.timer disabled enabled'; echo '${runner} disabled enabled';;
+esac`, { mode: 0o755 });
+  await remove();
+  expect(await finish()).toMatchObject({ state: 'succeeded', reason: null });
+  const [dir] = await readdir(state);
+  expect(await readFile(`${state}/${dir}/enabled-timers.txt`, 'utf8')).toBe('');
+  expect(existsSync(home)).toBe(false);
+  expect(await log()).not.toContain('disable --now');
 });

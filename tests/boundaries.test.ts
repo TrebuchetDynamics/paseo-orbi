@@ -329,7 +329,7 @@ describe('package_and_registration boundaries', () => {
     const removal = 'server/remove-deployment.ts';
     expect(read(removal).match(/ctl\(\['--user'.*?\]\)/g)).toEqual([
       "ctl(['--user', 'list-units', `${prefix}-insights@*.service`, '--state=active,activating', ...flags])",
-      "ctl(['--user', 'list-unit-files', `${prefix}*`, '--state=enabled', ...flags])",
+      "ctl(['--user', 'list-unit-files', `${prefix}*`, ...flags])",
       "ctl(['--user', 'disable', '--now', name])",
       "ctl(['--user', 'daemon-reload'])",
       "ctl(['--user', 'reset-failed', `${prefix}@*`, `${prefix}-insights@*`])",

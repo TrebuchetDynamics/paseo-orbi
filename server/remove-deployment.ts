@@ -36,8 +36,11 @@ export async function removeDeployment({ id, unitName, repoDir, deployHome, conf
   // Insights runs as Type=oneshot, which stays activating while doing work.
   const active = await ctl(['--user', 'list-units', `${prefix}-insights@*.service`, '--state=active,activating', ...flags]);
   if (active.trim()) return failure('insights_running');
-  const enabled = await ctl(['--user', 'list-unit-files', `${prefix}*`, '--state=enabled', ...flags]);
-  const timers = new Set(enabled.split('\n').map(line => line.trim().split(/\s+/)[0]).filter(timer));
+  // Filter here: with --state=enabled, systemctl exits 1 when nothing matches,
+  // which would make an already stopped deployment impossible to remove.
+  const files = await ctl(['--user', 'list-unit-files', `${prefix}*`, ...flags]);
+  const timers = new Set(files.split('\n').map(line => line.trim().split(/\s+/))
+    .filter(([, state]) => state === 'enabled').map(([name]) => name).filter(timer));
   // list-unit-files reports a template as indirect, omitting enabled
   // instances that have only a timers.target.wants link and no unit file.
   const wants = await readdir(join(units, 'timers.target.wants'), { withFileTypes: true }).catch(error => {
