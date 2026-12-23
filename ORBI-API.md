@@ -64,6 +64,8 @@ Commands below use `R` for the discovered `OWNER/REPO`, `N` for an issue number,
 | `issues.command` `fix_base` Fix base | Issue detail | `orbi fix-base --config C --repo R --issue N` | Blocked with trusted `base_ci_red` failure and waiting base checks |
 | `issues.suggest` Get suggestions | Issues → Suggest | `orbi suggest --config C --repo R --json --count COUNT` | Confirm model spend for 1–3 suggestions; does not create issues |
 | `issues.suggestions` View suggestions | Issues → Suggest | Last successful cards in memory | Up to 24 hours; open an existing issue or draft a new one |
+| `sessions.list` Paseo sessions | RPC only | Paseo `agents.list`, filtered on the server by checkout or `orbi.deployment` label | Selected deployment; returns no paths. Also lists the models a new session can use |
+| `sessions.start` Start a session | RPC only | Paseo `workspaces.open(D)`, then create an agent labelled with the deployment and issue | Purpose is `unblock` (needs an issue), `plan` or `open`; the model must be in the current list. Can use the operator's model account |
 | `runs.list` Attempts | RPC only | `orbi status --json`, local records and GitHub evidence | Selected deployment, optionally filtered by issue |
 | `runs.read` Show Run activity | Issue detail | Run and session records, bounded `journalctl --user -u` | Selected attempt; no raw logs or prompts |
 | `blockers.list` Blocked issues | RPC only | GitHub open issues and reports | Page within a deployment |
