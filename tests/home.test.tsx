@@ -47,7 +47,7 @@ const question = { id: 'align', decision_class: 'authority', question: 'Which?',
   { label: 'Use WhisperX', recommended: true, action: 'amend_requeue', description: 'Whisper', consequence: 'Requires GPU' },
   { label: 'Use MFA', recommended: false, action: 'amend_requeue', description: 'CPU only' },
 ] };
-const issue = { ...origin, class: 'needs_you', updatedAt: stamp, url: '', number: 255, title: 'Measure mark timing', answered: false, reason: { question, labelRole: 'blocked', failure: { reason_code: 'provider_balance', action_code: 'top_up_balance', retry_safe: false } } };
+const issue = { ...origin, class: 'needs_you', updatedAt: stamp, url: '', number: 255, title: 'Measure mark timing', answered: false, retryable: false, reason: { question, labelRole: 'blocked', failure: { reason_code: 'provider_balance', action_code: 'top_up_balance', retry_safe: false } } };
 const overview = Overview.parse({
   sections: { needsYou: ok, merged: ok, queued: ok, running: ok },
   needsYou: [issue, { ...issue, ...other, reason: { labelRole: 'needs_detail' } },

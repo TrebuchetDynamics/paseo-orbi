@@ -11,7 +11,7 @@ export const attentionRoles = ['blocked', 'needs_detail', 'awaiting_merge'] as c
 export const Overview = z.strictObject({
   needsYou: z.array(issue.extend({ ...origin, url: z.string(), updatedAt: z.iso.datetime(), class: z.enum(['needs_you', 'recovering']),
     reason: z.strictObject({ labelRole: z.enum(attentionRoles), question: StopQuestion.optional(),
-      failure: Failure.pick({ reason_code: true, action_code: true, retry_safe: true }).optional() }), answered: z.boolean() })),
+      failure: Failure.pick({ reason_code: true, action_code: true, retry_safe: true }).optional() }), answered: z.boolean(), retryable: z.boolean() })),
   running: z.array(z.strictObject({ ...origin, slot: count.positive(), issue: issue.optional() })),
   merged: z.array(issue.extend({ ...origin, closedAt: z.iso.datetime() })).max(10),
   repos: z.array(z.strictObject({ deploymentId: DeploymentId, label: z.string(), repo: z.string(), needsYou: count, running: count,
