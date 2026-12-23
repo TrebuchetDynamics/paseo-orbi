@@ -1,4 +1,4 @@
-import { mkdir, readdir, realpath, rename, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, realpath, rename, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import type { ValidatedDeployment } from './config';
@@ -53,32 +53,49 @@ export async function removeDeployment({ id, unitName, repoDir, deployHome, conf
     if (check.code === 0 && check.stdout.trim() === 'enabled') timers.add(name);
     else if (check.stdout.trim() !== 'disabled') return failure('process_failed');
   }
+  // Only these still need disabling; a retry may have archived recorded units.
+  const live = [...timers];
+  // Save what is enabled before stopping anything. The record outlives a failed
+  // removal, so a retry still knows the timers the first attempt disabled.
+  const record = join(state, `orbi-removing-${id}.txt`);
+  const list = () => [...timers].map(name => `${name}\n`).join('');
+  let saved = '';
+  try {
+    saved = await readFile(record, 'utf8').catch(error => {
+      if (error.code === 'ENOENT') return '';
+      throw error;
+    });
+    for (const name of saved.split('\n')) if (timer(name)) timers.add(name);
+    await mkdir(state, { recursive: true });
+    await writeFile(`${record}.tmp`, list(), { mode: 0o600 });
+    await rename(`${record}.tmp`, record);
+  } catch { return failure('record_failed'); }
   const { code, stdout } = await run('stop', ['-B', script, 'stop', '--repo-dir', repoDir, '--config', configPath, '--json'], repoDir);
   let doc;
   try { doc = JSON.parse(stdout); } catch { return failure('stop_unverified'); }
   if (code !== 0 || doc?.action !== 'stop' || doc.status !== 'stopped' || doc.error) {
     const reason = doc?.error?.code;
+    // Nothing changed, so blank the record: a later attempt reads the timers afresh.
+    if (!saved && doc?.error?.mutated === false) await writeFile(record, '');
     return failure(typeof reason === 'string' && /^[a-z_]{1,64}$/.test(reason) ? reason : 'stop_unverified', doc?.error?.mutated === true);
   }
   try {
-    for (const name of timers) if (name.startsWith(`${prefix}-insights@`)) {
+    for (const name of live) if (name.startsWith(`${prefix}-insights@`)) {
       await ctl(['--user', 'disable', '--now', name]);
     }
-    if (Array.isArray(doc.disabled_timers)) for (const name of doc.disabled_timers) if (timer(name)) timers.add(name);
     const stamp = new Date().toISOString().slice(0, 19).replace(/[-:]/g, '').replace('T', '-');
     const archive = join(state, `orbi-removed-${stamp}-${id}`);
-    const saved = join(archive, '.config/systemd/user');
+    const savedUnits = join(archive, '.config/systemd/user');
     const share = join(archive, '.local/share');
     const current = await stat(home);
     if (!running() || current.dev !== original.dev || current.ino !== original.ino) return failure('deployment_unavailable', true);
-    await mkdir(state, { recursive: true });
     await mkdir(archive, { mode: 0o700 });
-    await writeFile(join(archive, 'enabled-timers.txt'), [...timers].map(name => `${name}\n`).join(''));
-    await mkdir(saved, { recursive: true });
+    await writeFile(join(archive, 'enabled-timers.txt'), list());
+    await mkdir(savedUnits, { recursive: true });
     await mkdir(share, { recursive: true });
     for (const entry of await readdir(units, { withFileTypes: true })) {
       if (!running()) return failure('interrupted', true);
-      const from = join(units, entry.name), to = join(saved, entry.name);
+      const from = join(units, entry.name), to = join(savedUnits, entry.name);
       if (family(entry.name)) await rename(from, to);
       else if (entry.isDirectory() && entry.name.endsWith('.wants')) {
         for (const link of await readdir(from, { withFileTypes: true })) {
@@ -90,6 +107,7 @@ export async function removeDeployment({ id, unitName, repoDir, deployHome, conf
     }
     if (!running()) return failure('interrupted', true);
     await rename(home, join(share, basename(home)));
+    await rename(record, join(archive, 'enabled-timers.txt'));
   } catch { return failure('archive_failed', true); }
   try {
     await ctl(['--user', 'daemon-reload']);

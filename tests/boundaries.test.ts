@@ -206,7 +206,7 @@ describe('package_and_registration boundaries', () => {
             const bindings = node.importClause?.namedBindings;
             expect(bindings && ts.isNamedImports(bindings), `${file}: no namespace capability import`).toBe(true);
             const allowed = file === 'server/remove-deployment.ts' && name === 'node:fs/promises'
-              ? ['mkdir', 'readdir', 'realpath', 'rename', 'stat', 'writeFile']
+              ? ['mkdir', 'readFile', 'readdir', 'realpath', 'rename', 'stat', 'writeFile']
               : name.startsWith('node:') ? nodeImports[name] : name === '@getpaseo/plugin/client' ? ['useRpc', 'useHosts'] : name === '@getpaseo/plugin' ? ['defineRpc'] : [];
             expect(allowed, `${file}: bounded node module`).toBeDefined();
             if (bindings && ts.isNamedImports(bindings)) for (const binding of bindings.elements.filter(b => !b.isTypeOnly)) expect(allowed).toContain((binding.propertyName ?? binding.name).text);
