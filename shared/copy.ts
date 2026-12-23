@@ -294,6 +294,7 @@ export function jobText(job: Job, slots?: number, now = Date.now()) {
     if (reason === 'checkout_inside_deploy_home') return "Couldn't remove: the checkout is inside the deploy home. Separate them first.";
     if (reason === 'cross_device') return "Couldn't remove: the deploy home and archive must be on the same filesystem.";
     if (reason === 'insights_running') return "Couldn't remove: insights are running. Wait for them to finish.";
+    if (reason === 'record_failed') return "Couldn't remove: the timer list couldn't be saved in ~/.local/state. Nothing was stopped.";
     if (reason === 'archive_failed' || reason === 'reload_failed' || reason === 'timeout' || reason === 'interrupted')
       return `Removal incomplete (${reason}). Check the archive and service timers before retrying.`;
     if (reason === 'process_failed' || reason === 'deployment_unavailable') return `Couldn't remove (${reason}). Refresh services and check the deployment.`;

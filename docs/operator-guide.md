@@ -190,7 +190,7 @@ Progress refreshes every five seconds. A busy response means this deployment or 
 
 In **Services → Details**, choose **Remove deployment** at the bottom. Check the repository and host, type the repository name shown (without the owner), then choose **Remove**. This stops Orbi and archives the setup, leaving the checkout and GitHub alone. Allow up to 40 minutes. On success, Services shows **Removed. The archive can restore it.**
 
-Wait for other jobs and insights to finish. The checkout must be outside the deploy home, and the deploy home and `~/.local/state` must share a filesystem. For `stop_unverified`, check the host’s workers and timers and resolve the stop failure before retrying. If archiving or reloading failed, check both the original locations and the archive for a partial move first.
+Wait for other jobs and insights to finish. The checkout must be outside the deploy home, and the deploy home and `~/.local/state` must share a filesystem. For `stop_unverified`, check the host’s workers and timers and resolve the stop failure before retrying. If archiving or reloading failed, check both the original locations and the archive for a partial move first. The timers that were enabled before the first attempt stay recorded in `~/.local/state/orbi-removing-<id>.txt`; keep that file so a retry can include them. A completed removal moves it into the archive as `enabled-timers.txt`. If you decide to keep the deployment instead, delete it yourself.
 
 Restore manually as the same user on that host. In `~/.local/state/orbi-removed-<UTC YYYYMMDD-HHMMSS>-<id>/`:
 
