@@ -91,6 +91,7 @@ Orbi engine updates need no plugin release while the [public documents](ORBI-API
 Anyone with access to the plugin on a host can act on its deployments using the daemon user's permissions.
 The server reads systemd units, journal entries, Orbi configuration and GitHub data.
 It can run [documented commands](ORBI-API.md#0-control-reference), including GitHub writes through `gh`, Orbi commands and Kit deployment jobs.
+It can start Paseo sessions in a deployment's checkout. A session can use the operator's model account.
 It sends no local paths, PIDs, tokens or raw logs to clients.
 
 ## FAQ
