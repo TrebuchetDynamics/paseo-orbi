@@ -103,15 +103,15 @@ it('pauses only search on 403, including manual refresh, without hiding active s
   f.advance(60000); expect((await f.read(true)).sections.needsYou.state).toBe('available');
 });
 
-it('retries incomplete comments, omits waiting merges and reads only the newest twenty reports', async () => {
+it('retries incomplete comments, omits waiting merges and reads every report', async () => {
   const f = await setup();
   f.needs.push(item(256, 'ai-awaiting-merge'), ...Array.from({ length: 18 }, (_, i) => item(i + 1)));
   f.reads.mockResolvedValueOnce(http([])).mockResolvedValueOnce(http({}, 500));
   const a = await f.read();
   expect(a.needsYou.map(r => r.number)).not.toContain(256);
   expect(a.sections.needsYou.state).toBe('partial');
-  expect(f.reads).toHaveBeenCalledTimes(20);
-  expect(f.reads.mock.calls.at(-1)?.[1]).toMatchObject({ resource: 'comments', issue: 3 });
+  expect(f.reads).toHaveBeenCalledTimes(22);
+  expect(f.reads.mock.calls.at(-1)?.[1]).toMatchObject({ resource: 'comments', issue: 1 });
   f.reads.mockClear();
   const b = await f.read(true);
   expect(f.reads).toHaveBeenCalledTimes(1);
@@ -145,4 +145,49 @@ it('groups configured roles and projects only the public failure fields for a re
   ]);
   expect(result.needsYou[0].class).toBe('recovering');
   expect(result.needsYou[0].reason.failure).toEqual({ reason_code: 'base_ci_red', action_code: 'fix_ticket', retry_safe: false });
+});
+
+const transient = { schema: 1, outcome: 'blocked', reason_code: 'github_transient', action_code: 'fix_ticket', retry_safe: true };
+const failed = (failure: object) => `<!-- orbi:run=84360d31 -->\n<!-- orbi:comment=failure -->\n<!-- orbi:failure:v1 ${JSON.stringify(failure)} -->`;
+const comment = (body: string) => http([{ body, id: 1, updated_at: item(1).updated_at, user: { login: 'publisher-canary' } }]);
+
+it('reads the reports of all 21 blocked issues, newest first and at most two at a time', async () => {
+  const f = await setup();
+  f.needs.splice(0, f.needs.length, ...Array.from({ length: 21 }, (_, i) => item(i + 1)));
+  let active = 0, peak = 0;
+  f.reads.mockImplementation(async () => {
+    peak = Math.max(peak, ++active);
+    // Uneven reads finish out of order.
+    await new Promise(resolve => setTimeout(resolve, f.reads.mock.calls.length % 2 ? 4 : 1));
+    active--; return comment(failed(transient));
+  });
+  const result = await f.read();
+  expect(result.needsYou.map(r => r.number)).toEqual(Array.from({ length: 21 }, (_, i) => 21 - i));
+  expect(result.needsYou.every(r => r.reason.failure?.reason_code === 'github_transient' && r.retryable)).toBe(true);
+  expect(result.sections.needsYou).toMatchObject({ state: 'available', problems: [] });
+  expect(result.repos.find(r => r.repo === repos[4])?.needsYou).toBe(21);
+  expect(peak).toBe(2);
+  f.reads.mockClear(); await f.read(true); expect(f.reads).not.toHaveBeenCalled();
+});
+
+it('offers a retry only for a safe failure that nothing else holds', async () => {
+  const f = await setup();
+  const labels = (...names: string[]) => names.map(name => ({ name }));
+  const cases = [
+    { labels: labels('ai-blocked'), body: failed(transient), retryable: true },
+    ...['ai-pr-opened', 'ai-fix-needed', 'ai-awaiting-merge'].map(name => ({ labels: labels('ai-blocked', name), body: failed(transient), retryable: false })),
+    { labels: labels('ai-needs-detail'), body: failed(transient), retryable: false },
+    { labels: labels('ai-blocked'), body: `${failed(transient)}\n${f.comments[0].split('\n').at(-1)}`, retryable: false },
+    { labels: labels('ai-blocked'), body: failed({ ...transient, retry_safe: false }), retryable: false },
+    { labels: labels('ai-blocked'), body: null, retryable: false },
+  ];
+  f.needs.splice(0, f.needs.length, ...cases.map((c, i) => ({ ...item(i + 1), labels: c.labels })));
+  f.reads.mockImplementation(async (_, op) => {
+    const { body } = cases[(op as { issue: number }).issue - 1];
+    return body === null ? http({}, 500) : comment(body);
+  });
+  const rows = (await f.read()).needsYou;
+  expect(rows).toHaveLength(cases.length);
+  expect(rows.find(r => r.number === 6)?.reason.question?.id).toBe('q1');
+  expect(rows.map(r => [r.number, r.retryable])).toEqual(cases.map((c, i) => [i + 1, c.retryable]).reverse());
 });
