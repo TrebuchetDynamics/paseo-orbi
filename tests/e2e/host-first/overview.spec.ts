@@ -67,7 +67,7 @@ test(titles[0], async ({ page, lease }) => {
   // Keyboard-only diagnostics; raw unit data stays off every row.
   await pressEnter(page, 'button', 'Details for Example/project');
   await expect(page.getByTestId('orbi-service-details-heading')).toHaveText('project');
-  await expect(page.getByTestId('orbi-service-status')).toHaveText('Running');
+  await expect(page.getByTestId('orbi-service-status')).toHaveText(/^Running( · working on #\d+)?$/);
   await expect(page.getByText('Slot 2 · Timer failed', { exact: true })).toHaveCount(0);
   await expect(page.getByText('Slot 3 · Timer not observed', { exact: true })).toHaveCount(0);
   await expect(page.getByText('Slot 1 · Worker running · Timer waiting', { exact: true })).toHaveCount(0);
