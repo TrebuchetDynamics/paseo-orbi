@@ -235,7 +235,7 @@ describe('package_and_registration boundaries', () => {
     const reference = read('ORBI-API.md').split('## 0. Control reference')[1]?.split('\n## ')[0] ?? '';
     const documented = [...reference.matchAll(/^\| `([\w.]+)`/gm)].map(m => m[1]);
     expect([...new Set(documented)].sort(), 'Control reference vs server.handle').toEqual(registered.map(id => contracts.get(id)).sort());
-    expect(rpcNames.sort()).toEqual(['attention.list', 'blockers.list', 'blockers.read', 'deployments.act', 'deployments.candidates', 'deployments.config', 'deployments.list', 'deployments.milestones', 'fleet.read', 'github.account', 'home.overview', 'issues.answer', 'issues.command', 'issues.create', 'issues.explain', 'issues.get', 'issues.list', 'issues.relabel', 'issues.search', 'issues.suggest', 'issues.suggestions', 'jobs.list', 'runs.list', 'runs.read', 'services.inventory', 'workspace.shortcut']);
+    expect(rpcNames.sort()).toEqual(['attention.list', 'blockers.list', 'blockers.read', 'deployments.act', 'deployments.candidates', 'deployments.config', 'deployments.list', 'deployments.milestones', 'fleet.read', 'github.account', 'home.overview', 'issues.answer', 'issues.command', 'issues.create', 'issues.explain', 'issues.get', 'issues.list', 'issues.relabel', 'issues.search', 'issues.suggest', 'issues.suggestions', 'jobs.list', 'runs.list', 'runs.read', 'services.inventory', 'sessions.list', 'sessions.start', 'workspace.shortcut']);
     const port = read('server/read-ports.ts');
     expect([...port.matchAll(/command = '([^']+)'/g)].map(m => m[1]).sort()).toEqual(['gh', 'journalctl', 'systemctl']);
     expect(port.match(/'(?:POST|DELETE|PATCH|PUT)'/g)).toEqual(["'POST'", "'DELETE'", "'PATCH'", "'PATCH'", "'POST'", "'POST'"]);
