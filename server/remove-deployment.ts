@@ -4,8 +4,8 @@ import { basename, dirname, join } from 'node:path';
 import type { ValidatedDeployment } from './config';
 import type { Run } from './jobs';
 
-// A new user may not have a state directory yet. Check its filesystem without
-// creating anything until the helper has verified the stop.
+// A new user may not have a state directory yet. Check the filesystem it would
+// be on without creating it, so an early refusal leaves nothing behind.
 async function device(path: string): Promise<number> {
   try { return (await stat(path)).dev; }
   catch (error) {
