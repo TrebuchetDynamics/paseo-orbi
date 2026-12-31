@@ -35,14 +35,19 @@ function ticketFor(raw: z.infer<typeof RawIssue>, labels: Readonly<Record<string
 }
 
 const excludesQueue = ['in_progress', 'pr_opened', 'fix_needed', 'awaiting_merge', 'merged', 'needs_detail', 'human_review', 'blocked', 'epic'];
+type Labels = Readonly<Record<string, string>>;
+const hasRole = (raw: Pick<z.infer<typeof RawIssue>, 'labels'>, labels: Labels, role: string) => raw.labels.some(label => label.name === labels[role]);
+const inMergeStage = (raw: Pick<z.infer<typeof RawIssue>, 'labels'>, labels: Labels) => ['pr_opened', 'fix_needed', 'awaiting_merge'].some(role => hasRole(raw, labels, role));
+export const canRetry = (raw: Pick<z.infer<typeof RawIssue>, 'labels'>, labels: Labels, reports?: ReportSelection | null) =>
+  !inMergeStage(raw, labels) && hasRole(raw, labels, 'blocked') && !!reports?.complete && (reports.question.status === 'missing' || reports.answer.status === 'available');
 function availableActions(raw: z.infer<typeof RawIssue>, labels: Readonly<Record<string, string>>, reports?: ReportSelection, explanation?: Explanation | null): RelabelAction[] {
-  const has = (role: string) => raw.labels.some(label => label.name === labels[role]);
+  const has = (role: string) => hasRole(raw, labels, role);
   const actions: RelabelAction[] = [];
   if (raw.state === 'closed') return ['reopen'];
-  const mergeStage = ['pr_opened', 'fix_needed', 'awaiting_merge'].some(has);
+  const mergeStage = inMergeStage(raw, labels);
   if (has('dispatch')) actions.push('unqueue');
   else if (!excludesQueue.some(has)) actions.push('queue');
-  if (!mergeStage && has('blocked') && reports?.complete && (reports.question.status === 'missing' || reports.answer.status === 'available')) actions.push('retry');
+  if (canRetry(raw, labels, reports)) actions.push('retry');
   const reasons = explanation?.resume?.reasons.map(reason => reason.code);
   const live = reasons?.includes('held_by_live_runner');
   if (has('in_progress') && reasons) {
