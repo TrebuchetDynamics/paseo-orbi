@@ -87,23 +87,26 @@ it.each(['checkout_inside_deploy_home', 'cross_device', 'insights_running', 'sto
     const original = await stat(home);
     vi.mocked(stat).mockResolvedValueOnce(original).mockResolvedValueOnce(Object.assign(await stat(state), { dev: original.dev + 1 }));
   } else if (reason === 'insights_running') await writeFile(`${f.root}/active`, '');
-  else await writeFile(script, `print('{"action":"stop","error":{"code":"stop_unverified"}}')\nexit(1)`);
+  else await writeFile(script, `print('{"action":"stop","error":{"code":"stop_unverified","mutated":false}}')\nexit(1)`);
   expect(await remove()).toHaveProperty('jobId');
   const job = await finish();
   expect(job.reason).toBe(reason);
   if (reason === 'stop_unverified') expect(jobText(job)).toBe("Couldn't remove: stopping didn't finish (stop_unverified).");
   expect(await log().catch(() => '')).not.toMatch(/stop|disable|reload|reset/);
-  expect(await readdir(state)).toEqual([]);
+  // Only a stop that changed nothing leaves a record, and it is blank.
+  const record = `orbi-removing-${deploymentId}.txt`;
+  expect(await readdir(state)).toEqual(reason === 'stop_unverified' ? [record] : []);
+  if (reason === 'stop_unverified') expect(await readFile(`${state}/${record}`, 'utf8')).toBe('');
   expect(existsSync(home)).toBe(true);
   expect(await readdir(units)).toContain(names[0]);
 });
 
-it('adds timers known only to stop without disabling unlisted insights instances', async () => {
+it('does not record timers that stop reports but were not enabled', async () => {
   await writeFile(script, `print('{"action":"stop","status":"stopped","disabled_timers":["${prefix}@2.timer","${prefix}-insights@2.timer"]}')`);
   await remove();
   expect((await finish()).state).toBe('succeeded');
   const [dir] = await readdir(state);
-  expect(await readFile(`${state}/${dir}/enabled-timers.txt`, 'utf8')).toBe(`${runner}\n${insights}\n${prefix}@2.timer\n${prefix}-insights@2.timer\n`);
+  expect(await readFile(`${state}/${dir}/enabled-timers.txt`, 'utf8')).toBe(`${runner}\n${insights}\n`);
   expect(await log()).not.toContain('insights@2.timer');
 });
 
@@ -128,7 +131,7 @@ it('records and disables enabled template instances omitted by list-unit-files',
 
 it('removes an already stopped deployment with no enabled timers', async () => {
   await rm(`${units}/timers.target.wants/${runner}`);
-  await writeFile(script, `print('{"action":"stop","status":"stopped","disabled_timers":[]}')`);
+  await writeFile(script, `print('{"action":"stop","status":"stopped","disabled_timers":["${runner}","${prefix}@2.timer"]}')`);
   // Like systemd 255: a state filter that matches nothing exits 1.
   await writeFile(`${f.root}/systemctl`, `#!/bin/sh
 echo "$*" >> "$HOME/calls"
@@ -142,4 +145,36 @@ esac`, { mode: 0o755 });
   expect(await readFile(`${state}/${dir}/enabled-timers.txt`, 'utf8')).toBe('');
   expect(existsSync(home)).toBe(false);
   expect(await log()).not.toContain('disable --now');
+});
+
+it('keeps the original timers when retrying a removal that failed after disabling them', async () => {
+  const record = `${state}/orbi-removing-${deploymentId}.txt`;
+  // Disabling works once: a retry must not disable timers that are already off.
+  await writeFile(`${f.root}/systemctl`, `#!/bin/sh
+echo "$*" >> "$HOME/calls"
+case "$2" in
+list-unit-files) if test -f "$HOME/off"; then echo '${runner} disabled'; else echo '${runner} enabled'; echo '${insights} enabled'; fi;;
+disable) test ! -f "$HOME/off" || exit 1; touch "$HOME/off"; rm -f '${units}/timers.target.wants/${runner}'; test ! -f "$HOME/broken";;
+esac`, { mode: 0o755 });
+  await writeFile(`${f.root}/broken`, '');
+  await remove();
+  expect(await finish()).toMatchObject({ state: 'failed', reason: 'archive_failed', mutated: true });
+  expect(await readFile(record, 'utf8')).toBe(`${runner}\n${insights}\n`);
+  await rm(`${f.root}/broken`);
+  await config.refresh();
+  expect(await remove()).toHaveProperty('jobId');
+  expect((await finish()).state).toBe('succeeded');
+  const [dir, ...rest] = await readdir(state);
+  expect(rest).toEqual([]);
+  expect((await readFile(`${state}/${dir}/enabled-timers.txt`, 'utf8')).trim().split('\n').sort()).toEqual([insights, runner]);
+});
+
+it('stops nothing when the timer record cannot be saved', async () => {
+  await mkdir(`${state}/orbi-removing-${deploymentId}.txt`);
+  await remove();
+  const job = await finish();
+  expect(job).toMatchObject({ state: 'failed', reason: 'record_failed', mutated: false });
+  expect(jobText(job)).toContain('Nothing was stopped.');
+  expect(await log()).not.toMatch(/^stop$|disable --now/m);
+  expect(existsSync(home)).toBe(true);
 });
