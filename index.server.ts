@@ -19,6 +19,8 @@ import { servicesInventory } from './shared/services';
 import { candidates } from './server/create-deployment';
 import { deploymentsMilestones, deploymentsCandidates, deploymentsAct, issuesCommand, issuesSuggest, issuesSuggestions, jobsList } from './shared/jobs';
 import { Jobs } from './server/jobs';
+import { sessionsList, sessionsStart } from './shared/sessions';
+import { Sessions } from './server/sessions';
 import { workspaceShortcutStatus } from './shared/workspace-shortcut';
 
 export default function contribute(server: PluginServerContext) {
@@ -60,6 +62,15 @@ export default function contribute(server: PluginServerContext) {
   server.handle(issuesSuggestions, async ({ deploymentId }) => {
     await repository;
     return jobs.suggestions(deploymentId);
+  });
+  const sessions = new Sessions(config);
+  server.handle(sessionsList, async ({ deploymentId }, { paseo }) => {
+    await repository;
+    return sessions.list(deploymentId, paseo);
+  });
+  server.handle(sessionsStart, async (input, { paseo }) => {
+    await config.refresh(false);
+    return sessions.start(input, paseo);
   });
   server.handle(workspaceShortcutStatus, async input => (await repository).ports.shortcut(input.deploymentId));
   server.handle(issuesList, async input => (await github).listIssues(input.deploymentId, input.page, input.state, input.label ?? null));

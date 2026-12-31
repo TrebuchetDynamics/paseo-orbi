@@ -1,4 +1,4 @@
-import type { PluginServerContext } from '@getpaseo/plugin/server';
+import type { PluginHandlerContext, PluginServerContext } from '@getpaseo/plugin/server';
 import { readFile, writeFile } from 'node:fs/promises';
 import { expect, vi } from 'vitest';
 import contribute from '../../index.server';
@@ -6,6 +6,7 @@ import { deploymentsList } from '../../shared/common';
 import { githubAccount } from '../../shared/github-account';
 import { issuesAnswer, issuesCreate, issuesRelabel } from '../../shared/issues';
 import { deploymentsAct, deploymentsCandidates, deploymentsMilestones, issuesCommand, issuesSuggest, issuesSuggestions, jobsList, type Job } from '../../shared/jobs';
+import { sessionsList, sessionsStart } from '../../shared/sessions';
 import { refusedCopy } from '../../shared/copy';
 import { fixture } from '../helpers/fixtures';
 import { boundedWait, controlHost } from './harness';
@@ -18,14 +19,21 @@ export async function exerciseControls() {
     const host = await controlHost(home);
     vi.stubEnv('HOME', home);
     vi.stubEnv('PATH', host.bin);
-    type Handler = (input: unknown) => Promise<unknown>;
+    type Handler = (input: unknown, context: PluginHandlerContext) => Promise<unknown>;
     const handlers = new Map<string, Handler>();
     dispose = contribute({
       handle({ name }: { name: string }, handler: Handler) { handlers.set(name, handler); },
     } as unknown as PluginServerContext);
+    const create = vi.fn(async () => ({ id: 'agent-new' }));
+    const context = { paseo: {
+      agents: { list: async () => ({ entries: [{ agent: { id: 'agent-1', cwd: home, title: null, provider: 'claude', model: 'opus',
+        status: 'idle', updatedAt: '2026-12-23T00:00:00.000Z', labels: { 'orbi.deployment': 'new' } } }] }) },
+      providers: { listAvailable: async () => ({ providers: [] }) },
+      workspaces: { open: async () => ({ agents: { create } }) },
+    } } as unknown as PluginHandlerContext;
     const seen = new Map<string, Set<string>>();
     async function rpc<T>(contract: { name: string; input: { parse(input: unknown): unknown }; output: { parse(output: unknown): T } }, input: object = {}) {
-      const result = await handlers.get(contract.name)!(contract.input.parse(input));
+      const result = await handlers.get(contract.name)!(contract.input.parse(input), context);
       const serialized = JSON.stringify(result);
       expect(serialized, contract.name).not.toContain(home);
       expect(serialized, contract.name).not.toMatch(/\/home\/|\/tmp\/|CONTROL_TOKEN|CONTROL_STDERR|987654321|"pid"/i);
@@ -162,6 +170,10 @@ export async function exerciseControls() {
     discover(true);
     expected.push(orbi('suggest', '--config', config, '--repo', repo, '--json', '--count', '1'));
     await finish(await rpc(issuesSuggest, { ...target, count: 1 }), { action: 'suggest' });
+    const paseo = await rpc(sessionsList, target);
+    expect(paseo.sessions).toMatchObject([{ agentId: 'agent-1', issue: null }]);
+    expect(await rpc(sessionsStart, { ...target, purpose: 'plan', choiceKey: paseo.choices[0].key })).toEqual({ agentId: 'agent-new' });
+    expect(create).toHaveBeenCalledTimes(1);
     expect(await rpc(issuesSuggestions, target)).toMatchObject({ items: [{ issue: 42, title: 'Tags' }] });
     discover(true);
     expected.push(ctl('list-units', 'orbi-new-insights@*.service', '--state=active,activating', '--plain', ...flags),
