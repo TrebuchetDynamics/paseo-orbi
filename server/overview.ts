@@ -1,9 +1,9 @@
-import { reportLimit } from '../shared/attention';
 import type { Problem } from '../shared/common';
 import { attentionRoles, type Overview } from '../shared/overview';
 import type { ServiceInventory } from '../shared/services';
 import type { ConfigRepository, ValidatedDeployment } from './config';
-import type { GitHubReader, SearchItem } from './github';
+import type { ReportSelection } from '../shared/issues';
+import { canRetry, type GitHubReader, type SearchItem } from './github';
 
 type Repo = { deployment: ValidatedDeployment; counts: Overview['repos'][number] };
 type Section = Overview['sections']['needsYou'];
@@ -101,12 +101,17 @@ export class OverviewReader {
     }
     result.merged = result.merged.sort((a, b) => Date.parse(b.closedAt) - Date.parse(a.closedAt)).slice(0, 10);
     candidates.sort((a, b) => Date.parse(b.item.updated_at) - Date.parse(a.item.updated_at));
-    if (candidates.length > reportLimit) partial(result.sections.needsYou, { source: 'github', code: 'read_limit' });
+    // Two at a time leaves child-process slots free for service reads.
+    const reads: ReportSelection[] = [];
+    const queue = candidates.entries();
+    await Promise.all([1, 2].map(async () => {
+      for (const [index, { repo, item }] of queue) reads[index] = await this.github.readIssueReports(repo.deployment.id, item.number, item.updated_at);
+    }));
     for (const [index, { repo, item, role }] of candidates.entries()) {
       const { number, title, updated_at: updatedAt } = item;
-      const reports = index < reportLimit ? await this.github.readIssueReports(repo.deployment.id, number, updatedAt) : null;
-      if (reports && !reports.complete) for (const problem of reports.problems) partial(result.sections.needsYou, problem);
-      const current = reports?.complete ? reports : null;
+      const reports = reads[index];
+      if (!reports.complete) for (const problem of reports.problems) partial(result.sections.needsYou, problem);
+      const current = reports.complete ? reports : null;
       const failure = current?.failure.status === 'available' ? current.failure.data : undefined;
       const question = current?.question.status === 'available' ? current.question.data : undefined;
       if (role === 'awaiting_merge' && !failure && !question) continue;
@@ -114,6 +119,7 @@ export class OverviewReader {
       const recovering = failure?.reason_code === 'base_ci_red' && (state === 'waiting' || state === 'resuming');
       result.needsYou.push({ ...origin(repo), number, title, updatedAt, url: `https://github.com/${repo.counts.repo}/issues/${number}`,
         class: recovering ? 'recovering' : 'needs_you', answered: current?.answer.status === 'available' && current.answer.data.q === question?.id,
+        retryable: failure?.retry_safe === true && canRetry(item, repo.deployment.labels, current),
         reason: { labelRole: role, question, failure: failure && { reason_code: failure.reason_code, action_code: failure.action_code, retry_safe: failure.retry_safe } } });
       repo.counts.needsYou++;
     }
