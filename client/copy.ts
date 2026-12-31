@@ -1,6 +1,6 @@
 import type { InventoryGroup, InventoryUnit } from '../shared/services';
+import { instancesOf, isFailed, isWorking, serviceState, type ServiceState } from '../shared/service-state';
 
-export const isFailed = (unit: InventoryUnit | undefined) => unit?.runtime != null && (unit.runtime.activeState === 'failed' || unit.runtime.subState === 'failed');
 export const compareSlots = (left: string, right: string) => {
   const a = left.replace(/^0+/, '') || '0', b = right.replace(/^0+/, '') || '0';
   return a.length - b.length || a.localeCompare(b) || left.localeCompare(right);
@@ -37,28 +37,26 @@ export function slotState(unit: InventoryUnit | undefined, timer = false): strin
   return `${subject} ${runtime.activeState}/${runtime.subState}`;
 }
 
-export const isTemplate = (unit: InventoryUnit) => /@\.(service|timer)$/.test(unit.id);
+const badges = {
+  running: { text: 'Running', tone: 'running' }, failed: { text: 'Failed', tone: 'attention' }, idle: { text: 'Idle', tone: 'ok' },
+  stopped: { text: 'Stopped', tone: 'muted' }, unknown: { text: 'Unknown', tone: 'muted' },
+} as const;
+const ranks: Record<ServiceState, number> = { failed: 0, running: 1, idle: 2, stopped: 3, unknown: 4 };
+export const stoppedText = (interrupted: boolean) => interrupted ? 'Stopped · last run was interrupted' : 'Stopped';
 
-// Only a running service instance counts as a worker. A schedule, an
-// installed template or an active/exited process is not a running worker.
-export function serviceHealth(group: InventoryGroup) {
-  const instances = group.units.filter(unit => !unit.auxiliary && !isTemplate(unit));
+export function serviceHealth(group: InventoryGroup, complete: boolean) {
+  const { state, interrupted } = serviceState(group, complete);
+  const badge = badges[state];
+  if (state === 'stopped') return { state, badge, summary: stoppedText(interrupted), failure: null, rank: ranks.stopped };
+  const instances = instancesOf(group);
   const workers = instances.filter(unit => unit.kind === 'service');
   const timers = instances.filter(unit => unit.kind === 'timer');
-  const running = workers.filter(({ runtime }) => runtime?.activeState === 'active' && runtime.subState === 'running').length;
+  const running = workers.filter(isWorking).length;
   const idle = workers.filter(({ runtime }) => runtime?.loadState === 'loaded' && runtime.activeState === 'inactive' && runtime.subState === 'dead').length;
   const active = timers.filter(unit => unit.runtime?.activeState === 'active' && !isFailed(unit)).length;
-  const waiting = timers.some(({ runtime }) => runtime?.activeState === 'active' && runtime.subState === 'waiting');
   const failure = failureSummary(group);
-  const templatesOnly = !instances.length && group.units.length > 0;
-  const badge = failure ? { text: 'Failed', tone: 'attention' } as const
-    : running ? { text: 'Running', tone: 'running' } as const
-    : idle && idle === workers.length ? { text: 'Idle', tone: 'ok' } as const
-    : waiting ? { text: 'Waiting', tone: 'waiting' } as const
-    : { text: templatesOnly ? 'Templates' : 'Unknown / transitional', tone: 'muted' } as const;
   const facts: string[] = [];
-  if (templatesOnly) facts.push('Templates installed · No running instance observed');
-  else if (workers.length <= 1 && timers.length <= 1 && (!workers.length || !timers.length || slotOf(group, workers[0]) === slotOf(group, timers[0]))) {
+  if (workers.length <= 1 && timers.length <= 1 && (!workers.length || !timers.length || slotOf(group, workers[0]) === slotOf(group, timers[0]))) {
     if (workers.length) facts.push(slotState(workers[0]));
     if (timers.length) facts.push(slotState(timers[0], true));
   } else {
@@ -67,5 +65,5 @@ export function serviceHealth(group: InventoryGroup) {
     if (active && !(idle && running && active === workers.length)) facts.push(`${active} timer${active === 1 ? '' : 's'} active`);
   }
   const summary = facts.join(' · ') || (failure ? 'Failure observed' : 'Activity unknown');
-  return { badge, summary, failure, rank: failure ? 0 : running ? 1 : waiting ? 2 : 3 };
+  return { state, badge, summary, failure, rank: ranks[state] };
 }
