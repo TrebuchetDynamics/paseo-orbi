@@ -2,6 +2,7 @@ import type { PluginHandlerContext, PluginServerContext } from '@getpaseo/plugin
 import { readFile, writeFile } from 'node:fs/promises';
 import { expect, vi } from 'vitest';
 import contribute from '../../index.server';
+import { servicesBoard, servicesWork } from '../../shared/board';
 import { deploymentsList } from '../../shared/common';
 import { githubAccount } from '../../shared/github-account';
 import { issuesAnswer, issuesCreate, issuesRelabel } from '../../shared/issues';
@@ -184,6 +185,16 @@ export async function exerciseControls() {
     discover(false);
     expect((await rpc(deploymentsList)).entries).toEqual(initial);
     expect(await host.calls()).toEqual(expected);
+
+    expect((await rpc(servicesBoard)).services).toMatchObject([
+      { deploymentId: 'alpha', state: 'running', model: { model: 'small' } },
+      { deploymentId: 'beta', state: 'running', model: { model: 'large' } },
+    ]);
+    // The control binaries reject status; both workers must remain visible.
+    expect(await rpc(servicesWork)).toMatchObject({ state: 'partial', work: [
+      { deploymentId: 'alpha', slot: 1, issue: null }, { deploymentId: 'beta', slot: 1, issue: null },
+    ] });
+    expect((await host.calls()).slice(expected.length).sort()).toEqual(['alpha', 'beta'].map(id => [host.cli(id), 'status', '--json']));
 
     // A new action in an existing RPC needs a successful scenario step and a reference row.
     const actions = deploymentsAct.input.options.flatMap(({ shape: { action } }) => 'options' in action ? action.options : [action.value]);
