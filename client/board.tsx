@@ -31,6 +31,10 @@ export function useBoard(hostId: string, reach: Reach) {
   return useSnapshot(hostId, reach, servicesBoard.name, useRpc(servicesBoard));
 }
 
+export function useWork(hostId: string, reach: Reach) {
+  return useSnapshot(hostId, reach, servicesWork.name, useRpc(servicesWork));
+}
+
 function currentIssue(deploymentId: string | null, work: ReturnType<typeof useSnapshot<Work>>) {
   if (work.claim.reading) return 'Reading issue…';
   if (!work.claim.reach || work.claim.stale || work.claim.state === 'unavailable') return 'Issue unavailable';
@@ -47,7 +51,7 @@ export function ServiceBoard({ connected, foreground, hostBusy, refreshHost, ...
   const client = useQueryClient();
   const reach = { connected, foreground };
   const board = useBoard(hostId, reach);
-  const work = useSnapshot(hostId, reach, servicesWork.name, useRpc(servicesWork));
+  const work = useWork(hostId, reach);
   const overview = useOverview(hostId, reach);
   const { claim, observation } = board;
   const account = useAccount(props, claim.reach);

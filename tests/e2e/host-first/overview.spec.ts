@@ -67,7 +67,7 @@ test(titles[0], async ({ page, lease }) => {
   // Keyboard-only diagnostics; raw unit data stays off every row.
   await page.getByTestId('orbi-family-orbi-demo').press('Enter');
   await expect(page.getByTestId('orbi-service-details-heading')).toHaveText('project');
-  await expect(page.getByTestId('orbi-service-status')).toHaveText(/^Running( · working on #\d+)?$/);
+  await expect(page.getByTestId('orbi-service-status')).toHaveText(/^Running( · #\d+( .+)?)?$/);
   await expect(page.getByText('Slot 2 · Timer failed', { exact: true })).toHaveCount(0);
   await expect(page.getByText('Slot 3 · Timer not observed', { exact: true })).toHaveCount(0);
   await expect(page.getByText('Slot 1 · Worker running · Timer waiting', { exact: true })).toHaveCount(0);
@@ -105,7 +105,8 @@ test(titles[1], async ({ page, lease }) => {
   await pressEnter(page, 'button', 'Diagnostics');
   await expect(page.getByText(/Unit origin is not verified; this association is display-only\./)).toBeVisible();
   // The authorized association is the only drill-down route.
-  await pressEnter(page, 'button', 'Issues for project');
+  await pressEnter(page, 'button', 'More');
+  await pressEnter(page, 'button', 'Issues');
   await expect(page.getByTestId('plugin-surface-title').filter({ visible: true })).toHaveText('Orbi');
   // The repository chip identifies the Issues list selected by the drill-down.
   await expect(page.getByLabel('Search issues or #number', { exact: true })).toBeVisible();
@@ -153,7 +154,8 @@ test(titles[4], async ({ page, lease }) => {
   await openServices(page, host);
   await page.getByTestId('orbi-family-orbi-demo').press('Enter');
   await pressEnter(page, 'button', 'Diagnostics');
-  await pressEnter(page, 'button', 'Issues for project');
+  await pressEnter(page, 'button', 'More');
+  await pressEnter(page, 'button', 'Issues');
   await expect(page.getByLabel('Search issues or #number', { exact: true })).toBeVisible();
 });
 

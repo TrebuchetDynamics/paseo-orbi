@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { PluginClientContext, PluginHostProps } from '@getpaseo/plugin/client';
+import type { PluginClientContext, PluginHostProps, PluginScreenProps } from '@getpaseo/plugin/client';
 import { useRpc } from '@getpaseo/plugin/client';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Text, View } from 'react-native';
@@ -14,6 +14,10 @@ import { instancesOf, isFailed, isScheduled, isTemplate, isWorking, serviceState
 import { compareSlots, serviceHealth, slotOf, slotState, stoppedText } from './copy';
 import { ActionButton } from './action-button';
 import { associationOf, authorizedEntry, type CatalogEvidence } from './repository-catalog';
+import type { Work } from '../shared/board';
+import { useBoard, useWork } from './board';
+import { NeedsYouRows } from './needs-you';
+import { RecentSessions, SessionButton } from './session-sheet';
 import { formatLocalTime } from './time';
 
 const unitLine = (unit: InventoryUnit) => {
@@ -46,7 +50,7 @@ function groupUnits(group: InventoryGroup) {
 // systemctl prints UTC timestamps with a weekday, which native Date.parse need not accept.
 const triggerTime = (value?: string | null) => value?.replace(/^\w{3} (\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d)(?:\.\d+)? UTC$/, '$1T$2Z') ?? '';
 
-function deploymentStatus(group: InventoryGroup, complete: boolean, fleet?: FleetSnapshot): { stop: boolean; line: string; issue?: number | null } {
+function deploymentStatus(group: InventoryGroup, complete: boolean, work: Work['work'], fleet?: FleetSnapshot): { stop: boolean; line: string; issue?: number | null } {
   const instances = instancesOf(group);
   const workers = instances.filter(isWorking);
   const timers = instances.filter(isScheduled);
@@ -54,9 +58,12 @@ function deploymentStatus(group: InventoryGroup, complete: boolean, fleet?: Flee
   // Which control is offered keeps its own rule: a starting or finishing worker alone does not offer Stop.
   const status = { stop: timers.length > 0 || workers.some(({ runtime }) => runtime?.activeState === 'active' && runtime.subState === 'running') };
   if (state === 'running') {
+    const current = work.find(row => row.deploymentId === group.deploymentId && row.issue &&
+      workers.some(worker => slotOf(group, worker) === String(row.slot)))?.issue;
+    if (current) return { ...status, issue: current.number, line: `Running · #${current.number} ${current.title}` };
     const issue = fleet?.status?.slots.find(slot => slot.held && slot.issue && slot.repo === fleet.repo &&
       workers.some(worker => slotOf(group, worker) === String(slot.slot)))?.issue;
-    return { ...status, issue, line: issue ? `Running · working on #${issue}` : 'Running' };
+    return { ...status, issue, line: issue ? `Running · #${issue}` : 'Running' };
   }
   if (state === 'failed') {
     const failed = instances.find(isFailed);
@@ -97,7 +104,10 @@ function SettingChoices({ hostId, deploymentId, action, theme, submit, cancel }:
   </View>;
 }
 
-function FamilyActions({ model, milestone, hostId, hostLabel, entry, capacity, stop, status, theme, stale, reachable }: {
+type Navigation = { navigation?: PluginScreenProps['navigation']; openScreen: PluginClientContext['openScreen'] };
+
+function FamilyActions({ navigation, openScreen, started, model, milestone, hostId, hostLabel, entry, capacity, stop, status, theme, stale, reachable }: Navigation & {
+  started: (id: string) => void;
   hostId: string; hostLabel: string; entry: DeploymentCatalog['entries'][number];
   model: string; milestone: string; capacity: number; stop: boolean; status: string; theme: PluginHostProps['theme']; stale: boolean; reachable: boolean;
 }) {
@@ -106,7 +116,7 @@ function FamilyActions({ model, milestone, hostId, hostLabel, entry, capacity, s
   const list = useRpc(jobsList);
   const client = useQueryClient();
   const [confirm, setConfirm] = useState<keyof typeof confirmation | null>(null);
-  const [choice, setChoice] = useState<'model' | 'milestone' | null>(null);
+  const [choice, setChoice] = useState<'model' | 'milestone' | 'remove' | null>(null);
   const [more, setMore] = useState(false);
   const [slots, setSlots] = useState(1);
   const [sending, setSending] = useState(false);
@@ -124,8 +134,8 @@ function FamilyActions({ model, milestone, hostId, hostLabel, entry, capacity, s
   const busy = sending || running || !data || isError || !reachable;
   const disabled = unavailable || busy;
   useEffect(() => {
-    if (stale || busy) setChoice(null);
-    if (stale || disabled) { setConfirm(null); setMore(false); }
+    if (stale || busy) { setChoice(null); setMore(false); }
+    if (stale || disabled) setConfirm(null);
   }, [stale, disabled, busy]);
   useEffect(() => {
     if (!job?.endedAt || stale) return;
@@ -160,24 +170,27 @@ function FamilyActions({ model, milestone, hostId, hostLabel, entry, capacity, s
   return <View style={{ gap: 8 }}>
     {isError ? <Text style={text}>Couldn't check job progress. Retrying…</Text>
       : sending ? <Text style={text}>Submitting…</Text> : progress && progress !== status && <Text style={text}>{progress}</Text>}
-    {!stale && choice && !busy && <SettingChoices hostId={hostId} deploymentId={deploymentId} theme={theme}
+    {!stale && choice === 'remove' && !disabled && <RemoveDeployment key={entry.repo} entry={entry} hostLabel={hostLabel} theme={theme}
+      started={started} cancel={() => setChoice(null)} />}
+    {!stale && choice && choice !== 'remove' && !busy && <SettingChoices hostId={hostId} deploymentId={deploymentId} theme={theme}
       action={choice} submit={submit} cancel={() => setChoice(null)} />}
     {!stale && !confirm && !choice && <View style={row}>
       {stop ? <ActionButton label="Stop" accessibilityName="Stop" variant="primary" theme={theme} disabled={disabled} onPress={() => setConfirm('stop')} />
         : <ActionButton label="Start" accessibilityName="Start" variant="primary" theme={theme} disabled={disabled}
           onPress={() => void submit({ deploymentId, action: 'start' })} />}
-      <ActionButton label="More" accessibilityName="More" theme={theme} disabled={disabled} onPress={() => setMore(true)} />
-      <ActionButton label="Check health" accessibilityName="Check health" theme={theme} disabled={disabled}
-        onPress={() => void submit({ deploymentId, action: 'health' })} />
-      <ActionButton label="Send test message" accessibilityName="Send test message" theme={theme} disabled={busy}
-        onPress={() => void submit({ deploymentId, action: 'notify' })} />
-      <ActionButton theme={theme} label={model} accessibilityName={model} disabled={disabled} onPress={() => setChoice('model')} />
-      <ActionButton theme={theme} label={milestone} accessibilityName={milestone} disabled={busy} onPress={() => setChoice('milestone')} />
-      <Sheet theme={theme} title="More" open={more && !disabled} onOpenChange={setMore} items={[
-        { id: 'update', title: 'Update', onPress: () => setConfirm('update') },
-        { id: 'slots', title: `Slots: ${capacity}`, onPress: () => { setSlots(capacity); setConfirm('slots'); } },
-      ]} />
+      <SessionButton navigation={navigation} hostId={hostId} hostLabel={hostLabel} deploymentId={deploymentId} deploymentLabel={entry.label} theme={theme} />
+      <ActionButton label="More" accessibilityName="More" theme={theme} disabled={busy} onPress={() => setMore(true)} />
     </View>}
+    <Sheet theme={theme} title="More" open={more && !stale && !busy} onOpenChange={setMore} items={[
+      { id: 'issues', title: 'Issues', onPress: () => openScreen({ screenId: 'issues', params: { deploymentId } }) },
+      { id: 'update', title: 'Update', disabled, onPress: () => setConfirm('update') },
+      { id: 'slots', title: `Slots: ${capacity}`, disabled, onPress: () => { setSlots(capacity); setConfirm('slots'); } },
+      { id: 'milestone', title: milestone, onPress: () => setChoice('milestone') },
+      { id: 'health', title: 'Check health', disabled, onPress: () => void submit({ deploymentId, action: 'health' }) },
+      { id: 'notify', title: 'Send test message', onPress: () => void submit({ deploymentId, action: 'notify' }) },
+      { id: 'remove', title: 'Remove deployment', disabled, onPress: () => setChoice('remove') },
+    ]} />
+    {!stale && !confirm && !choice && <ActionButton theme={theme} label={model} accessibilityName={model} disabled={disabled} onPress={() => setChoice('model')} />}
     {!stale && confirm && !disabled && <>
       <Text style={text}>{confirmation[confirm]}</Text>
       <View style={row}>
@@ -197,11 +210,12 @@ function FamilyActions({ model, milestone, hostId, hostLabel, entry, capacity, s
   </View>;
 }
 
-function RemoveDeployment({ entry, hostLabel, theme, started }: {
+function RemoveDeployment({ entry, hostLabel, theme, started, cancel }: {
+  cancel: () => void;
   entry: DeploymentCatalog['entries'][number]; hostLabel: string; theme: PluginHostProps['theme']; started: (id: string) => void;
 }) {
   const call = useRpc(deploymentsAct);
-  const [typed, setTyped] = useState<string | null>(null);
+  const [typed, setTyped] = useState('');
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
   const name = entry.repo.split('/')[1];
@@ -215,16 +229,13 @@ function RemoveDeployment({ entry, hostLabel, theme, started }: {
       else setError(result.refused === 'helper_missing' ? missingHelper(hostLabel) : refusedCopy[result.refused]);
     } catch { setError(creation.unknown); }
     setSending(false);
-    setTyped(null);
+    setTyped('');
   }
   return <View style={{ gap: 8 }}>
-    {typed === null ? <ActionButton theme={theme} label="Remove deployment" accessibilityName="Remove deployment" variant="danger"
-      disabled={!entry.helperInstalled} onPress={() => setTyped('')} /> : <>
-      <Text style={{ color: theme.colors.foreground }}>{`This stops Orbi for ${entry.repo} and archives its setup on ${hostLabel}. Your checkout and GitHub issues stay.`}</Text>
-      <LabeledInput theme={theme} label={`Type ${name} to confirm`} autoCapitalize="none" autoCorrect={false} value={typed} onChangeText={setTyped} editable={!sending} />
-      <ActionButton theme={theme} label="Remove" accessibilityName="Remove" variant="danger" disabled={typed !== name} busy={sending} onPress={() => void submit()} />
-      <ActionButton theme={theme} label="Cancel" accessibilityName="Cancel" disabled={sending} onPress={() => setTyped(null)} />
-    </>}
+    <Text style={{ color: theme.colors.foreground }}>{`This stops Orbi for ${entry.repo} and archives its setup on ${hostLabel}. Your checkout and GitHub issues stay.`}</Text>
+    <LabeledInput theme={theme} label={`Type ${name} to confirm`} autoCapitalize="none" autoCorrect={false} value={typed} onChangeText={setTyped} editable={!sending} />
+    <ActionButton theme={theme} label="Remove" accessibilityName="Remove" variant="danger" disabled={typed !== name} busy={sending} onPress={() => void submit()} />
+    <ActionButton theme={theme} label="Cancel" accessibilityName="Cancel" disabled={sending} onPress={cancel} />
     {error && <Text accessibilityRole="alert" style={{ color: theme.colors.foreground }}>{error}</Text>}
   </View>;
 }
@@ -234,11 +245,10 @@ function RemoveDeployment({ entry, hostLabel, theme, started }: {
 // passed or stale unit/path can never become authority for what is shown. The
 // service name, health summary and freshness lead; setup material and
 // the raw unit records never occupy the default view.
-export function ServiceDetails({ hostId, hostLabel, group, complete, name, theme, entries, openScreen, lastSeen, catalogEvidence, reachable }: {
+export function ServiceDetails({ hostId, hostLabel, group, complete, name, theme, entries, openScreen, navigation, lastSeen, catalogEvidence, reachable }: Navigation & {
   hostId: string; hostLabel: string; theme: PluginHostProps['theme'];
   group: InventoryGroup | null; complete: boolean; name: string | null;
   entries: DeploymentCatalog['entries'] | null;
-  openScreen: PluginClientContext['openScreen'];
   // Retained evidence keeps its last successful time here too, so the facts on
   // this view never read as a current observation.
   lastSeen: string | null; reachable: boolean;
@@ -254,6 +264,9 @@ export function ServiceDetails({ hostId, hostLabel, group, complete, name, theme
   const readConfig = useRpc(deploymentsConfig);
   const deploymentId = entry?.id ?? '';
   const enabled = !!entry && reachable && lastSeen === null;
+  const reach = { connected: enabled, foreground: reachable };
+  const board = useBoard(hostId, reach);
+  const work = useWork(hostId, reach);
   const { observation } = useObservationQuery<FleetSnapshot>({ hostId, deploymentId, selector: 'fleet.read',
     connected: enabled, foreground: reachable, read: () => readFleet({ deploymentId }) });
   const config = useQuery({ queryKey: ['paseo-orbi', hostId, deploymentId, 'deployments.config'], enabled, retry: false,
@@ -283,7 +296,8 @@ export function ServiceDetails({ hostId, hostLabel, group, complete, name, theme
   const { numbered, templates, other } = groupUnits(group);
   const count = numbered.length;
   const fleet = observation?.state === 'available' || observation?.state === 'partial' ? observation.data : null;
-  const { line, issue, stop } = deploymentStatus(group, complete, fleet && fleet.repo === entry?.repo ? fleet : undefined);
+  const rows = enabled && !work.claim.stale ? work.observation?.data?.work : undefined;
+  const { line, issue, stop } = deploymentStatus(group, complete, rows ?? [], fleet && fleet.repo === entry?.repo ? fleet : undefined);
   const concurrency = config.data?.keys.max_concurrency;
   const configured = concurrency && 'value' in concurrency ? concurrency.value : null;
   const capacity = typeof configured === 'number' && Number.isInteger(configured) && configured >= 1 && configured <= 5
@@ -293,18 +307,17 @@ export function ServiceDetails({ hostId, hostLabel, group, complete, name, theme
     return field && 'value' in field && typeof field.value === 'string' ? field.value : config.isLoading ? 'Loading…' : 'Unavailable';
   };
   const provider = config.data?.keys.pi_provider;
-  const model = provider && 'value' in provider && provider.value ? `${provider.value}/${setting('pi_model')}` : setting('pi_model');
+  const configuredModel = !board.claim.stale && board.observation?.data?.services.find(service =>
+    service.group === group.label && service.deploymentId === deploymentId)?.model;
+  const model = configuredModel ? [`${configuredModel.provider}/${configuredModel.model}`, configuredModel.thinking].filter(Boolean).join(' · ')
+    : provider && 'value' in provider && provider.value ? `${provider.value}/${setting('pi_model')}` : setting('pi_model');
   const active = config.data?.keys.active_milestone;
   const milestone = active && 'value' in active && !active.value ? 'None' : setting('active_milestone');
   const raw = (unit: InventoryUnit) => <Text selectable key={unit.id} style={secondary}>{unitLine(unit)}</Text>;
   return <View testID="orbi-service-details" style={{ gap: 12, paddingBottom: 48 }}>
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-      <View style={{ flex: 1 }}>
-        <Text accessibilityRole="header" testID="orbi-service-details-heading" style={{ ...text, fontSize: 20, fontWeight: '600' }}>{entry?.label ?? name}</Text>
-        {entry && <Text testID="orbi-service-association" style={{ color: theme.colors.foregroundMuted }}>{entry.repo}</Text>}
-      </View>
-      {entry && <ActionButton label="Issues" accessibilityName={`Issues for ${entry.label}`} theme={theme} variant="quiet"
-        onPress={() => openScreen({ screenId: 'issues', params: { deploymentId } })} />}
+    <View>
+      <Text accessibilityRole="header" testID="orbi-service-details-heading" style={{ ...text, fontSize: 20, fontWeight: '600' }}>{entry?.label ?? name}</Text>
+      {entry && <Text testID="orbi-service-association" style={{ color: theme.colors.foregroundMuted }}>{entry.repo}</Text>}
     </View>
     {entry && issue ? <ActionButton theme={theme} variant="quiet" accessibilityName={line} style={{ paddingHorizontal: 0 }}
       onPress={() => openScreen({ screenId: 'issues', params: { deploymentId, issue: String(issue) } })}>
@@ -319,14 +332,12 @@ export function ServiceDetails({ hostId, hostLabel, group, complete, name, theme
     {lastSeen !== null && <Text testID="orbi-service-details-last-seen" style={text}>{`Last seen ${formatLocalTime(lastSeen)}. Current activity unknown.`}</Text>}
     {entry ? <>
       <FamilyActions key={`${hostId}:${entry.id}:${entry.helperInstalled}`} hostId={hostId} hostLabel={hostLabel}
+        navigation={navigation} openScreen={openScreen} started={setRemoving}
         model={`Model: ${model}`} milestone={`Milestone: ${milestone}`}
         entry={entry} capacity={capacity ?? 1} stop={stop} status={line} theme={theme} stale={lastSeen !== null} reachable={reachable} />
-      <Text accessibilityRole="header" style={{ ...text, fontWeight: '600' }}>Details</Text>
-      {[['Capacity', capacity ?? 'Unavailable'], ['Dispatch label', setting('dispatch_label')]].map(([label, value]) =>
-        <View key={label} style={{ flexDirection: 'row', gap: 12, justifyContent: 'space-between' }}>
-          <Text style={{ color: theme.colors.foregroundMuted }}>{label}</Text>
-          <Text style={{ ...text, flexShrink: 1 }}>{value}</Text>
-        </View>)}
+      {enabled && <NeedsYouRows board={board} key={deploymentId} hostId={hostId} deploymentId={deploymentId} theme={theme} openScreen={openScreen} {...reach} />}
+      {enabled && navigation && <RecentSessions key={`sessions:${deploymentId}`} navigation={navigation} hostId={hostId} hostLabel={hostLabel}
+        deploymentId={deploymentId} deploymentLabel={entry.label} theme={theme} />}
     </> : <Text testID="orbi-service-association" style={text}>{association.note}</Text>}
     {count > 0 && <ActionButton theme={theme} variant="quiet" label={`Slots (${count})`} accessibilityName={`Slots (${count})`}
       expanded={expanded} onPress={() => setExpanded(!expanded)} />}
@@ -334,6 +345,11 @@ export function ServiceDetails({ hostId, hostLabel, group, complete, name, theme
       <Text key={id} style={text}>{`Slot ${id} · ${slotState(service)} · ${slotState(timer, true)}`}</Text>)}
     <Disclosure theme={theme} quiet label="Diagnostics">
       <View accessibilityLabel="Service diagnostics" testID="orbi-service-diagnostics" style={{ gap: 8 }}>
+        {entry && [['Capacity', capacity ?? 'Unavailable'], ['Dispatch label', setting('dispatch_label')]].map(([label, value]) =>
+          <View key={label} style={{ flexDirection: 'row', gap: 12, justifyContent: 'space-between' }}>
+            <Text style={{ color: theme.colors.foregroundMuted }}>{label}</Text>
+            <Text style={{ ...text, flexShrink: 1 }}>{value}</Text>
+          </View>)}
         {count > 0 && <Text testID="orbi-service-slot-explanation" style={text}>{slotExplanation}</Text>}
         <ProblemDiagnostics theme={theme} problems={observation?.problems} rawOnly />
         {config.isError && <Text style={secondary}>Couldn't read deployment configuration.</Text>}
@@ -351,6 +367,5 @@ export function ServiceDetails({ hostId, hostLabel, group, complete, name, theme
         </View>
       </View>
     </Disclosure>
-    {entry && enabled && <RemoveDeployment key={`${entry.id}:${entry.repo}:${entry.helperInstalled}`} entry={entry} hostLabel={hostLabel} theme={theme} started={setRemoving} />}
   </View>;
 }

@@ -78,16 +78,23 @@ function cause({ failure, labelRole }: Stop['reason']) {
 
 type Result = { summary: string; retried?: Stop; error?: { row: Stop; message: string } };
 
-export function NeedsYou({ hostId, theme, openScreen, ...reach }: Reach & {
-  hostId: string; theme: Theme; openScreen: PluginClientContext['openScreen'];
+type Props = Reach & { hostId: string; theme: Theme; openScreen: PluginClientContext['openScreen'] };
+
+export function NeedsYou(props: Props) {
+  const board = useBoard(props.hostId, props);
+  return <NeedsYouRows {...props} board={board} />;
+}
+
+export function NeedsYouRows({ hostId, theme, openScreen, deploymentId, board, ...reach }: Props & {
+  deploymentId?: string; board: ReturnType<typeof useBoard>;
 }) {
   const query = useOverview(hostId, reach);
-  const board = useBoard(hostId, reach);
   const relabel = useRpc(issuesRelabel);
   const [pending, setPending] = useState<Stop[]>();
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<Result>();
-  const rows = query.data?.needsYou ?? [];
+  const all = query.data?.needsYou ?? [];
+  const rows = deploymentId ? all.filter(row => row.deploymentId === deploymentId) : all;
   const { decisions, groups, recovering } = groupRows(rows);
   const enabled = !query.unavailable('needsYou');
   const text = { color: theme.colors.foreground };
@@ -137,7 +144,7 @@ export function NeedsYou({ hostId, theme, openScreen, ...reach }: Reach & {
   const retried = result?.retried;
   const service = retried && stopped(retried);
   return <View testID="orbi-needs" style={{ gap: 12 }}>
-    <OverviewHeader theme={theme} query={query} section="needsYou" title="Needs you" />
+    <OverviewHeader theme={theme} query={query} section="needsYou" count={rows.length} title="Needs you" />
     {pending && <View style={{ gap: 6 }}>
       <Text style={text}>Retry for {pending[0].repoLabel}? {pending.map(row => `#${row.number}`).join(', ')}</Text>
       <View style={actions}>
