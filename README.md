@@ -12,6 +12,10 @@ current issues and queue counts. Tap a service to inspect its workers, or
 open **Needs you** to answer questions or retry a group of failures. Use **Host** to
 create a deployment, update all deployments or preview cleanup.
 
+Tap **Session** beside a service or on an issue, then tap a session to resume it.
+For a new session, choose **Unblock #N** (on an issue), **Plan new issues** or
+**Empty session**. Check the model and host before tapping **Start session**.
+
 ### Features
 
 | Capability | What you can do | Status |

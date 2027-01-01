@@ -1,3 +1,4 @@
+import { SessionButton } from './session-sheet';
 import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { issuesCommand, jobsList } from '../shared/jobs';
@@ -14,7 +15,7 @@ import { LabeledInput, Disclosure, Section, StatusBadge } from './ui';
 import { formatLocalTime } from './time';
 
 type Props = Reach & { issue: number; runId?: string; deploymentLabel: string; deploymentId: string; repo: string;
-  hostId: string; theme: PluginScreenProps['theme']; openScreen: PluginClientContext['openScreen'] };
+  hostId: string; hostLabel: string; navigation?: PluginScreenProps['navigation']; theme: PluginScreenProps['theme']; openScreen: PluginClientContext['openScreen'] };
 
 function useRun(props: Props, runId?: string | null) {
   const read = useRpc(runsRead);
@@ -276,6 +277,7 @@ export function IssueDetail(props: Props) {
   return <Section title={`Issue #${issue}`} theme={theme} claim={claimOf(detail.observation, props)} observedAt={detail.observation?.observedAt ?? null}
     refreshName="Refresh selected issue" refreshing={busy} refreshDisabled={!detail.canRefresh || busy} onRefresh={refresh}>
     <Text style={{ color: theme.colors.foregroundMuted }}>{props.deploymentLabel} ({repo})</Text>
+    <SessionButton {...props} />
     {heading('Status')}
     <ObservationView {...props} {...detail}>{({ issue }) => <>
       <Text style={text}>{issue.title}</Text>

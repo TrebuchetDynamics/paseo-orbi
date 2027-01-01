@@ -55,6 +55,20 @@ The sidebar opens the [Services board](#services) for the selected host. Switchi
 - Expand **Recently merged** to see the first five closed issues labeled `ai-merged`. **Show more** reveals up to ten.
 - **Host** offers **New deployment**, **Update all** and **Clean up**. Confirm an update or review the cleanup preview before removing anything. Check the job result before retrying.
 
+### Paseo sessions
+
+Tap **Session** beside a configured service or on an issue. Older Paseo apps
+without agent navigation hide this button. Tap a title to reopen that session
+on the selected host. Sessions labelled with the current issue appear first.
+Opening a session does not send a message or take control of a running worker.
+
+To start an agent, choose **Unblock #N** from the issue, or choose **Plan new
+issues** or **Empty session** from either screen. The first model is selected
+by default. If none are listed, start any session in Paseo once and come back.
+Check the model and host: only **Start session** creates the agent and can use
+your model account. If the start is uncertain, check the refreshed list for
+the session before trying again to avoid starting a second agent.
+
 ## What the data means
 
 - **Current** describes a successful observation, not a guarantee that the process is still running. Foreground summaries normally refresh every 30 seconds while connected. Issue detail reads on selection or Refresh. A failed refresh or 60 seconds without success can leave **Stale** evidence. **Offline** means the selected host is disconnected. Reconnect and refresh before acting.
