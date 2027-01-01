@@ -15,6 +15,8 @@ import { attentionList } from './shared/attention';
 import { OverviewReader } from './server/overview';
 import { AttentionReader } from './server/attention';
 import { BlockersReader } from './server/blockers';
+import { servicesBoard, servicesWork } from './shared/board';
+import { readBoard, readWork } from './server/board';
 import { servicesInventory } from './shared/services';
 import { candidates } from './server/create-deployment';
 import { deploymentsMilestones, deploymentsCandidates, deploymentsAct, issuesCommand, issuesSuggest, issuesSuggestions, jobsList } from './shared/jobs';
@@ -43,6 +45,8 @@ export default function contribute(server: PluginServerContext) {
     return config.catalog();
   });
   server.handle(deploymentsConfig, async input => readDeploymentConfig(await repository, (await ports).orbi, input.deploymentId, input.manualRefresh));
+  server.handle(servicesBoard, input => readBoard(config, input.manualRefresh));
+  server.handle(servicesWork, async input => readWork(config, await config.services(input.manualRefresh)));
   server.handle(servicesInventory, async input => config.services(input.manualRefresh));
   const jobs = new Jobs(config);
   server.handle(deploymentsMilestones, async input => (await ports).milestones(input.deploymentId));

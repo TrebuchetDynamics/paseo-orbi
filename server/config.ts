@@ -84,18 +84,23 @@ function instance(group: InventoryGroup) {
   return `${group.label}@${slots.sort((a, b) => Number(a) - Number(b))[0] ?? '1'}.service`;
 }
 
+type GroupSetup = { entryId: string | null; label: string; repo: string | null; setup: 'ok' | 'invalid' | 'missing' };
+
 export class ConfigRepository {
   readonly ports = new ReadPorts(this);
   private readonly inventory;
   private view: DeploymentCatalog = { state: 'unconfigured', entries: [], problems: [] };
   private deployments = new Map<string, ValidatedDeployment>();
   private missing = new Set<string>();
+  private setups = new Map<string, GroupSetup>();
+  private boardFreshUntil = 0;
   private nextRead = 0;
   private pending?: Promise<void>;
   constructor(private readonly signal?: AbortSignal) {
     this.inventory = createServiceInventory({ enabled: true, claims: () => [], port: this.ports, signal });
   }
   invalidate() {
+    this.boardFreshUntil = 0;
     this.nextRead = 0;
     this.inventory.invalidate();
   }
@@ -107,10 +112,21 @@ export class ConfigRepository {
     if (!manual && this.ports.clock().getTime() < this.nextRead) return Promise.resolve();
     this.inventory.invalidate();
     this.nextRead = this.ports.clock().getTime() + 60_000;
-    this.pending = this.discover(manual).finally(() => {
+    this.pending = this.discover(manual).then(() => {
+      // Board reads reuse a full minute after publication, even on a slow host.
+      if (this.nextRead !== 0) this.boardFreshUntil = this.ports.clock().getTime() + 60_000;
+    }).finally(() => {
       this.pending = undefined;
     });
     return this.pending;
+  }
+  async board(manual = false) {
+    if (manual || !this.boardFreshUntil) await this.refresh(manual);
+    else if (this.ports.clock().getTime() >= this.boardFreshUntil) {
+      void this.refresh(false).catch(() => { this.view = { ...this.view, problems: [problem('refresh_failed')] }; });
+    }
+    const inventory = await this.inventory({ manualRefresh: manual });
+    return { inventory, setups: this.setups, deployments: this.deployments, problems: this.view.problems };
   }
   async services(manual = false) {
     await this.refresh(manual);
@@ -133,6 +149,7 @@ export class ConfigRepository {
     const catalog: DeploymentCatalog = { state: 'unconfigured', entries: [], problems: [] };
     const valid = new Map<string, ValidatedDeployment>();
     const missing = new Set<string>();
+    const entries = new Map<string, DeploymentCatalog['entries'][number]>();
     const helperInstalled = families.length > 0 && await installedHelper() !== null;
     const versions = new Map<string, string>();
     const login = families.length ? await githubLogin() : null;
@@ -153,13 +170,15 @@ export class ConfigRepository {
         missing.add(group.label); continue;
       }
       if (catalog.entries.length === 32) {
-        catalog.state = 'invalid'; catalog.entries = []; valid.clear(); catalog.problems.push(problem('too_many_deployments')); break;
+        catalog.state = 'invalid'; catalog.entries = []; valid.clear(); entries.clear();
+        catalog.problems.push(problem('too_many_deployments')); break;
       }
       catalog.state = 'configured';
       const fallback = 'd-' + createHash('sha256').update(configPath).digest('hex').slice(0, 12);
       const safe: DeploymentCatalog['entries'][number] = { id: fallback, label: group.label, repo: '',
         status: 'invalid_config', problems: [], adapter: 'orbi-unknown', capacity: null, helperInstalled };
       catalog.entries.push(safe);
+      entries.set(group.label, safe);
       try {
         const toml = parse(text), base = dirname(configPath);
         const repoDir = tomlPath(toml.repo_dir ?? '.', base);
@@ -202,10 +221,19 @@ export class ConfigRepository {
         valid.delete(entry.id); entry.status = 'invalid_config'; entry.problems.unshift(problem('duplicate_deployment'));
       }
     }
+    const setups = new Map<string, GroupSetup>();
+    if (catalog.state !== 'invalid') {
+      for (const label of missing) setups.set(label, { entryId: null, label, repo: null, setup: 'missing' });
+    }
+    for (const [group, entry] of entries) {
+      setups.set(group, { entryId: entry.id, label: entry.label, repo: entry.repo || null,
+        setup: entry.status === 'available' ? 'ok' : 'invalid' });
+    }
     // Publish only after the entire pass, including duplicate detection.
     this.view = catalog;
     this.deployments = valid;
     this.missing = missing;
+    this.setups = setups;
   }
   catalog(): DeploymentCatalog { return structuredClone(this.view); }
   unitClaims(): readonly UnitFamilyClaim[] { return [...this.deployments.values()].map(({ id, unitName }) => ({ id, unitName })); }

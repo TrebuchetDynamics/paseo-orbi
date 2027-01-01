@@ -18,6 +18,8 @@ Commands below use `R` for the discovered `OWNER/REPO`, `N` for an issue number,
 | `home.overview` Overview | Home | GitHub issue search, service inventory and `orbi status --json` | Host overview, across discovered repositories |
 | `attention.list` Needs attention | RPC only | GitHub open issues and reports | Selected deployment |
 | `github.account` Account and budgets | Services | `gh api user` and `gh api rate_limit` | Even without deployments; refresh after signing in |
+| `services.board` Service board | Services | Host inventory and cached deployment discovery | State, setup and Pi selection for every runner family; expired discovery refreshes in the background unless manually refreshed |
+| `services.work` Current work | Services | Host inventory and concurrent `orbi status --json` reads | Held slots, issues and latest activity; a failed read retains worker slots without issues |
 | `services.inventory` Refresh services | Services | `systemctl --user list-units` and `list-unit-files` | Host inventory, including unlinked units |
 | `fleet.read` Worker status | Service Details | `systemctl --user show` and `orbi status --json` | Linked deployment |
 | `deployments.config` Effective settings | Service Details | `orbi config --json` (read-only, v1) | Linked deployment; also checked before workflow writes |

@@ -1,6 +1,6 @@
 import type { Problem } from '../shared/common';
 import { attentionRoles, type Overview } from '../shared/overview';
-import type { ServiceInventory } from '../shared/services';
+import { readWork } from './board';
 import type { ConfigRepository, ValidatedDeployment } from './config';
 import type { ReportSelection } from '../shared/issues';
 import { canRetry, type GitHubReader, type SearchItem } from './github';
@@ -67,7 +67,13 @@ export class OverviewReader {
     const section = (): Section => ({ state: 'available', observedAt: this.config.ports.clock().toISOString(), problems: [] });
     const sections = { needsYou: section(), merged: section(), queued: section(), running: section() };
     const result: Overview = { sections, repos: repos.map(r => r.counts), needsYou: [], merged: [], running: [] };
-    await Promise.all([this.running(inventory, repos, result), this.search(repos, result)]);
+    const [{ work, ...running }] = await Promise.all([readWork(this.config, inventory), this.search(repos, result)]);
+    sections.running = running;
+    for (const { deploymentId, slot, issue } of work) {
+      const repo = repos.find(r => r.deployment.id === deploymentId)!;
+      result.running.push({ ...origin(repo), slot, ...(issue && { issue }) });
+      repo.counts.running++;
+    }
     return result;
   }
 
@@ -122,36 +128,6 @@ export class OverviewReader {
         retryable: failure?.retry_safe === true && canRetry(item, repo.deployment.labels, current),
         reason: { labelRole: role, question, failure: failure && { reason_code: failure.reason_code, action_code: failure.action_code, retry_safe: failure.retry_safe } } });
       repo.counts.needsYou++;
-    }
-  }
-
-  private async running(inventory: ServiceInventory, repos: Repo[], result: Overview) {
-    const section = result.sections.running;
-    if (inventory.observedAt) section.observedAt = inventory.observedAt;
-    if (inventory.state !== 'complete') {
-      partial(section, { source: 'systemd', code: 'incomplete' });
-      if (inventory.state !== 'partial') section.state = 'unavailable';
-    }
-    for (const repo of repos) {
-      const group = inventory.groups.find(g => g.association === 'matched' && g.deploymentId === repo.deployment.id);
-      const workers = group?.units.filter(unit => !unit.auxiliary && unit.kind === 'service' && unit.runtime?.activeState === 'active');
-      if (!workers?.length) continue;
-      const status = await this.config.ports.status.read(repo.deployment.id);
-      const data = status.state === 'available' ? status.data : null;
-      if (!data) {
-        for (const problem of status.problems) partial(section, problem);
-        for (const worker of workers) {
-          const slot = worker.id.match(/@([1-9]\d*)\.service$/)?.[1];
-          if (slot) { result.running.push({ ...origin(repo), slot: Number(slot) }); repo.counts.running++; }
-        }
-        continue;
-      }
-      for (const slot of data.slots) {
-        if (!slot.held || (slot.repo && slot.repo !== repo.counts.repo)) continue;
-        const issue = data.active.find(i => i.number === slot.issue) ?? (data.confirmed?.number === slot.issue ? data.confirmed : null);
-        result.running.push({ ...origin(repo), slot: slot.slot, ...(issue && { issue: { number: issue.number, title: issue.title } }) });
-        repo.counts.running++;
-      }
     }
   }
 }
