@@ -1,3 +1,4 @@
+import { SessionButton } from './session-sheet';
 import { useRpc, type PluginClientContext, type PluginScreenProps } from '@getpaseo/plugin/client';
 import { useRef } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
@@ -35,7 +36,7 @@ function currentIssue(deploymentId: string | null, work: ReturnType<typeof useSn
 }
 
 export function ServiceBoard({ connected, foreground, hostBusy, refreshHost, ...props }: Reach & {
-  theme: PluginScreenProps['theme']; hostId: string; hostLabel: string; removed?: string;
+  theme: PluginScreenProps['theme']; hostId: string; hostLabel: string; removed?: string; navigation?: PluginScreenProps['navigation'];
   hostBusy: boolean; refreshHost: () => Promise<void>; openScreen: PluginClientContext['openScreen'];
 }) {
   const { hostId, theme, openScreen } = props;
@@ -81,12 +82,18 @@ export function ServiceBoard({ connected, foreground, hostBusy, refreshHost, ...
     <View>
       {rows.map(({ service, needs, activity }, index) => {
         const { group, label, model, state } = service;
-        return <ListRow key={group} theme={theme} testID={`orbi-family-${group}`} divider={index > 0}
-          title={[label, states[state], lastSeen].filter(Boolean).join(' · ')}
-          tone={state === 'failed' || needs ? 'attention' : state === 'running' ? 'running' : 'muted'}
-          meta={activity} secondMeta={[setup[service.setup], model?.model, model?.thinking].filter(Boolean).join(' · ')}
-          trailing={needs ? `${needs} ${needs === 1 ? 'needs' : 'need'} you` : undefined}
-          onPress={() => openScreen({ screenId: 'services', params: { service: group } })} />;
+        return <View key={group} style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <View style={{ flex: 1 }}>
+            <ListRow theme={theme} testID={`orbi-family-${group}`} divider={index > 0}
+              title={[label, states[state], lastSeen].filter(Boolean).join(' · ')}
+              tone={state === 'failed' || needs ? 'attention' : state === 'running' ? 'running' : 'muted'}
+              meta={activity} secondMeta={[setup[service.setup], model?.model, model?.thinking].filter(Boolean).join(' · ')}
+              trailing={needs ? `${needs} ${needs === 1 ? 'needs' : 'need'} you` : undefined}
+              onPress={() => openScreen({ screenId: 'services', params: { service: group } })} />
+          </View>
+          {service.deploymentId && <SessionButton key={service.deploymentId} navigation={props.navigation} theme={theme}
+            hostId={hostId} hostLabel={props.hostLabel} deploymentId={service.deploymentId} deploymentLabel={label} />}
+        </View>;
       })}
     </View>
     <Decisions theme={theme} openScreen={openScreen} query={overview} />
