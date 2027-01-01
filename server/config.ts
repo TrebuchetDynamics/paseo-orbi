@@ -93,14 +93,14 @@ export class ConfigRepository {
   private deployments = new Map<string, ValidatedDeployment>();
   private missing = new Set<string>();
   private setups = new Map<string, GroupSetup>();
-  private boardReady = false;
+  private boardFreshUntil = 0;
   private nextRead = 0;
   private pending?: Promise<void>;
   constructor(private readonly signal?: AbortSignal) {
     this.inventory = createServiceInventory({ enabled: true, claims: () => [], port: this.ports, signal });
   }
   invalidate() {
-    this.boardReady = false;
+    this.boardFreshUntil = 0;
     this.nextRead = 0;
     this.inventory.invalidate();
   }
@@ -113,16 +113,18 @@ export class ConfigRepository {
     this.inventory.invalidate();
     this.nextRead = this.ports.clock().getTime() + 60_000;
     this.pending = this.discover(manual).then(() => {
-      if (this.nextRead !== 0) this.boardReady = true;
+      // Board reads reuse a full minute after publication, even on a slow host.
+      if (this.nextRead !== 0) this.boardFreshUntil = this.ports.clock().getTime() + 60_000;
     }).finally(() => {
       this.pending = undefined;
     });
     return this.pending;
   }
   async board(manual = false) {
-    const refresh = this.refresh(manual);
-    if (manual || !this.boardReady) await refresh;
-    else void refresh.catch(() => { this.view = { ...this.view, problems: [problem('refresh_failed')] }; });
+    if (manual || !this.boardFreshUntil) await this.refresh(manual);
+    else if (this.ports.clock().getTime() >= this.boardFreshUntil) {
+      void this.refresh(false).catch(() => { this.view = { ...this.view, problems: [problem('refresh_failed')] }; });
+    }
     const inventory = await this.inventory({ manualRefresh: manual });
     return { inventory, setups: this.setups, deployments: this.deployments, problems: this.view.problems };
   }

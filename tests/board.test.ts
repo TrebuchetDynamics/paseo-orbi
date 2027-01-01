@@ -32,7 +32,7 @@ async function setup(mode: 'busy' | 'workers' | 'normal' = 'normal') {
   if (mode === 'busy') vi.mocked(port.unitEnvironment).mockRejectedValueOnce(new ReadError('process_limit'));
   const handlers = new Map<unknown, (input: unknown) => Promise<unknown>>();
   cleanups.push(contribute({ handle: handlers.set.bind(handlers) } as unknown as PluginServerContext));
-  return { port, advance: () => { now += 61000; }, settle: () => handlers.get(deploymentsList)!({}),
+  return { port, advance: (ms = 61000) => { now += ms; }, settle: () => handlers.get(deploymentsList)!({}),
     board: async (manualRefresh = false) => {
       const value = await handlers.get(servicesBoard)!({ manualRefresh });
       expect(JSON.stringify(value)).not.toContain(f.root);
@@ -60,9 +60,12 @@ it('returns stale discovery while gh is blocked and reuses the settled refresh',
     await vi.waitFor(() => expect(f.port.githubAccount).toHaveBeenCalledTimes(1));
     expect(await f.board()).toEqual(board);
     expect(f.port.orbiVersion).not.toHaveBeenCalled();
+    f.advance(35000); // Discovery time must not consume the next snapshot’s lifetime.
   } finally { release(); }
   await f.settle(); expect(f.port.orbiVersion).toHaveBeenCalledTimes(1);
-  vi.clearAllMocks(); await f.board();
+  await f.board(); // Renew the 30 s host inventory.
+  f.advance(26000); vi.clearAllMocks(); await f.board();
+  expect(f.port.hostInventory).not.toHaveBeenCalled();
   expect(f.port.githubAccount).not.toHaveBeenCalled(); expect(f.port.orbiVersion).not.toHaveBeenCalled();
 }, 3000);
 
