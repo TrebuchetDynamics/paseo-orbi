@@ -21,8 +21,8 @@ export async function openPlugin(page: Page, host: LeaseHost) {
   await expect(page.getByTestId('plugin-surface-title').filter({ visible: true })).toHaveText('Orbi');
 }
 
-// Persistent Services / Issues navigation, keyboard-only activation.
-export async function openNav(page: Page, route: 'Issues' | 'Services') {
+// Persistent Services / Needs you / Issues navigation, keyboard-only activation.
+export async function openNav(page: Page, route: 'Issues' | 'Needs you' | 'Services') {
   await pressEnter(page, 'tab', route);
   await expect(page.getByTestId('plugin-surface-title').filter({ visible: true })).toHaveText('Orbi');
 }

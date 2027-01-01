@@ -117,8 +117,8 @@ it('four_views_read_only_journey', async () => {
   const removed = vi.fn(), openScreen = vi.fn();
   const stopClient = clientEntry({ addScreen: (screen: any) => { screens.set(screen.id, screen.Component); return removed; }, addSidebarHeaderItem: () => removed, addCommandCenterItem: () => vi.fn(), openScreen } as unknown as PluginClientContext);
   cleanups.push(stopClient);
-  // Stable route ids plus the host-scoped Services screen.
-  expect([...screens.keys()]).toEqual(['fleet', 'services', 'issues', 'runs', 'blockers']);
+  // Stable route ids plus the host-scoped Services and Needs you screens.
+  expect([...screens.keys()]).toEqual(['fleet', 'services', 'needs', 'issues', 'runs', 'blockers']);
   expect((await handlers.get('deployments.list')!({}) as any).entries.map((e: any) => e.status)).toEqual(['available', 'available']);
   vi.useFakeTimers(); vi.setSystemTime(new Date(stamp));
   const query = new QueryClient({ defaultOptions: { queries: { retry: false } } }); cleanups.push(() => query.clear());
@@ -143,11 +143,15 @@ it('four_views_read_only_journey', async () => {
   expect(cli).toHaveBeenCalledWith('demo', { kind: 'status' }, [1]);
   expect(cli).toHaveBeenCalledWith('second', { kind: 'status' }, [1]);
   expect(host.readShortcut).not.toHaveBeenCalled();
-  expect(text().startsWith('Services\nIssues\n')).toBe(true);
+  expect(text().startsWith('Services\nNeeds you\nIssues\n')).toBe(true);
   expect(host.readBoard).toHaveBeenCalledTimes(1);
   expect(host.readInventory).not.toHaveBeenCalled();
   expect(text()).not.toMatch(/Capacity:|Scheduler:|▾|View services|Open on GitHub|Current/);
-  expect(text()).toMatch(/project · Running.*#42 Issue 42.*repository · Running.*Issue unavailable.*Needs you.*#4 Issue 4.*project · /s);
+  expect(text()).toMatch(/project · Running.*#42 Issue 42.*repository · Running.*Issue unavailable/s);
+  expect(text()).not.toContain('#4 Issue 4');
+  await press('Needs you'); expect(openScreen).toHaveBeenCalledWith({ screenId: 'needs', params: { deploymentId: 'demo' } });
+  await act(async () => renderer.update(tree('needs'))); await settle();
+  expect(text()).toMatch(/project · .*#4 Issue 4/s);
   expect(host.readWork).toHaveBeenCalledTimes(1);
   partial = false;
   await act(async () => { await vi.advanceTimersByTimeAsync(31000); }); await settle();
@@ -237,10 +241,11 @@ it('four_views_read_only_journey', async () => {
   expect(text()).toContain('Show Run activity'); expect(text()).not.toContain('session-42');
   expect(host.readRun).toHaveBeenLastCalledWith({ deploymentId: 'second', issue: 42, runId: '22222222' });
   await act(async () => renderer.update(tree('blockers', { ...props, params: { deploymentId: 'demo', issue: '4' } }))); await settle();
-  expect(text()).toContain('Issue #4'); expect(text()).toContain('Needs you');
+  const detail = () => renderer.root.findByProps({ testID: 'orbi-issues' }).findAllByType('Text' as any).map(n => n.children.join(''));
+  expect(text()).toContain('Issue #4'); expect(detail()).toContain('Needs you');
   const second = { ...props, params: { deploymentId: 'second', issue: '4' } };
   await act(async () => renderer.update(tree('blockers', second))); await settle();
-  expect(text()).toContain('Other/repository'); expect(text()).toContain('Needs you');
+  expect(text()).toContain('Other/repository'); expect(detail()).toContain('Needs you');
   await press('Show Diagnostics');
   malformed = true;
   await act(async () => { await vi.advanceTimersByTimeAsync(31000); }); await press('Refresh selected issue');
@@ -255,7 +260,7 @@ it('four_views_read_only_journey', async () => {
   await act(async () => renderer.update(tree('blockers', second)));
   await act(async () => { await vi.advanceTimersByTimeAsync(61000); }); await settle();
   await press('Refresh selected issue');
-  expect(text()).toContain('Needs you'); expect(text()).not.toContain("Couldn't read from the host.");
+  expect(detail()).toContain('Needs you'); expect(text()).not.toContain("Couldn't read from the host.");
   // One normal observation interval and explicit detail selection inspect nothing.
   expect(host.readShortcut).not.toHaveBeenCalled();
   expect(JSON.stringify(transported)).not.toMatch(/CANARY|publisher-canary|\/tmp\/|configPath|engineSourcePath|repoDir|deployHome/);
@@ -266,7 +271,7 @@ it('four_views_read_only_journey', async () => {
   query.clear(); expect(vi.getTimerCount()).toBe(0);
   const finalCalls = processPort.mock.calls.length;
   await vi.advanceTimersByTimeAsync(61000); expect(processPort).toHaveBeenCalledTimes(finalCalls);
-  stopClient(); expect(removed).toHaveBeenCalledTimes(6);
+  stopClient(); expect(removed).toHaveBeenCalledTimes(7);
   await stopServer(); expect(dispose).toHaveBeenCalled();
 });
 
@@ -297,7 +302,7 @@ it('services_screen_discovers_without_a_feature_read_or_enabling_action', async 
   expect(text()).toContain('project · Running');
   expect(renderer.root.findAllByProps({ accessibilityLabel: 'Refresh' })).toHaveLength(1);
   expect(renderer.root.findAllByProps({ accessibilityLabel: 'Set up service access' })).toHaveLength(0);
-  // Services / Issues navigation stays available; Services is selected.
+  // Services / Needs you / Issues navigation stays available; Services is selected.
   expect(renderer.root.findByProps({ accessibilityLabel: 'Services' }).props.accessibilityState).toMatchObject({ selected: true });
   expect(renderer.root.findByProps({ accessibilityLabel: 'Issues' }).props.accessibilityState).toMatchObject({ selected: false });
   // Listing Services needs no per-repository process reads.

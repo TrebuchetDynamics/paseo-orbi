@@ -9,7 +9,7 @@ Watch and control Orbi, the self-hosted AI coding agent that turns GitHub issues
 This Paseo plugin brings your Orbi repositories together on one screen.
 **Services** opens first. See each service’s state and model while Orbi reads
 current issues and queue counts. Tap a service to inspect its workers, or
-choose an issue under **Needs you** to answer a question. Use **Host** to
+open **Needs you** to answer questions or retry a group of failures. Use **Host** to
 create a deployment, update all deployments or preview cleanup.
 
 Tap **Session** beside a service or on an issue, then tap a session to resume it.
@@ -20,13 +20,13 @@ For a new session, choose **Unblock #N** (on an issue), **Plan new issues** or
 
 | Capability | What you can do | Status |
 | --- | --- | --- |
-| Needs you | Find work that stopped and see what Orbi needs from you. | Available |
+| Needs you | Answer questions first, then review failures by repository and cause. | Available |
 | Current work and recent merges | See which issues occupy worker slots, what's queued and what shipped. | Available |
 | Issue detail | Trace an issue through its attempts, progress and pull request. | Available |
 | Services | Find failing services and inspect each worker and its timer. | Available |
 | Auto-discovery | Find local deployments and link their GitHub repositories automatically. | Available |
 | GitHub account and budget | Check the host's GitHub login, API requests remaining and reset times. | Available |
-| Command Center | Jump straight to Services or Issues. | Available |
+| Command Center | Jump straight to Services, Needs you or Issues. | Available |
 | Start, stop, update and resize deployments | Control scheduling, update Orbi or choose 1–5 worker slots. | Available |
 | Create a deployment | Pick a repository, reuse a model from this host and start scheduling. | Available |
 | Queue, unqueue and retry | Send an issue to Orbi, take it out of the queue or retry blocked work. | Available |
@@ -77,7 +77,9 @@ Check that `paseo plugin ls` shows `paseo-orbi` as `running`.
 Select the same host in Paseo. Check the host and repository before confirming any action.
 Open Orbi in the sidebar or press Ctrl+K and search Orbi.
 
-**Try it:** On **Services**, choose an issue under **Needs you**.
+**Try it:** Open the **Needs you** tab or search for **Open Orbi Needs you**.
+Choose a question to answer, or select **Retry N** and confirm the listed
+issue numbers. Only issues marked safe to retry are included.
 If the list is empty, go to **Issues**, pick a repository and open an
 issue by number. Check its latest attempt and follow the pull request if
 Orbi has opened one.

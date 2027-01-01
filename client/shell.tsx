@@ -9,20 +9,21 @@ import { deploymentsList, type DeploymentCatalog, type Observation } from '../sh
 import { claimOf, statusWord, useForeground, useObservationQuery } from './observation';
 import type { CatalogEvidence } from './repository-catalog';
 import { ActionButton } from './action-button';
+import { NeedsYou } from './needs-you';
 import { ServiceBoard } from './board';
 import { HostServices } from './services';
 import { IssueDetail } from './issue-detail';
 import { Issues } from './issues';
 
 // Legacy ids resolve to Board or issue detail, never separate screens.
-export const routes = ['fleet', 'services', 'issues', 'runs', 'blockers'] as const;
-const tabs = { Services: 'services', Issues: 'issues' } as const;
+export const routes = ['fleet', 'services', 'needs', 'issues', 'runs', 'blockers'] as const;
+const tabs = { Services: 'services', 'Needs you': 'needs', Issues: 'issues' } as const;
 function issueNumber(value?: string) {
   return value && /^[1-9][0-9]*$/.test(value) && Number.isSafeInteger(Number(value)) ? Number(value) : null;
 }
 export function routeTitle(route: string, issue?: string) {
   const number = issueNumber(issue);
-  return route !== 'fleet' && route !== 'services' && number !== null ? `Issue #${number}` : 'Orbi';
+  return route !== 'fleet' && route !== 'services' && route !== 'needs' && number !== null ? `Issue #${number}` : 'Orbi';
 }
 export function Sidebar({ currentScreen, openScreen }: PluginSidebarItemProps) {
   const deploymentId = currentScreen?.params.deploymentId;
@@ -120,10 +121,10 @@ export function Shell({ route, openScreen, ...props }: PluginScreenProps & {
   </View>;
   return <ScrollView style={{ flex: 1, backgroundColor: props.theme.colors.surface0 }} contentContainerStyle={{ padding: props.layout.compact ? 16 : 24, gap: 12 }}>
     <View testID="orbi-navigation">
-      <SegmentedControl theme={props.theme} options={Object.keys(tabs)} value={board || serviceDetail ? 'Services' : 'Issues'}
+      <SegmentedControl theme={props.theme} options={Object.keys(tabs)} value={board || serviceDetail ? 'Services' : route === 'needs' ? 'Needs you' : 'Issues'}
         onChange={tab => openScreen({ screenId: tabs[tab as keyof typeof tabs], params: deploymentParams })} />
     </View>
-    {!board && route !== 'services' && selectableEntries.length > 0 && <>
+    {!board && route !== 'services' && route !== 'needs' && selectableEntries.length > 0 && <>
       <Pressable accessibilityRole="button" accessibilityLabel={selectedDeployment ? `Select ${selectedDeployment.label}` : 'Select repository'}
         style={{ alignSelf: 'flex-start', minHeight: 44, justifyContent: 'center', maxWidth: '100%' }} onPress={() => setChoosing(true)}>
         <Chip theme={props.theme} label={`${selectedDeployment?.label ?? 'Select repository'} ▾`} />
@@ -141,6 +142,8 @@ export function Shell({ route, openScreen, ...props }: PluginScreenProps & {
       openScreen={openScreen} selected={selectedService} creating={creating} />
       : board ? <ServiceBoard navigation={props.navigation} key={props.host.id} theme={props.theme} hostId={props.host.id} hostLabel={props.host.label} removed={props.params.removed} hostBusy={query.refreshing}
           connected={connected} foreground={foreground} refreshHost={refreshHost} openScreen={openScreen} />
+        : route === 'needs' ? <NeedsYou key={props.host.id} theme={props.theme} hostId={props.host.id}
+          connected={connected} foreground={foreground} openScreen={openScreen} />
         : selectedDeployment && <View testID="orbi-issues" style={{ gap: 12 }}>
           {requestedIssue !== null
             ? <IssueDetail navigation={props.navigation} hostLabel={props.host.label} key={`${featureKey}:${requestedIssue}:${runId ?? ''}`} issue={requestedIssue} runId={runId} deploymentLabel={selectedDeployment.label} deploymentId={selectedDeployment.id} repo={selectedDeployment.repo} hostId={props.host.id} connected={connected} foreground={foreground} theme={props.theme} openScreen={openScreen} />
