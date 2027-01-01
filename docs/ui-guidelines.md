@@ -1,5 +1,16 @@
 # Orbi screen guidelines
 
+## Services board
+
+Keep **Services** first, then **Issues**. Render one `ListRow` per service from
+`services.board` without waiting for work or GitHub. Pair the repository label
+with its state word. Use `meta` for the running issue or known queue count,
+`secondMeta` for setup or model and thinking level, and `trailing` for decisions.
+Truncate the issue independently so the model stays visible. Hide only the count
+whose source is partial or unavailable. Keep **Refresh** quiet and group host
+actions behind one secondary **Host** button. Put **Needs you** below the rows,
+then the **Recently merged** disclosure and the GitHub account line.
+
 ## 4. Plain language
 
 Use `shared/copy.ts` for label roles, stages, failures, actions, explanations,

@@ -26,7 +26,7 @@ export const hostFirstTitles = [
   'Services: partial denied read stays visible and is never published as empty',
   'Services: same-label host switch shows the selected host without stale carryover',
   'Services: late host-switch response is discarded and offline states never publish absence',
-  'Home: Needs you and Running now above the fold at 375×667, Services, Issues, Issue #42 and unlinked setup',
+  'Services board at 375×667, Host confirmation, Issues, Issue #42 and unlinked setup',
   'capture: Services evidence (six matrix images and four additional states)',
 ];
 export const hostFirstCaptureTitle = hostFirstTitles[hostFirstTitles.length - 1];

@@ -130,7 +130,7 @@ function FamilyActions({ model, milestone, hostId, hostLabel, entry, capacity, s
   useEffect(() => {
     if (!job?.endedAt || stale) return;
     void client.invalidateQueries({ queryKey: ['paseo-orbi', hostId, 'catalog', 'deployments.list'] });
-    void client.invalidateQueries({ queryKey: ['paseo-orbi', hostId, 'host', 'services.inventory'] });
+    void client.invalidateQueries({ queryKey: ['paseo-orbi', hostId, 'host'] });
     void client.invalidateQueries({ queryKey: ['paseo-orbi', hostId, deploymentId, 'deployments.config'] });
     void client.invalidateQueries({ queryKey: ['paseo-orbi', hostId, deploymentId, 'fleet.read'] });
   }, [job?.id, job?.endedAt, stale, hostId, deploymentId, client]);
@@ -269,7 +269,7 @@ export function ServiceDetails({ hostId, hostLabel, group, complete, name, theme
   useEffect(() => {
     if (!result?.endedAt) return;
     void client.invalidateQueries({ queryKey: ['paseo-orbi', hostId, 'catalog', 'deployments.list'] });
-    void client.invalidateQueries({ queryKey: ['paseo-orbi', hostId, 'host', 'services.inventory'] });
+    void client.invalidateQueries({ queryKey: ['paseo-orbi', hostId, 'host'] });
     if (result.state === 'succeeded') openScreen({ screenId: 'services', params: { removed: result.id } });
   }, [result, client, hostId, openScreen]);
   if (removing) return <View style={{ gap: 8 }}>

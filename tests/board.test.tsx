@@ -58,13 +58,21 @@ const overview = Overview.parse({
     .map(({ deploymentId, repoLabel }, i) => ({ deploymentId, label: repoLabel, repo: `Example/${repoLabel}`,
       needsYou: [1, 2][i] ?? 0, running: i < 2 ? 1 : 0, queued: i ? 0 : 2 })),
 });
+const services = Array.from({ length: 15 }, (_, i) => ({
+  group: `orbi-${i}`, label: i ? `repo${i}` : 'fractal-forge', deploymentId: i ? `repo${i}` : other.deploymentId,
+  state: i < 3 ? 'running' : i < 9 ? 'idle' : 'stopped', setup: 'ok',
+  model: { provider: 'openai', model: 'gpt-6.3-astra', thinking: 'high' },
+}));
 beforeEach(() => {
+  host.readBoard.mockResolvedValue({ ...ok, services });
+  host.readWork.mockResolvedValue({ ...ok, work: [] });
   vi.clearAllMocks();
   host.readCatalog.mockResolvedValue({ state: 'configured', entries: [demo], problems: [] });
   host.readOverview.mockResolvedValue(overview);
 });
 const headings = (r: ReactTestRenderer) => r.root.findAllByProps({ accessibilityRole: 'header' }).map(node => node.children.join(''));
 it('names the empty host without a setup guide or repository reads', async () => {
+  host.readBoard.mockResolvedValue({ ...ok, services: [] });
   host.readCatalog.mockResolvedValue({ state: 'unconfigured', entries: [], problems: [] });
   host.readOverview.mockResolvedValue({ ...overview, repos: [], needsYou: [], running: [], merged: [] });
   const { renderer, openScreen } = await render();
@@ -72,29 +80,56 @@ it('names the empty host without a setup guide or repository reads', async () =>
   expect(text(renderer)).not.toContain('Setup guide');
   for (const read of [host.readAttention, host.readIssues, host.readFleet, host.readRuns, host.readConfig, openScreen]) expect(read).not.toHaveBeenCalled();
 });
-it.each(['blockers', 'runs'])('renders bare or malformed %s links as Home in place', async route => {
+it.each(['blockers', 'runs'])('renders bare or malformed %s links as the board in place', async route => {
   for (const issue of [undefined, '', '0', 'not-a-number']) {
     const { renderer, openScreen } = await render(issue === undefined ? {} : { issue }, route);
     expect(headings(renderer)[0]).toBe('Needs you'); expect(openScreen).not.toHaveBeenCalled();
   }
 });
 
-it('shows every repository without a selected deployment and routes by row', async () => {
-  host.readCatalog.mockResolvedValue({ state: 'configured', entries: [], problems: [] });
+it('shows all states and models before work and overview, then links the enriched service', async () => {
+  let finishWork!: (work: unknown) => void;
+  host.readWork.mockReturnValueOnce(new Promise(resolve => { finishWork = resolve; }));
+  host.readOverview.mockReturnValueOnce(new Promise(() => {}));
   const { renderer, press, openScreen } = await render();
-  expect(headings(renderer)).toEqual(['Needs you', 'Running now', 'Recently merged', 'Repositories']);
   const page = text(renderer);
-  expect(page).toMatch(/3 need you\s*·\s*2 running\s*·\s*14 repositories/);
-  expect(page).toContain('generator-tridi · Pick an aligner');
-  expect(page).toContain('arenaton · Needs more detail');
-  expect(page).toContain('#599 Landing hero\narenaton · slot 1');
-  expect(page).toContain('generator-tridi · slot 2 · working');
-  expect(page.match(/arenaton · merged 2 hr ago/g)).toHaveLength(5);
-  expect(page.match(/Idle/g)).toHaveLength(12);
-  expect(page).not.toMatch(/Current|Open on GitHub|Deployment|Scheduler|▾/);
+  expect(page).toContain('3 running · 6 idle · 6 stopped');
+  for (const { label, state } of services) expect(page).toContain(`${label} · ${state[0].toUpperCase()}${state.slice(1)}`);
+  expect(page.match(/gpt-6.3-astra · high/g)).toHaveLength(15);
+  expect(page.match(/Reading issue…/g)).toHaveLength(3);
+  finishWork({ ...ok, work: [{ ...other, slot: 1, issue: { number: 1058, title: 'Tricorn⁸ Julia' } }] });
+  await settle();
+  expect(text(renderer)).toContain('No issue reported yet');
+  await press('fractal-forge · Running, #1058 Tricorn⁸ Julia, gpt-6.3-astra · high');
+  expect(openScreen).toHaveBeenCalledWith({ screenId: 'services', params: { service: 'orbi-0' } });
+});
+it('omits partial queue counts without losing other facts', async () => {
+  host.readOverview.mockResolvedValue({ ...overview, sections: { ...overview.sections, queued: { ...ok, state: 'partial' } } });
+  const { renderer } = await render({}, 'services');
+  const page = text(renderer);
+  expect(page.match(/ · (Running|Idle|Stopped)/g)).toHaveLength(15);
+  expect(page.match(/gpt-6.3-astra · high/g)).toHaveLength(15);
+  expect(page).toContain('1 needs you');
+  expect(page).not.toMatch(/queued|Activity unknown|Counts incomplete/);
+});
+it('prioritizes stopped services needing help and confirms host updates', async () => {
+  host.readBoard.mockResolvedValue({ ...ok, services: [services[3], { ...services[0], label: 'zed', state: 'stopped' }] });
+  host.readOverview.mockResolvedValue({ ...overview, repos: [{ ...overview.repos[0], needsYou: 7 }, ...overview.repos.slice(1)] });
+  const { renderer, press } = await render();
+  expect(text(renderer)).toMatch(/zed · Stopped.*2 queued.*7 need you.*repo3 · Idle/s);
+  await press('Host');
+  expect(text(renderer)).toMatch(/New deployment.*Update all.*Clean up/s);
+  await press('Update all');
+  expect(text(renderer)).toContain('Confirm update all');
+  expect(host.readControl).not.toHaveBeenCalled();
+});
+it('keeps decisions and discloses recent merges', async () => {
+  const { renderer, press, openScreen } = await render();
+  expect(text(renderer)).toContain('generator-tridi · Pick an aligner');
+  expect(text(renderer)).not.toContain('Done');
+  await press('Show Recently merged');
+  expect(text(renderer).match(/arenaton · merged 2 hr ago/g)).toHaveLength(5);
   await press('Show more'); expect(text(renderer).match(/Done/g)).toHaveLength(10);
-  await press('arenaton, 1 needs you · 1 running · 2 queued');
-  expect(openScreen).toHaveBeenLastCalledWith({ screenId: 'issues', params: { deploymentId: other.deploymentId } });
   await press('Answer…');
   expect(openScreen).toHaveBeenLastCalledWith({ screenId: 'issues', params: { deploymentId: origin.deploymentId, issue: '256' } });
   for (const read of [host.readFleet, host.readConfig, host.readAttention, host.readIssues, host.readRuns]) expect(read).not.toHaveBeenCalled();
@@ -110,30 +145,13 @@ it('confirms a short choice before submitting to the originating deployment', as
   expect(text(renderer)).toContain('Answered — Orbi acts at its next check');
   expect(text(renderer)).not.toContain('Use WhisperX');
 });
-it('retains stale rows independently, retries and refreshes inventory', async () => {
+it('distinguishes failed work from an empty read and retries independently', async () => {
+  host.readWork.mockRejectedValueOnce(new Error('status failed'));
   const { renderer, press } = await render();
-  host.readOverview.mockResolvedValueOnce({ ...overview, running: [], sections: { ...overview.sections,
-    running: { ...ok, state: 'unavailable', problems: [{ source: 'systemd', code: 'process_limit' }] } } });
+  expect(text(renderer)).toContain('Issue unavailable');
   await press('Refresh');
-  expect(host.readOverview).toHaveBeenLastCalledWith({ manualRefresh: true });
-  expect(host.readInventory).toHaveBeenCalledTimes(2);
-  expect(text(renderer)).toContain('The host is busy. Retrying shortly.');
-  expect(text(renderer)).toMatch(/Running now.*Stale.*#599/s);
-  expect(text(renderer)).not.toMatch(/process_limit|Nothing running/);
-  expect(text(renderer)).toContain('Use WhisperX');
-  host.readOverview.mockResolvedValueOnce({ ...overview, running: [], needsYou: [{ ...issue, answered: true }] });
-  await press('Retry');
-  expect(text(renderer)).toContain('Nothing running.');
-  expect(text(renderer)).toContain('Answered — Orbi acts at its next check');
-  expect(text(renderer)).not.toMatch(/Stale|Retry|Use WhisperX/);
-});
-it('does not report a failed first read as zero running or an idle repository', async () => {
-  host.readOverview.mockResolvedValue({ ...overview, running: [], needsYou: [{ ...issue, reason: { ...issue.reason, question: undefined } }],
-    sections: { ...overview.sections, running: { ...ok, state: 'unavailable', problems: [{ source: 'systemd', code: 'process_limit' }] } } });
-  const { renderer } = await render();
-  expect(text(renderer)).toContain('generator-tridi · The model provider account is out of funds.');
-  expect(text(renderer)).toContain('The host is busy. Retrying shortly.');
-  expect(text(renderer)).not.toMatch(/0 running|Nothing running|Idle|systemd:|process_limit/);
+  for (const read of [host.readBoard, host.readWork, host.readOverview]) expect(read).toHaveBeenLastCalledWith({ manualRefresh: true });
+  expect(text(renderer)).toContain('No issue reported yet');
 });
 it('opens detail rather than submitting a larger choice and explains a rejected short choice', async () => {
   const options = ['A', 'B', 'C', 'D'].map(label => ({ ...question.options[0], label }));
@@ -145,4 +163,25 @@ it('opens detail rather than submitting a larger choice and explains a rejected 
   await press('Use MFA'); await press('Confirm answer');
   expect(text(renderer)).toContain('Question changed or already answered. Refresh the issue.');
   expect(text(renderer)).not.toContain('Answered —');
+});
+
+it('orders all state groups by priority then label and explains incomplete setup', async () => {
+  const row = (label: string, state: string, setup = 'ok') => ({ ...services[0], group: label, label, state, setup, deploymentId: null, model: null });
+  host.readBoard.mockResolvedValue({ ...ok, services: [row('z', 'running'), row('a', 'unknown', 'unknown'),
+    row('y', 'running'), row('x', 'stopped', 'missing'), row('b', 'failed', 'invalid'), row('c', 'idle')] });
+  const { renderer } = await render();
+  expect(text(renderer)).toMatch(/b · Failed.*Check orbi.toml.*y · Running.*z · Running.*c · Idle.*x · Stopped.*Not set up.*a · Unknown.*Setup not read yet/s);
+});
+
+it('retains stale decisions without carrying their count into the board', async () => {
+  host.readBoard.mockResolvedValue({ ...ok, services: [{ ...services[0], state: 'idle' }] });
+  const { renderer, press } = await render();
+  expect(text(renderer)).toContain('1 needs you');
+  host.readOverview.mockResolvedValueOnce({ ...overview, needsYou: [], sections: { ...overview.sections,
+    needsYou: { ...ok, state: 'unavailable', problems: [{ source: 'github', code: 'auth_denied' }] } } });
+  await press('Refresh');
+  expect(text(renderer)).toMatch(/2 queued.*Needs you.*Stale.*GitHub denied access.*Pick an aligner/s);
+  expect(text(renderer)).not.toContain('1 needs you');
+  await press('Retry');
+  expect(text(renderer)).toContain('1 needs you');
 });

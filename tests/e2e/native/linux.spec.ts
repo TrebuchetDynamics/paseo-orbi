@@ -70,7 +70,7 @@ test('[native] connect both owned loopback hosts through Add Host and verify hos
   await expect(page.getByText(/host-a synthetic issue 42/).first()).toBeVisible({ timeout: 65000 });
 });
 
-test('[native] Home, Issues, Services and Issue #42 in light and dark are captured from the actual window', async ({ native }) => {
+test('[native] Services board, Issues and Issue #42 in light and dark are captured from the actual window', async ({ native }) => {
   const { page, lease, tool } = native;
   const host = lease.hosts[0];
   await state(host, 'available'); await configure(host, 'available');

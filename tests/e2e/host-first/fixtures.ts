@@ -13,7 +13,7 @@ export async function pressEnter(page: Page, role: 'button' | 'link' | 'tab', na
   await page.keyboard.press('Enter');
 }
 
-// The sidebar opens Home even when the catalog is unconfigured.
+// The sidebar opens Services even when the catalog is unconfigured.
 export async function openPlugin(page: Page, host: LeaseHost) {
   await page.goto(host.url);
   await menu(page);
@@ -21,21 +21,21 @@ export async function openPlugin(page: Page, host: LeaseHost) {
   await expect(page.getByTestId('plugin-surface-title').filter({ visible: true })).toHaveText('Orbi');
 }
 
-// Persistent Home / Issues / Services navigation, keyboard-only activation.
-export async function openNav(page: Page, route: 'Home' | 'Issues' | 'Services') {
+// Persistent Services / Issues navigation, keyboard-only activation.
+export async function openNav(page: Page, route: 'Issues' | 'Services') {
   await pressEnter(page, 'tab', route);
   await expect(page.getByTestId('plugin-surface-title').filter({ visible: true })).toHaveText('Orbi');
 }
 
-export async function openHome(page: Page, host: LeaseHost) {
+export async function openBoard(page: Page, host: LeaseHost) {
   await openPlugin(page, host);
-  await expect(page.getByTestId('orbi-home')).toBeVisible();
+  await expect(page.getByTestId('orbi-board')).toBeVisible();
 }
 
 export async function openServices(page: Page, host: LeaseHost) {
   await openPlugin(page, host);
   await openNav(page, 'Services');
-  await expect(page.getByTestId('orbi-services-heading')).toBeVisible();
+  await expect(page.getByTestId('orbi-board')).toBeVisible();
 }
 
 export async function configureHost(host: LeaseHost, kind: 'available' | 'norepo' | 'new-adapter') {
@@ -46,12 +46,10 @@ export async function configureHost(host: LeaseHost, kind: 'available' | 'norepo
 
 export async function assertServicesState(page: Page, state: 'complete' | 'partial' | 'unconfigured') {
   if (state === 'complete') {
-    await expect(page.getByText('Services: Current', { exact: true })).toBeVisible();
-    await expect(page.getByText('1 of 3 groups needs attention', { exact: true })).toBeVisible();
+    await expect(page.getByText('2 running · 1 stopped', { exact: true })).toBeVisible();
   } else if (state === 'partial') {
-    await expect(page.getByText('Services: Partial', { exact: true })).toBeVisible();
     await expect(page.getByText('Partial · units may be missing.', { exact: true })).toBeVisible();
-    await expect(page.getByText("Couldn't read from the host.", { exact: true })).toBeVisible();
+    await expect(page.getByTestId('orbi-family-orbi-demo')).toContainText('Running');
   } else {
     await expect(page.getByText(/No Orbi deployments found on/)).toBeVisible();
   }

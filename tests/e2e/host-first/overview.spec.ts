@@ -3,7 +3,7 @@ import { test, assertReadOnly, openIssue, state as setScenario, theme } from '..
 import { start } from '../harness';
 import { hostFirstScreenshots, hostFirstTitles as titles, hostFirstCaptureTitle } from './contract.mjs';
 import {
-  openPlugin, openNav, openHome, openServices, pressEnter, configureHost, assertServicesState,
+  openPlugin, openNav, openBoard, openServices, pressEnter, configureHost, assertServicesState,
   captureOverview, expect, type Lease, type OverviewCase,
 } from './fixtures';
 
@@ -49,7 +49,7 @@ async function preparePair(page: import('@playwright/test').Page, lease: Lease) 
 async function switchHost(page: import('@playwright/test').Page, index: number) {
   await page.getByTestId('plugin-host-filter-trigger').filter({ visible: true }).click();
   await page.getByRole('button', { name: 'Qualification', exact: true }).nth(index).click();
-  await expect(page.getByTestId('orbi-services-heading')).toBeVisible();
+  await expect(page.getByTestId('orbi-board')).toBeVisible();
 }
 
 test(titles[0], async ({ page, lease }) => {
@@ -59,13 +59,13 @@ test(titles[0], async ({ page, lease }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   const demo = page.getByTestId('orbi-family-orbi-demo');
   // Every observed group is listed without a tap: no chevron, no accordion.
-  await expect(demo.getByText('Slot 2 · Timer failed', { exact: true })).toBeVisible();
-  await expect(demo.getByText('Running', { exact: true }).first()).toBeVisible();
+  await expect(demo).toContainText('project · Running');
+  await expect(demo).toContainText('#42 Issue 42');
   await expect(page.getByTestId('orbi-family-orbi-analytics-pipeline-with-a-very-long-family-name')).toBeVisible();
   await expect(page.locator('[data-testid^="orbi-chevron-"]')).toHaveCount(0);
   await expect(page.getByRole('button', { name: /^(Expand|Collapse) / })).toHaveCount(0);
   // Keyboard-only diagnostics; raw unit data stays off every row.
-  await pressEnter(page, 'button', 'Details for Example/project');
+  await page.getByTestId('orbi-family-orbi-demo').press('Enter');
   await expect(page.getByTestId('orbi-service-details-heading')).toHaveText('project');
   await expect(page.getByTestId('orbi-service-status')).toHaveText(/^Running( · working on #\d+)?$/);
   await expect(page.getByText('Slot 2 · Timer failed', { exact: true })).toHaveCount(0);
@@ -87,7 +87,7 @@ test(titles[0], async ({ page, lease }) => {
   // Back restores the same list, in the same failure-first order.
   await expect(page.getByRole('button', { name: 'Back to Services' })).toHaveCount(0);
   await page.getByRole('button', { name: 'Back', exact: true }).click();
-  await expect(page.getByTestId('orbi-services-heading')).toBeVisible();
+  await expect(page.getByTestId('orbi-board')).toBeVisible();
   await expect(page.locator('[data-testid^="orbi-family-"]')).toHaveCount(3);
   await expect(page.getByTestId('orbi-family-orbi-demo')).not.toContainText('orbi-demo@1.service');
 });
@@ -96,7 +96,7 @@ test(titles[1], async ({ page, lease }) => {
   const host = lease.hosts[0];
   await setScenario(host, 'available'); await configureHost(host, 'available');
   await openServices(page, host);
-  await pressEnter(page, 'button', 'Details for Example/project');
+  await page.getByTestId('orbi-family-orbi-demo').press('Enter');
   // The leading line names the match; the full association context is one
   // explicit diagnostics activation away.
   await expect(page.getByText('Example/project', { exact: true })).toBeVisible();
@@ -116,8 +116,8 @@ test(titles[1], async ({ page, lease }) => {
   // Keyboard return to Orbi, then the persistent Services navigation.
   await pressEnter(page, 'button', 'Orbi');
   await openNav(page, 'Services');
-  await expect(page.getByTestId('orbi-services-heading')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Details for Example/project', exact: true })).toBeVisible();
+  await expect(page.getByTestId('orbi-board')).toBeVisible();
+  await expect(page.getByTestId('orbi-family-orbi-demo')).toBeVisible();
 });
 
 test(titles[2], async ({ page, lease }) => {
@@ -126,9 +126,9 @@ test(titles[2], async ({ page, lease }) => {
   await openServices(page, host);
   await expect(page.getByText(/No Orbi deployments found on/)).toBeVisible();
   const unclaimed = page.getByTestId('orbi-family-orbi-unclaimed');
-  await expect(unclaimed.getByText('Not set up: no Orbi config found', { exact: true })).toBeVisible();
+  await expect(unclaimed.getByText('Not set up', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: /^View repository / })).toHaveCount(0);
-  await pressEnter(page, 'button', 'Details for orbi-unclaimed');
+  await unclaimed.press('Enter');
   await expect(page.getByText('Not set up: no Orbi config found', { exact: true })).toBeVisible();
   await expect(page.getByText(/Restore orbi.toml and refresh Services/)).toHaveCount(0);
   await pressEnter(page, 'button', 'Diagnostics');
@@ -141,9 +141,9 @@ test(titles[3], async ({ page, lease }) => {
   await openServices(page, host);
   await expect(page.getByText(/No Orbi deployments found on/)).toBeVisible();
   await writeFile(host.data.configPath, host.data.toml);
-  await pressEnter(page, 'button', 'Refresh services');
-  await expect(page.getByRole('button', { name: 'Details for Example/project' })).toBeVisible();
-  await openNav(page, 'Home');
+  await pressEnter(page, 'button', 'Refresh');
+  await expect(page.getByTestId('orbi-family-orbi-demo')).toContainText('project · Running');
+  await openNav(page, 'Issues');
   await expect(page.getByRole('button', { name: 'Select project' })).toBeVisible();
 });
 
@@ -151,7 +151,7 @@ test(titles[4], async ({ page, lease }) => {
   const host = lease.hosts[0];
   await setScenario(host, 'available'); await configureHost(host, 'new-adapter');
   await openServices(page, host);
-  await pressEnter(page, 'button', 'Details for Example/project');
+  await page.getByTestId('orbi-family-orbi-demo').press('Enter');
   await pressEnter(page, 'button', 'Diagnostics');
   await pressEnter(page, 'button', 'Issues for project');
   await expect(page.getByLabel('Search issues or #number', { exact: true })).toBeVisible();
@@ -161,12 +161,12 @@ test(titles[5], async ({ page, lease }) => {
   const host = lease.hosts[0];
   await setScenario(host, 'denied'); await configureHost(host, 'available');
   await openServices(page, host);
-  await expect(page.getByText("Couldn't read from the host.", { exact: true })).toBeVisible();
+  await expect(page.getByText('Partial · units may be missing.', { exact: true })).toBeVisible();
   // Confirmed runtime families survive; a denied source is never an empty host.
   await expect(page.getByTestId('orbi-family-orbi-demo')).toBeVisible();
   await expect(page.getByText('No Orbi units found.', { exact: true })).toHaveCount(0);
   await expect(page.getByText(/^0 groups/)).toHaveCount(0);
-  await expect(page.getByTestId('orbi-attention-count')).toHaveText('1 of 3 observed groups needs attention');
+  await expect(page.getByTestId('orbi-family-orbi-demo')).toContainText('project · Running');
 });
 
 test(titles[6], async ({ page, lease }) => {
@@ -175,8 +175,8 @@ test(titles[6], async ({ page, lease }) => {
   const { primary, secondary } = await preparePair(page, lease);
   await openServices(page, a);
   await switchHost(page, primary);
-  await expect(page.getByTestId('orbi-services-heading')).toHaveText('Services · Qualification');
-  await pressEnter(page, 'button', 'Details for Example/project');
+  await expect(page.getByTestId('orbi-board')).toBeVisible();
+  await page.getByTestId('orbi-family-orbi-demo').press('Enter');
   await pressEnter(page, 'button', 'Slots (3)');
   await expect(page.getByText('Slot 1 · Worker running · Timer waiting', { exact: true })).toBeVisible();
   await page.getByTestId('plugin-host-filter-trigger').filter({ visible: true }).click();
@@ -194,12 +194,12 @@ test(titles[7], async ({ page, lease, network }) => {
   const { primary, secondary } = await preparePair(page, lease);
   await openServices(page, a);
   await switchHost(page, primary);
-  await expect(page.getByText('Services: Current', { exact: true })).toBeVisible();
+  await expect(page.getByText(/^\d+ running/)).toBeVisible();
   // Delay the selected host's inventory read, then switch hosts.
   await setScenario(a, 'late');
-  await pressEnter(page, 'button', 'Refresh services');
+  await pressEnter(page, 'button', 'Refresh');
   await switchHost(page, secondary);
-  await pressEnter(page, 'button', 'Details for Example/project');
+  await page.getByTestId('orbi-family-orbi-demo').press('Enter');
   await pressEnter(page, 'button', 'Slots (1)');
   await expect(page.getByText('Slot 4 · Worker running · Timer waiting', { exact: true })).toBeVisible();
   await page.waitForTimeout(2200);
@@ -208,13 +208,13 @@ test(titles[7], async ({ page, lease, network }) => {
   // Back restores the same host-B list before the disconnect.
   await expect(page.getByRole('button', { name: 'Back to Services' })).toHaveCount(0);
   await page.getByRole('button', { name: 'Close plugin', exact: true }).click();
-  await expect(page.getByTestId('orbi-services-heading')).toBeVisible();
+  await expect(page.getByTestId('orbi-board')).toBeVisible();
   // Offline keeps known history as unknown, never as confirmed absence.
   network.blocked.add(b.port);
   for (const socket of network.sockets) if (Number(new URL(socket.url()).port) === b.port) await socket.close();
-  await expect(page.getByText(/Offline · current activity unknown/)).toBeVisible({ timeout: 30000 });
+  await expect(page.getByText(/Selected host is offline/)).toBeVisible({ timeout: 30000 });
   await expect(page.getByText('No Orbi units found.', { exact: true })).toHaveCount(0);
-  await expect(page.getByText('Services: Current', { exact: true })).toHaveCount(0);
+  await expect(page.getByText(/^\d+ running/)).toHaveCount(0);
   await expect(page.getByText(/Last seen /).first()).toBeVisible();
   // Without same-host history the same offline host may publish no count at all.
   const fresh = await page.context().newPage();
@@ -222,9 +222,9 @@ test(titles[7], async ({ page, lease, network }) => {
     await openServices(fresh, a);
     await fresh.getByTestId('plugin-host-filter-trigger').click();
     await fresh.getByRole('button', { name: 'Qualification', exact: true }).nth(secondary).click();
-    await expect(fresh.getByText(/Offline · current activity unknown|Unavailable · current activity unknown\./)).toBeVisible({ timeout: 30000 });
+    await expect(fresh.getByText(/Selected host is offline|Services unavailable\./)).toBeVisible({ timeout: 30000 });
     await expect(fresh.getByText('No Orbi units found.', { exact: true })).toHaveCount(0);
-    await expect(fresh.getByText(/^[0-9]+ of [0-9]+ groups/)).toHaveCount(0);
+    await expect(fresh.getByText(/^[0-9]+ running/)).toHaveCount(0);
   } finally { await fresh.close(); }
   network.blocked.delete(b.port);
 });
@@ -233,20 +233,18 @@ test(titles[8], async ({ page, lease }) => {
   const host = lease.hosts[0];
   await setScenario(host, 'available'); await configureHost(host, 'available');
   await page.setViewportSize({ width: 375, height: 667 });
-  await openHome(page, host);
-  const home = page.getByTestId('orbi-home');
+  await openBoard(page, host);
+  const home = page.getByTestId('orbi-board');
   await expect(home).toContainText('#43 host-a synthetic issue 43');
-  await expect(home).toContainText('Slot 1 · #42 Issue 42');
+  await expect(home).toContainText('#42 Issue 42');
   await page.evaluate(() => document.fonts.ready);
-  for (const name of ['Needs you', 'Running now']) {
-    await expect(home.getByRole('heading', { name, exact: true })).toBeInViewport({ ratio: 1 });
-  }
+  await expect(home.getByTestId('orbi-family-orbi-demo')).toBeInViewport({ ratio: 1 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
-  await assertReadOnly(page);
-  await expect(page.getByTestId('orbi-navigation').getByRole('tab')).toHaveCount(3);
-  await expect(page.getByTestId('orbi-host-services')).toHaveCount(0);
-  await pressEnter(page, 'button', 'View services');
-  await expect(page.getByTestId('plugin-surface-title').filter({ visible: true })).toHaveText('Orbi');
+  await expect(page.getByTestId('orbi-navigation').getByRole('tab')).toHaveCount(2);
+  await pressEnter(page, 'button', 'Host');
+  await pressEnter(page, 'button', 'Update all');
+  await expect(page.getByRole('button', { name: 'Confirm update all' })).toBeVisible();
+  await pressEnter(page, 'button', 'Cancel');
   await assertServicesState(page, 'complete');
   await assertReadOnly(page);
   await openNav(page, 'Issues');
@@ -261,9 +259,9 @@ test(titles[8], async ({ page, lease }) => {
   try {
     await openPlugin(page, unconfigured.hosts[0]);
     await expect(page.getByText(/No Orbi deployments found on/)).toHaveCount(1);
-    await expect(page.getByTestId('orbi-home')).toHaveCount(0);
+    await expect(page.getByTestId('orbi-board')).toBeVisible();
     await openNav(page, 'Services');
-    await expect(page.getByTestId('orbi-host-services')).toBeVisible();
+    await expect(page.getByTestId('orbi-board')).toBeVisible();
     await expect(page.getByText(/No Orbi deployments found on/)).toHaveCount(1);
     // Issues has the same single setup notice and no impossible selector.
     await openNav(page, 'Issues');
@@ -287,7 +285,7 @@ test(hostFirstCaptureTitle, async ({ page, lease, browser }) => {
     await openServices(page, host);
     if (c.details) {
       await assertServicesState(page, c.state);
-      await pressEnter(page, 'button', `Details for ${c.details}`);
+      await page.getByTestId(`orbi-family-${c.details === 'Example/project' ? 'orbi-demo' : c.details}`).press('Enter');
       await expect(page.getByTestId('orbi-service-details-heading')).toHaveText(c.details.split('/').pop()!);
       // The captured detail view leads with the service and its slot status:
       // raw units and the slot explanation stay behind Diagnostics.
