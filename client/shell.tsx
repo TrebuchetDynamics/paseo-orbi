@@ -139,11 +139,11 @@ export function Shell({ route, openScreen, ...props }: PluginScreenProps & {
       theme={props.theme}
       entries={catalog?.entries ?? null} catalogEvidence={catalogEvidence}
       openScreen={openScreen} selected={selectedService} creating={creating} />
-      : board ? <ServiceBoard key={props.host.id} theme={props.theme} hostId={props.host.id} hostLabel={props.host.label} removed={props.params.removed} hostBusy={query.refreshing}
+      : board ? <ServiceBoard navigation={props.navigation} key={props.host.id} theme={props.theme} hostId={props.host.id} hostLabel={props.host.label} removed={props.params.removed} hostBusy={query.refreshing}
           connected={connected} foreground={foreground} refreshHost={refreshHost} openScreen={openScreen} />
         : selectedDeployment && <View testID="orbi-issues" style={{ gap: 12 }}>
           {requestedIssue !== null
-            ? <IssueDetail key={`${featureKey}:${requestedIssue}:${runId ?? ''}`} issue={requestedIssue} runId={runId} deploymentLabel={selectedDeployment.label} deploymentId={selectedDeployment.id} repo={selectedDeployment.repo} hostId={props.host.id} connected={connected} foreground={foreground} theme={props.theme} openScreen={openScreen} />
+            ? <IssueDetail navigation={props.navigation} hostLabel={props.host.label} key={`${featureKey}:${requestedIssue}:${runId ?? ''}`} issue={requestedIssue} runId={runId} deploymentLabel={selectedDeployment.label} deploymentId={selectedDeployment.id} repo={selectedDeployment.repo} hostId={props.host.id} connected={connected} foreground={foreground} theme={props.theme} openScreen={openScreen} />
             : <Issues key={featureKey} deploymentId={selectedDeployment.id} repo={selectedDeployment.repo} hostId={props.host.id} connected={connected} foreground={foreground} theme={props.theme} openScreen={openScreen} />}
         </View>}
   </ScrollView>;
