@@ -88,8 +88,8 @@ it.each(['blockers', 'runs'])('renders bare or malformed %s links as the board i
 });
 
 it('shows all states and models before work and overview, then links the enriched service', async () => {
-  const work = Promise.withResolvers<unknown>();
-  host.readWork.mockReturnValueOnce(work.promise);
+  let finishWork!: (work: unknown) => void;
+  host.readWork.mockReturnValueOnce(new Promise(resolve => { finishWork = resolve; }));
   host.readOverview.mockReturnValueOnce(new Promise(() => {}));
   const { renderer, press, openScreen } = await render();
   const page = text(renderer);
@@ -97,7 +97,7 @@ it('shows all states and models before work and overview, then links the enriche
   for (const { label, state } of services) expect(page).toContain(`${label} · ${state[0].toUpperCase()}${state.slice(1)}`);
   expect(page.match(/gpt-6.3-astra · high/g)).toHaveLength(15);
   expect(page.match(/Reading issue…/g)).toHaveLength(3);
-  work.resolve({ ...ok, work: [{ ...other, slot: 1, issue: { number: 1058, title: 'Tricorn⁸ Julia' } }] });
+  finishWork({ ...ok, work: [{ ...other, slot: 1, issue: { number: 1058, title: 'Tricorn⁸ Julia' } }] });
   await settle();
   expect(text(renderer)).toContain('No issue reported yet');
   await press('fractal-forge · Running, #1058 Tricorn⁸ Julia, gpt-6.3-astra · high');
