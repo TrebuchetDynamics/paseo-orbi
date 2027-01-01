@@ -135,7 +135,7 @@ export function Shell({ route, openScreen, ...props }: PluginScreenProps & {
         }))} />
     </>}
     {repositoryBlock}
-    {serviceDetail ? <HostServices
+    {serviceDetail ? <HostServices navigation={props.navigation}
       hostId={props.host.id} hostLabel={props.host.label} connected={connected} foreground={foreground}
       theme={props.theme}
       entries={catalog?.entries ?? null} catalogEvidence={catalogEvidence}

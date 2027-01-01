@@ -4,7 +4,7 @@ import { NewDeployment } from './new-deployment';
 import { deploymentsAct, jobsList, type Job } from '../shared/jobs';
 import { jobText, updateRowText, missingHelper, refusedCopy, creation, githubAccountText, githubBudgetText } from '../shared/copy';
 import { useEffect, useState, useRef } from 'react';
-import type { PluginClientContext, PluginHostProps } from '@getpaseo/plugin/client';
+import type { PluginClientContext, PluginHostProps, PluginScreenProps } from '@getpaseo/plugin/client';
 import { useRpc } from '@getpaseo/plugin/client';
 import { Text, View } from 'react-native';
 import type { DeploymentCatalog, Observation } from '../shared/common';
@@ -195,9 +195,9 @@ export function useAccount({ hostId, hostLabel, theme }: HostProps, active: bool
     footer: active && account.isSuccess && !account.isFetching && <GithubRow account={account.data} host={hostLabel} theme={theme} /> };
 }
 
-export function HostServices({ hostId, hostLabel, theme, connected, foreground, entries, catalogEvidence, openScreen, selected, creating }: HostProps & {
+export function HostServices({ hostId, hostLabel, theme, connected, foreground, entries, catalogEvidence, openScreen, navigation, selected, creating }: HostProps & {
   connected: boolean; foreground: boolean; entries: DeploymentCatalog['entries'] | null; catalogEvidence: CatalogEvidence;
-  selected?: string; creating: boolean;
+  navigation?: PluginScreenProps['navigation']; selected?: string; creating: boolean;
 }) {
   const onSelect = (service: string) => openScreen({ screenId: 'services', params: { service } });
   const { observation } = useHostServicesQuery({ hostId, connected, foreground });
@@ -213,7 +213,7 @@ export function HostServices({ hostId, hostLabel, theme, connected, foreground, 
   if (selected) {
     if (claim.reading) return <Text style={{ color: theme.colors.foreground }}>Reading services…</Text>;
     const group = families.find(candidate => candidate.label === selected) ?? null;
-    return <ServiceDetails key={`${hostId}:${selected}`} reachable={claim.reach} hostId={hostId} hostLabel={hostLabel} theme={theme} group={group} complete={complete}
+    return <ServiceDetails navigation={navigation} key={`${hostId}:${selected}`} reachable={claim.reach} hostId={hostId} hostLabel={hostLabel} theme={theme} group={group} complete={complete}
       name={group === null ? null : names.get(group.label)!} entries={entries} openScreen={openScreen}
       lastSeen={stale ? observation!.lastSuccessfulAt : null} catalogEvidence={catalogEvidence} />;
   }

@@ -144,17 +144,19 @@ A partial read may omit services. Only a complete empty check says **No Orbi uni
 - **Stopped**: no schedule is on and no worker is running. **Stopped · last run was interrupted** means the last worker ended early. It does not count as needing attention; choose **Start** to resume.
 - **Unknown**: the host read was incomplete, or systemd reported a state Orbi cannot interpret. An incomplete read never claims Stopped.
 
-A failed weekly insights job does not change this state. Worker and timer facts for each slot stay in **Details**.
+A failed weekly insights job does not change this state. Open a linked service to see its repository and state. Tap the running issue number and title to open its detail. Tap **Model** to change the displayed provider and model; the row also shows the thinking level when configured.
+
+**Needs you** groups only this deployment’s issues, with the same answer and retry controls as the tab. **Sessions** shows up to three recent sessions. Tap one to resume it, or choose **Session** or **All sessions** to browse and start sessions. If sessions are unavailable, check host access and reopen **Session**.
 
 The GitHub line at the bottom of Services uses the daemon user's `gh api user` and `gh api rate_limit`, independent of repository configuration and service inventory permissions. It shows the login and remaining REST and GraphQL budgets. Below 10%, each low budget shows its own reset time in your local time zone. **Refresh** bypasses the 60-second account cache. The rate-limit check itself doesn't consume budget.
 
 If GitHub isn't connected, run `gh auth login` as the daemon user on the named computer, then refresh. If `gh` isn't installed, install GitHub CLI on the daemon's PATH. The plugin never signs in or stores tokens.
 
-Use **View N slots** to see each worker and timer together. **Show diagnostics** reveals the slot explanation, full association context and original unit data. “Not observed” is not proof of absence. Select **Services** to return to the board. **Refresh** rereads host inventory and GitHub account information. If the selected service is no longer in the evidence, return to the list and refresh; the plugin will not substitute another host or unit.
+Use **Slots (N)** to see each worker and timer together. **Diagnostics** reveals capacity, dispatch label, the slot explanation, full association context and original unit data. “Not observed” is not proof of absence. Select **Services** to return to the board. **Refresh** rereads host inventory and GitHub account information. If the selected service is no longer in the evidence, return to the list and refresh; the plugin will not substitute another host or unit.
 
 The state comes from systemd, not PR or issue history. A running worker may have no attributed issue. The **need you** count describes repository decisions, not failed units.
 
-Association is display-only. A family whose unit prefix uniquely and exactly matches one validated, available configured deployment says so and offers **View repository**, which opens Issues with that deployment selected in one activation. Unit origin is not verified. Duplicate claims are explained as ambiguous. Every other discovered family is explained as discovery-only, with **no disabled action** pretending to be a repair. A matched prefix whose deployment is missing from the current authorized catalog offers no action until authorization is restored, because missing, invalid and rejected catalogs still block every privileged read on every route (and never hide opted-in host inventory).
+Association is display-only. A family whose unit prefix uniquely and exactly matches one validated, available configured deployment says so and offers **More → Issues**, which opens Issues with that deployment selected. Unit origin is not verified. Duplicate claims are explained as ambiguous. Every other discovered family is explained as discovery-only, with **no disabled action** pretending to be a repair. A matched prefix whose deployment is missing from the current authorized catalog offers no action until authorization is restored, because missing, invalid and rejected catalogs still block every privileged read on every route (and never hide opted-in host inventory).
 
 ### Configured deployment observations
 
@@ -197,13 +199,14 @@ On the intended Linux host, choose **Services → Host → New deployment**. The
 
 Search recent repositories or type `OWNER/REPO`. Already deployed repositories are disabled. Choose a model already used on this host (most used by default), leave **Allow a paid (metered) model** off unless you intend to allow charges, and select 1–5 slots (default 1).
 
-**Create** clones a missing checkout under the most common parent of existing checkouts (otherwise `$HOME/git`). It reuses a folder only if its GitHub HTTPS or SSH origin matches. A folder conflict changes nothing: check the existing checkout on the host or choose another repository. Kit prepares and starts scheduling, then applies extra slots. If changing slots fails, check **Details** and retry **Slots** there instead of creating again. After a successful job, Services opens the rediscovered repository’s details. Use **Stop** there to disable scheduling, not to delete the deployment or checkout.
+**Create** clones a missing checkout under the most common parent of existing checkouts (otherwise `$HOME/git`). It reuses a folder only if its GitHub HTTPS or SSH origin matches. A folder conflict changes nothing: check the existing checkout on the host or choose another repository. Kit prepares and starts scheduling, then applies extra slots. If changing slots fails, open the service and retry **More → Slots** instead of creating again. After a successful job, Services opens the rediscovered repository’s details. Use **Stop** there to disable scheduling, not to delete the deployment or checkout.
 
 ### Manage an existing deployment
 
 Tap a deployment in **Services** on the selected host. Anyone with access to these plugin RPCs can act on every valid deployment. Actions affect the entire deployment, not an individual slot. The plugin never accepts a client-supplied command, unit or path.
 
 - **Start** is immediate when no timer is active. **Stop** appears for active timers or workers. Confirm Stop to finish or stop work and disable the timers.
+- Open **More** for **Issues**, **Update**, **Slots**, **Milestone**, **Check health**, **Send test message** or **Remove deployment**.
 - Confirm **Update** to stop workers, update the engine and start again.
 - Tap **Slots: N**, choose 1–5 with −/+, then **Apply**. Workers may take up to 30 minutes to drain.
 
@@ -213,7 +216,7 @@ Progress refreshes every five seconds. A busy response means this deployment or 
 
 ### Remove and restore a deployment
 
-After selecting a service, choose **Remove deployment** at the bottom. Check the repository and host, type the repository name shown (without the owner), then choose **Remove**. This stops Orbi and archives the setup, leaving the checkout and GitHub alone. Allow up to 40 minutes. On success, Services shows **Removed. The archive can restore it.**
+After selecting a service, choose **More → Remove deployment**. Check the repository and host, type the repository name shown (without the owner), then choose **Remove**. This stops Orbi and archives the setup, leaving the checkout and GitHub alone. Allow up to 40 minutes. On success, Services shows **Removed. The archive can restore it.**
 
 Wait for other jobs and insights to finish. The checkout must be outside the deploy home, and the deploy home and `~/.local/state` must share a filesystem. For `stop_unverified`, check the host’s workers and timers and resolve the stop failure before retrying. If archiving or reloading failed, check both the original locations and the archive for a partial move first. The timers that were enabled before the first attempt stay recorded in `~/.local/state/orbi-removing-<id>.txt`; keep that file so a retry can include them. A completed removal moves it into the archive as `enabled-timers.txt`. If you decide to keep the deployment instead, delete it yourself.
 

@@ -52,8 +52,11 @@ function mockServices(snapshot: ServiceInventory) {
 const demo: DeploymentCatalog['entries'][number] = { id: 'demo', label: 'Demo', repo: 'Example/project', adapter: 'orbi-0.7.41-release', status: 'available', problems: [], capacity: 2, helperInstalled: true };
 const second = { ...demo, id: 'second', label: 'Second', repo: 'Other/repository' };
 const catalog = (entries: DeploymentCatalog['entries']): DeploymentCatalog => ({ state: 'configured', problems: [], entries });
-const props = (id = 'host-a'): PluginScreenProps => ({ theme: { colors: { surface0: '#111', surface1: '#222', surface2: '#2a2a2a', border: '#555', foreground: '#eee', foregroundMuted: '#aaa', accent: '#abc', accentForeground: '#000', statusSuccess: '#0f0', statusWarning: '#ff0', statusDanger: '#f00' } }, host: { id, label: host.hosts.find(item => item.serverId === id)?.label ?? (id === 'host-a' ? 'Host A' : 'Host B') }, layout: { compact: true, platform: 'ios' }, params: {} } as PluginScreenProps);
+const openAgent = vi.fn();
+const props = (id = 'host-a'): PluginScreenProps => ({ navigation: { openAgent, openWorkspace: vi.fn() }, theme: { colors: { surface0: '#111', surface1: '#222', surface2: '#2a2a2a', border: '#555', foreground: '#eee', foregroundMuted: '#aaa', accent: '#abc', accentForeground: '#000', statusSuccess: '#0f0', statusWarning: '#ff0', statusDanger: '#f00' } }, host: { id, label: host.hosts.find(item => item.serverId === id)?.label ?? (id === 'host-a' ? 'Host A' : 'Host B') }, layout: { compact: true, platform: 'ios' }, params: {} } as PluginScreenProps);
 beforeEach(() => {
+  host.listSessions.mockResolvedValue({ sessions: [], choices: [] });
+  host.readOverview.mockReset();
   host.readBoard.mockReset().mockResolvedValue({ observedAt: stamp, state: 'available', problems: [], services: [] });
   host.readWork.mockResolvedValue({ state: 'available', observedAt: stamp, problems: [], work: [] });
   host.readConfig.mockReset().mockResolvedValue({ keys: {} });
@@ -498,7 +501,7 @@ describe('service details lead with the service and slot status', () => {
     mockServices(hostA);
     const { renderer, press } = await render();
     await press('orbi-demo');
-    expect(text(renderer)).toContain('Demo\nExample/project\nIssues\nIdle');
+    expect(text(renderer)).toContain('Demo\nExample/project\nIdle');
     await press('Stop');
     expect(renderer.root.findAllByProps({ accessibilityLabel: 'Confirm stop' })).toHaveLength(1);
     await press('Diagnostics');
@@ -733,25 +736,49 @@ describe('deployment jobs in Service Details', () => {
     mockServices(inventory({ state: 'complete', groups: [family('orbi-demo', 'matched', 'demo', [
       unit('orbi-demo@1.service', 'service', 'active', 'running'), unit('orbi-demo@1.timer', 'timer', 'active', 'waiting'),
     ])] }));
-    host.readFleet.mockResolvedValue({ state: 'available', lastSuccessfulAt: stamp, problems: [], data: { repo, units: [],
-      status: { slots: [{ slot: 1, repo, held: true, issue: 12 }], active: [{ number: 12, title: 'Fix x' }] } } });
-    host.readConfig.mockResolvedValue({ keys: { max_concurrency: { value: 1 }, dispatch_label: { value: 'ai-ready' }, pi_provider: { value: 'demo' }, pi_model: { value: 'demo-model' } } });
+    const ok = { state: 'available', observedAt: stamp, problems: [] };
+    host.readBoard.mockResolvedValue({ ...ok, services: [{ group: 'orbi-demo', deploymentId: 'demo', label: 'luma', repo, state: 'running', setup: 'ok',
+      model: { provider: 'openai-codex', model: 'gpt-6.3-astra', thinking: 'high' } }] });
+    host.readWork.mockResolvedValue({ ...ok, work: [
+      { deploymentId: 'second', slot: 1, issue: { number: 7, title: 'Other repository' } },
+      { deploymentId: 'demo', slot: 2, issue: { number: 8, title: 'Inactive slot' } },
+      { deploymentId: 'demo', slot: 1, issue: { number: 1058, title: 'Tricorn' } },
+    ] });
+    host.readOverview.mockResolvedValue({ sections: { needsYou: ok, merged: ok, queued: ok }, repos: [], merged: [],
+      needsYou: [1, 2, 3].map(number => ({ number, deploymentId: number === 3 ? 'second' : 'demo', repoLabel: 'luma',
+        title: `Blocked ${number}`, reason: { labelRole: 'blocked' }, class: 'needs_you', retryable: true })) });
+    host.listSessions.mockResolvedValue({ sessions: [{ agentId: 'existing', title: 'Planning', status: 'idle', updatedAt: stamp }], choices: [] });
+    host.readConfig.mockResolvedValue({ keys: { max_concurrency: { value: 1 }, dispatch_label: { value: 'ai-ready' } } });
     const { renderer, press, openScreen } = await render();
     await press('orbi-demo');
-    expect(text(renderer)).toContain('luma\nXelHaku/luma\nIssues\nRunning · working on #12');
-    expect(text(renderer)).not.toMatch(/Repository:|Back to Services|Worker running|Update|Slots: 1|Start/);
-    expect(text(renderer)).toContain('Capacity\n1\nDispatch label\nai-ready');
-    expect(text(renderer)).toContain('Model: demo/demo-model');
+    expect(text(renderer)).toContain('luma\nXelHaku/luma\nRunning · #1058 Tricorn\nStop\nSession\nMore\nModel: openai-codex/gpt-6.3-astra · high');
+    expect(text(renderer)).not.toMatch(/Repository:|Back to Services|Worker running|Update|Slots: 1|Start|Check health|Send test message|Milestone|Remove deployment|Blocked 3/);
+    expect(text(renderer)).toContain('Retry 2\n#1 Blocked 1\n#2 Blocked 2\nSessions\nPlanning');
     expect(control(renderer, 'Stop').props.style({}).backgroundColor).toBe('#abc');
     for (const label of ['Slots (1)', 'Diagnostics']) expect(control(renderer, label).props.accessibilityState.expanded).toBe(false);
-    await press('Running · working on #12');
-    expect(openScreen).toHaveBeenCalledWith({ screenId: 'issues', params: { deploymentId: 'demo', issue: '12' } });
-    await press('Issues for luma');
-    expect(openScreen).toHaveBeenLastCalledWith({ screenId: 'issues', params: { deploymentId: 'demo' } });
+    await press('Running · #1058 Tricorn');
+    expect(openScreen).toHaveBeenCalledWith({ screenId: 'issues', params: { deploymentId: 'demo', issue: '1058' } });
     await press('More');
-    expect(text(renderer)).toContain('Update\nSlots: 1');
+    expect(text(renderer)).toContain('Issues\nUpdate\nSlots: 1\nMilestone: Unavailable\nCheck health\nSend test message\nRemove deployment');
+    await act(async () => renderer.root.findByProps({ accessibilityRole: 'button', accessibilityLabel: 'Issues' }).props.onPress());
+    expect(openScreen).toHaveBeenLastCalledWith({ screenId: 'issues', params: { deploymentId: 'demo' } });
+    await press('Diagnostics');
+    expect(text(renderer)).toContain('Capacity\n1\nDispatch label\nai-ready');
+    await press('More');
     await press('Slots: 1');
     expect(control(renderer, 'Decrease slots').props.disabled).toBe(true);
+  });
+  it('opens recent sessions on this host and shows the rest in All sessions', async () => {
+    host.listSessions.mockResolvedValue({ sessions: [1, 2, 3, 4].map(id => ({ agentId: `agent-${id}`, title: `Plan ${id}`, status: 'idle', updatedAt: stamp })), choices: [] });
+    const { renderer, press } = await render({ service: 'orbi-demo' });
+    expect(host.listSessions).toHaveBeenCalledWith({ deploymentId: 'demo' });
+    expect(text(renderer)).toContain('Plan 3');
+    expect(text(renderer)).not.toContain('Plan 4');
+    const first = renderer.root.find(node => node.props.accessibilityLabel?.startsWith('Plan 1,'));
+    await press(first.props.accessibilityLabel);
+    expect(openAgent).toHaveBeenCalledWith({ agentId: 'agent-1', serverId: 'host-a' });
+    await press('All sessions');
+    expect(text(renderer)).toContain('Plan 4');
   });
   it('does not link an issue from another repository or inactive slot, and folds raw problems away', async () => {
     mockServices(inventory({ state: 'complete', groups: [family('orbi-demo', 'matched', 'demo', [
@@ -786,11 +813,11 @@ describe('deployment jobs in Service Details', () => {
       state: 'attention', doctor: { state: 'failed', failed: ['timer'] }, prerequisites: { failed: ['gh_auth'] },
       host_load: { state: 'ok', load_1m: 3.5, cpus: 24 },
     } }]);
-    await press('Check health');
+    await press('More'); await press('Check health');
     expect(host.readControl).toHaveBeenCalledWith({ deploymentId: 'demo', action: 'health' });
     expect(text(renderer)).toContain("Needs attention: a worker timer isn't enabled.");
     host.jobs.mockResolvedValue([{ ...running, action: 'notify', state: 'failed', reason: 'exit_1' }]);
-    await press('Send test message');
+    await press('More'); await press('Send test message');
     expect(host.readControl).toHaveBeenCalledWith({ deploymentId: 'demo', action: 'notify' });
     expect(text(renderer)).toContain("Couldn't send (exit_1)");
   });
@@ -827,12 +854,13 @@ describe('deployment jobs in Service Details', () => {
     await press('zai/glm-5');
     expect(host.readControl).toHaveBeenCalledWith({ deploymentId: 'demo', action: 'model', modelKey: 'a'.repeat(16), allowMetered: true });
     expect(text(renderer)).toContain('Model: zai/glm-5');
-    await press('Milestone: None');
+    await press('More'); await press('Milestone: None');
     expect(host.milestones).toHaveBeenCalledWith({ deploymentId: 'demo' });
     host.jobs.mockResolvedValue([{ ...running, id: 'job-2', action: 'milestone', title: 'v1.1', status: 'applied', state: 'succeeded', endedAt: stamp }]);
     host.readConfig.mockResolvedValue({ keys: { ...changed, active_milestone: { value: 'v1.1' } } });
     await press('v1.1');
     expect(host.readControl).toHaveBeenCalledWith({ deploymentId: 'demo', action: 'milestone', title: 'v1.1' });
+    await press('More');
     expect(text(renderer)).toContain('Milestone: v1.1');
   });
   it('disables Update all in the Host sheet while a job is running', async () => {
@@ -859,7 +887,7 @@ describe('deployment jobs in Service Details', () => {
   it('requires the repository name before removing and returns to Services', async () => {
     const { renderer, press, openScreen } = await render();
     await press('orbi-demo');
-    await press('Remove deployment');
+    await press('More'); await press('Remove deployment');
     const type = (name: string) => act(async () => control(renderer, 'Type project to confirm').props.onChangeText(name));
     await type('wrong');
     expect(control(renderer, 'Remove').props.disabled).toBe(true);
@@ -926,7 +954,9 @@ describe('deployment jobs in Service Details', () => {
     expect(text(renderer)).toContain('Stopped');
     expect(renderer.root.findAllByProps({ accessibilityLabel: 'Stop' })).toHaveLength(0);
     host.jobs.mockResolvedValue([{ ...running, action: 'start' }]);
+    expect(control(renderer, 'Start').props.style({}).backgroundColor).toBe('#abc');
     await press('Start');
+    expect(host.readControl).toHaveBeenCalledTimes(1);
     expect(host.readControl).toHaveBeenCalledWith({ deploymentId: 'demo', action: 'start' });
     expect(control(renderer, 'Start').props.disabled).toBe(true);
     expect(text(renderer)).toContain('Starting… 2 min');
@@ -952,7 +982,8 @@ describe('deployment jobs in Service Details', () => {
     const { renderer, press } = await render();
     await press('orbi-demo');
     expect(text(renderer)).toContain("Kit's Orbi helper isn't installed on BlueBlack.");
-    for (const label of ['Stop', 'More']) expect(control(renderer, label).props.disabled).toBe(true);
+    await press('More');
+    for (const label of ['Stop', 'Update', 'Slots: 2', 'Remove deployment']) expect(control(renderer, label).props.disabled).toBe(true);
   });
   it('drops confirmations and hides actions on stale evidence', async () => {
     const { renderer, press, switchTo } = await render();
@@ -1116,7 +1147,8 @@ it('creates from Services with host defaults, explains conflicts and opens only 
   expect(openScreen).toHaveBeenLastCalledWith({ screenId: 'services', params: { service: 'orbi-second' } });
   await switchTo('host-a', 'services', openScreen.mock.lastCall![0].params);
   expect(text(renderer)).toContain('newapp\nAcme/newapp');
-  expect(renderer.root.findByProps({ accessibilityLabel: 'Issues for newapp' })).toBeDefined();
+  await press('More');
+  expect(text(renderer)).toContain('Issues\nUpdate');
 });
 
 it('offers creation with the empty discovery notice and explains the missing provider prerequisite', async () => {

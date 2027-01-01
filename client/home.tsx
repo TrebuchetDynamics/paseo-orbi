@@ -39,14 +39,13 @@ export function useOverview(hostId: string, reach: Reach) {
 
 type Query = ReturnType<typeof useOverview>;
 
-export function OverviewHeader({ theme, query, section, title }: {
-  theme: Theme; query: Query; section: 'merged' | 'needsYou'; title: string;
+export function OverviewHeader({ theme, query, section, title, count = query.data?.[section].length }: {
+  theme: Theme; query: Query; section: 'merged' | 'needsYou'; title: string; count?: number;
 }) {
   const { claim, observation, data, unavailable } = query;
   const status = data?.sections[section];
   const failed = unavailable(section);
   const partial = status?.state === 'partial';
-  const count = data?.[section].length;
   const problems = observation?.problems.length ? observation.problems : status?.problems;
   let detail;
   if (claim.reading) detail = 'Loading';
