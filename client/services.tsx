@@ -211,6 +211,7 @@ export function HostServices({ hostId, hostLabel, theme, connected, foreground, 
     active={connected && foreground} onBack={() => openScreen({ screenId: 'services' })} onSelect={onSelect}
     linked={repo => families.find(group => authorizedEntry(group, entries)?.repo.toLowerCase() === repo.toLowerCase())?.label} />;
   if (selected) {
+    if (claim.reading) return <Text style={{ color: theme.colors.foreground }}>Reading services…</Text>;
     const group = families.find(candidate => candidate.label === selected) ?? null;
     return <ServiceDetails key={`${hostId}:${selected}`} reachable={claim.reach} hostId={hostId} hostLabel={hostLabel} theme={theme} group={group} complete={complete}
       name={group === null ? null : names.get(group.label)!} entries={entries} openScreen={openScreen}

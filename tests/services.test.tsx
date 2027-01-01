@@ -559,6 +559,19 @@ describe('service details without numbered slots', () => {
 });
 
 describe('board evidence and discovery', () => {
+  it('does not report a board service missing while its inventory is loading', async () => {
+    mockServices(hostA);
+    const pending = Promise.withResolvers<ServiceInventory>();
+    host.readInventory.mockReturnValueOnce(pending.promise);
+    const { renderer, press } = await render();
+    await press('orbi-demo');
+    expect(text(renderer)).toContain('Reading services…');
+    expect(text(renderer)).not.toContain('not in the current host evidence');
+    pending.resolve(hostA);
+    await settle();
+    expect(renderer.root.findByProps({ testID: 'orbi-service-details-heading' }).props.children).toBe('Demo');
+  });
+
   it('refreshes cached service details on the next visit after a board refresh', async () => {
     mockServices(hostA);
     const { press, back } = await render();
