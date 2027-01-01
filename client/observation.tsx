@@ -149,7 +149,7 @@ export function useObservationQuery<T>(options: {
   let observation = query.data;
   if (observation?.data != null && (!options.connected || (success && now >= Date.parse(success) + 60000))) observation = { ...observation, state: 'stale' };
   return { observation, refreshing: query.isFetching, canRefresh: enabled && !query.isFetching,
-    refresh: () => enabled ? query.refetch({ cancelRefetch: false }) : Promise.resolve(undefined) };
+    refresh: (cancelRefetch = false) => enabled ? query.refetch({ cancelRefetch }) : Promise.resolve(undefined) };
 }
 
 export function ObservationView<T>({ connected, foreground, observation, theme, children }: Reach & {

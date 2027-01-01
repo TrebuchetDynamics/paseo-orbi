@@ -4,7 +4,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { Text, View } from 'react-native';
 import { servicesBoard, servicesWork, type Board, type Work } from '../shared/board';
 import { ActionButton } from './action-button';
-import { Decisions, useOverview } from './home';
+import { RecentMerges, useOverview } from './home';
 import { claimOf, useObservationQuery, type Reach } from './observation';
 import { HostActions, useAccount } from './services';
 import { formatLocalTime } from './time';
@@ -26,6 +26,10 @@ function useSnapshot<T extends Board | Work>(hostId: string, reach: Reach, selec
   return { ...query, claim: claimOf(query.observation, reach), refresh: () => { manual.current = true; void query.refresh(); } };
 }
 
+export function useBoard(hostId: string, reach: Reach) {
+  return useSnapshot(hostId, reach, servicesBoard.name, useRpc(servicesBoard));
+}
+
 function currentIssue(deploymentId: string | null, work: ReturnType<typeof useSnapshot<Work>>) {
   if (work.claim.reading) return 'Reading issue…';
   if (!work.claim.reach || work.claim.stale || work.claim.state === 'unavailable') return 'Issue unavailable';
@@ -41,7 +45,7 @@ export function ServiceBoard({ connected, foreground, hostBusy, refreshHost, ...
   const { hostId, theme, openScreen } = props;
   const client = useQueryClient();
   const reach = { connected, foreground };
-  const board = useSnapshot(hostId, reach, servicesBoard.name, useRpc(servicesBoard));
+  const board = useBoard(hostId, reach);
   const work = useSnapshot(hostId, reach, servicesWork.name, useRpc(servicesWork));
   const overview = useOverview(hostId, reach);
   const { claim, observation } = board;
@@ -89,7 +93,7 @@ export function ServiceBoard({ connected, foreground, hostBusy, refreshHost, ...
           onPress={() => openScreen({ screenId: 'services', params: { service: group } })} />;
       })}
     </View>
-    <Decisions theme={theme} openScreen={openScreen} query={overview} />
+    <RecentMerges theme={theme} openScreen={openScreen} query={overview} />
     {account.footer}
   </View>;
 }

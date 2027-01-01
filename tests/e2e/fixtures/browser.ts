@@ -73,8 +73,8 @@ export async function navigate(page: Page, view: string) {
   await page.getByRole('button', { name: 'Orbi', exact: true }).click();
   const title = page.getByTestId('plugin-surface-title').filter({ visible: true });
   await expect(title).toHaveText('Orbi');
-  if (view === 'home') { await expect(page.getByTestId('orbi-board')).toBeVisible(); return; }
-  const tab = view === 'services' ? 'Services' : 'Issues';
+  if (view === 'home') await expect(page.getByTestId('orbi-board')).toBeVisible();
+  const tab = view === 'services' ? 'Services' : view === 'home' ? 'Needs you' : 'Issues';
   const destination = page.getByRole('tab', { name: tab, exact: true });
   await destination.press('Enter');
   await expect(title).toHaveText('Orbi');
@@ -107,7 +107,7 @@ export async function assertReadOnly(page: Page) {
   await expect(page.getByRole('button', { name: /^(Retry|Requeue|Merge|Approve|Restart|Stop service|Start|Stop|Disable|Enable)\b/i })).toHaveCount(0);
 }
 export async function refresh(page: Page, view: string) {
-  const name = view === 'home' ? 'Refresh' : /^Refresh (issue page|selected issue)$/;
+  const name = view === 'home' ? /^(Refresh|Retry)$/ : /^Refresh (issue page|selected issue)$/;
   await page.getByRole('button', { name, exact: true }).click();
 }
 export async function theme(page: Page, url: string, mode: string) {
@@ -129,13 +129,12 @@ export async function assertState(page: Page, view: string, scenario: string) {
   }
   const status = scenario === 'stale' ? 'Stale' : scenario === 'unavailable' ? 'Unavailable' : scenario === 'partial' ? 'Partial' : null;
   if (view === 'home') {
-    const board = page.getByTestId('orbi-board');
-    await expect(board.getByTestId('orbi-family-orbi-demo')).toContainText('project · Stopped');
-    if (status) await expect(board).toContainText(status, { timeout: 65000 });
-    if (scenario === 'empty') await expect(board).toContainText('Nothing needs you.');
+    const needs = page.getByTestId('orbi-needs');
+    if (status) await expect(needs).toContainText(status, { timeout: 65000 });
+    if (scenario === 'empty') await expect(needs).toContainText('Nothing needs you.');
     if (scenario === 'available') {
-      await expect(board).toContainText('#43 host-a synthetic issue 43');
-      await expect(board).not.toContainText(/Stale|Partial|Unavailable/);
+      await expect(needs).toContainText('#43 host-a synthetic issue 43');
+      await expect(needs).not.toContainText(/Stale|Partial|Unavailable/);
     }
     return;
   }

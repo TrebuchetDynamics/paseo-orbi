@@ -10,6 +10,7 @@ export default function contribute(client: PluginClientContext) {
   for (const { id, title, icon, screenId } of [
     { id: 'open-issues', title: 'Open Orbi Issues', icon: 'CircleDot', screenId: 'issues' },
     { id: 'open-services', title: 'Open Orbi Services', icon: 'Server', screenId: 'services' },
+    { id: 'open-needs', title: 'Open Orbi Needs you', icon: 'Inbox', screenId: 'needs' },
   ] as const) {
     removers.push(client.addCommandCenterItem({
       id, title, icon, context: 'global', keywords: ['orbi'],

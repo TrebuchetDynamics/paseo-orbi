@@ -18,7 +18,7 @@ let renderer: ReactTestRenderer;
 const client = new QueryClient();
 afterEach(async () => { await act(async () => renderer.unmount()); client.clear(); vi.useRealTimers(); vi.clearAllMocks(); });
 const settle = async () => { await act(async () => { await vi.advanceTimersByTimeAsync(10); }); };
-const text = () => renderer.root.findAllByType('Text' as any).map(n => n.children.join('')).join('\n');
+const text = () => renderer.root.findByProps({ testID: 'orbi-issues' }).findAllByType('Text' as any).map(n => n.children.join('')).join('\n');
 async function press(accessibilityLabel: string) {
   await act(async () => renderer.root.findByProps({ accessibilityLabel }).props.onPress()); await settle();
 }

@@ -83,7 +83,7 @@ it('names the empty host without a setup guide or repository reads', async () =>
 it.each(['blockers', 'runs'])('renders bare or malformed %s links as the board in place', async route => {
   for (const issue of [undefined, '', '0', 'not-a-number']) {
     const { renderer, openScreen } = await render(issue === undefined ? {} : { issue }, route);
-    expect(headings(renderer)[0]).toBe('Needs you'); expect(openScreen).not.toHaveBeenCalled();
+    expect(renderer.root.findByProps({ testID: 'orbi-board' })).toBeDefined(); expect(openScreen).not.toHaveBeenCalled();
   }
 });
 
@@ -123,20 +123,23 @@ it('prioritizes stopped services needing help and confirms host updates', async 
   expect(text(renderer)).toContain('Confirm update all');
   expect(host.readControl).not.toHaveBeenCalled();
 });
-it('keeps decisions and discloses recent merges', async () => {
-  const { renderer, press, openScreen } = await render();
-  expect(text(renderer)).toContain('generator-tridi · Pick an aligner');
+it('moves decisions off the board and discloses recent merges', async () => {
+  const { renderer, press, openScreen, switchTo } = await render();
+  expect(text(renderer)).not.toContain('generator-tridi · Pick an aligner');
   expect(text(renderer)).not.toContain('Done');
   await press('Show Recently merged');
   expect(text(renderer).match(/arenaton · merged 2 hr ago/g)).toHaveLength(5);
   await press('Show more'); expect(text(renderer).match(/Done/g)).toHaveLength(10);
+  await switchTo('host-a', 'needs');
+  expect(headings(renderer)[0]).toBe('Needs you');
+  expect(text(renderer)).toContain('generator-tridi · Pick an aligner');
   await press('Answer…');
   expect(openScreen).toHaveBeenLastCalledWith({ screenId: 'issues', params: { deploymentId: origin.deploymentId, issue: '256' } });
   for (const read of [host.readFleet, host.readConfig, host.readAttention, host.readIssues, host.readRuns]) expect(read).not.toHaveBeenCalled();
 });
 it('confirms a short choice before submitting to the originating deployment', async () => {
   host.answer.mockResolvedValue({ ok: true });
-  const { renderer, press } = await render();
+  const { renderer, press } = await render({}, 'needs');
   expect(renderer.root.findAllByType(ActionButton).filter(b => b.props.label.startsWith('Use ')).map(b => b.props.variant)).toEqual(['primary', 'secondary']);
   await press('Use MFA'); expect(text(renderer)).toContain('CPU only'); await press('Back');
   await press('Use WhisperX'); expect(text(renderer)).toContain('Requires GPU'); expect(host.answer).not.toHaveBeenCalled();
@@ -157,7 +160,7 @@ it('opens detail rather than submitting a larger choice and explains a rejected 
   const options = ['A', 'B', 'C', 'D'].map(label => ({ ...question.options[0], label }));
   host.readOverview.mockResolvedValue({ ...overview, needsYou: [issue, { ...issue, ...other, reason: { question: { ...question, options } } }] });
   host.answer.mockResolvedValue({ ok: false, reason: 'stale' });
-  const { renderer, press, openScreen } = await render();
+  const { renderer, press, openScreen } = await render({}, 'needs');
   await press('Answer…');
   expect(openScreen).toHaveBeenCalledWith({ screenId: 'issues', params: { deploymentId: other.deploymentId, issue: '255' } });
   await press('Use MFA'); await press('Confirm answer');
@@ -175,13 +178,16 @@ it('orders all state groups by priority then label and explains incomplete setup
 
 it('retains stale decisions without carrying their count into the board', async () => {
   host.readBoard.mockResolvedValue({ ...ok, services: [{ ...services[0], state: 'idle' }] });
-  const { renderer, press } = await render();
+  const { renderer, press, switchTo } = await render();
   expect(text(renderer)).toContain('1 needs you');
   host.readOverview.mockResolvedValueOnce({ ...overview, needsYou: [], sections: { ...overview.sections,
     needsYou: { ...ok, state: 'unavailable', problems: [{ source: 'github', code: 'auth_denied' }] } } });
   await press('Refresh');
-  expect(text(renderer)).toMatch(/2 queued.*Needs you.*Stale.*GitHub denied access.*Pick an aligner/s);
+  expect(text(renderer)).toContain('2 queued');
   expect(text(renderer)).not.toContain('1 needs you');
+  await switchTo('host-a', 'needs');
+  expect(text(renderer)).toMatch(/Needs you.*Stale.*GitHub denied access.*Pick an aligner/s);
   await press('Retry');
+  await switchTo('host-a');
   expect(text(renderer)).toContain('1 needs you');
 });

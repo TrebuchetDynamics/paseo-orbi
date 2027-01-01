@@ -304,7 +304,7 @@ async function render(client: QueryClient, child: React.ReactNode) {
 }
 
 describe('package_and_registration', () => {
-  it('registers two global Command Center items that open Issues and Services', async () => {
+  it('registers global Command Center items that open Issues, Services and Needs you', async () => {
     const addCommandCenterItem = vi.fn((_item: PluginCommandCenterItemContribution) => vi.fn());
     const cleanup = contributeClient({
       addScreen: () => vi.fn(), addSidebarHeaderItem: () => vi.fn(), addCommandCenterItem,
@@ -313,18 +313,19 @@ describe('package_and_registration', () => {
     expect(items).toMatchObject([
       { id: 'open-issues', title: 'Open Orbi Issues', context: 'global' },
       { id: 'open-services', title: 'Open Orbi Services', context: 'global' },
+      { id: 'open-needs', title: 'Open Orbi Needs you', context: 'global' },
     ]);
     const openScreen = vi.fn();
     for (const item of items) {
       expect(item.keywords).toContain('orbi');
       if (item.context === 'global') await item.onSelect({ context: 'global', openScreen } as unknown as PluginGlobalCommandContext);
     }
-    expect(openScreen.mock.calls).toStrictEqual([[{ screenId: 'issues' }], [{ screenId: 'services' }]]);
+    expect(openScreen.mock.calls).toStrictEqual([[{ screenId: 'issues' }], [{ screenId: 'services' }], [{ screenId: 'needs' }]]);
     cleanup();
     for (const result of addCommandCenterItem.mock.results) expect(result.value).toHaveBeenCalledTimes(1);
   });
 
-  it('registers five routes; SidebarRow and injected screen navigation open screens; rejected entries are not selectable', async () => {
+  it('registers six routes; SidebarRow and injected screen navigation open screens; rejected entries are not selectable', async () => {
     vi.useFakeTimers();
     const f = await setup();
     const other = await setup();
@@ -333,29 +334,31 @@ describe('package_and_registration', () => {
     const screens: PluginScreenContribution[] = [], sidebar: PluginSidebarItemContribution[] = [];
     const remove = vi.fn(), openScreen = vi.fn();
     const cleanup = contributeClient({ addScreen: (s: PluginScreenContribution) => { screens.push(s); return remove; }, addSidebarHeaderItem: (s: PluginSidebarItemContribution) => { sidebar.push(s); return remove; }, addCommandCenterItem: () => vi.fn(), openScreen } as unknown as PluginClientContext);
-    // The stable ids plus the host-scoped Services screen.
-    expect(screens.map(s => s.id)).toEqual(['fleet', 'services', 'issues', 'runs', 'blockers']);
+    // The stable ids plus the host-scoped Services and Needs you screens.
+    expect(screens.map(s => s.id)).toEqual(['fleet', 'services', 'needs', 'issues', 'runs', 'blockers']);
     const title = (screen: PluginScreenContribution, params: Record<string, string> = {}) =>
       typeof screen.title === 'function' ? screen.title(params) : screen.title;
-    expect(screens.map(s => title(s))).toEqual(Array(5).fill('Orbi'));
-    expect(screens.map(s => title(s, { issue: '42', runId: '84360d31' }))).toEqual(['Orbi', 'Orbi', 'Issue #42', 'Issue #42', 'Issue #42']);
+    expect(screens.map(s => title(s))).toEqual(Array(6).fill('Orbi'));
+    expect(screens.map(s => title(s, { issue: '42', runId: '84360d31' }))).toEqual(['Orbi', 'Orbi', 'Orbi', 'Issue #42', 'Issue #42', 'Issue #42']);
     const client = queryClient();
     for (const screen of screens) {
       const detail: Record<string, string> = screen.id === 'runs' || screen.id === 'blockers' ? { issue: '42' } : {};
       const renderer = await render(client, React.createElement(screen.Component, { ...props, params: { deploymentId: 'demo', ...detail } }));
       // A selected available repository is named by the selector, not a prompt;
       // the other catalogs (rejected/empty/invalid) keep the selection prompt.
-      expect(JSON.stringify(renderer.toJSON())).toContain(['fleet', 'services'].includes(screen.id) ? 'Needs you' : detail.issue ? 'Issue #42' : 'Search issues or #number');
+      expect(JSON.stringify(renderer.toJSON())).toContain(['fleet', 'services'].includes(screen.id) ? 'orbi-board' : screen.id === 'needs' ? 'orbi-needs' : detail.issue ? 'Issue #42' : 'Search issues or #number');
       expect(JSON.stringify(renderer.toJSON())).toContain("The configuration does not match this deployment.");
       const screenText = () => renderer.root.findAllByType('Text' as any).map(node => node.children.join('')).join('\n');
       if (detail.issue) expect(screenText()).toContain('project (Example/project)');
       // No route repeats the host the Paseo header already names.
       expect(screenText()).not.toContain('Selected host:');
       if (screen.id === 'fleet' || screen.id === 'services') {
-        expect(screenText()).toMatch(/^Services\nIssues\n/);
+        expect(screenText()).toMatch(/^Services\nNeeds you\nIssues\n/);
         expect(renderer.root.findAllByProps({ testID: 'orbi-board' })).toHaveLength(1);
         expect(renderer.root.findAllByProps({ accessibilityLabel: 'Refresh' })).toHaveLength(1);
         expect(renderer.root.findAll(node => node.props.accessibilityLabel?.startsWith('Select '))).toHaveLength(0);
+      } else if (screen.id === 'needs') {
+        expect(screenText()).not.toContain('project ▾');
       } else {
         expect(screenText()).not.toContain('select a repository to browse');
         expect(screenText()).toContain('project ▾');
@@ -363,23 +366,24 @@ describe('package_and_registration', () => {
       const navigation = renderer.root.findByProps({ testID: 'orbi-navigation' });
       expect(navigation.findByProps({ accessibilityRole: 'tablist' }).props.style).toEqual({ flexDirection: 'row' });
       const tabs = navigation.findAllByType('Pressable' as any);
-      // Persistent Services / Issues navigation; Runs and Blockers keep
+      // Persistent Services / Needs you / Issues navigation; Runs and Blockers keep
       // their ids and links without a tab of their own.
-      expect(tabs.map(tab => tab.props.accessibilityLabel)).toEqual(['Services', 'Issues']);
-      const selected = screen.id === 'fleet' || screen.id === 'services' ? 'Services' : 'Issues';
+      expect(tabs.map(tab => tab.props.accessibilityLabel)).toEqual(['Services', 'Needs you', 'Issues']);
+      const selected = screen.id === 'fleet' || screen.id === 'services' ? 'Services' : screen.id === 'needs' ? 'Needs you' : 'Issues';
       for (const tab of tabs) {
         expect(tab.props.accessibilityRole).toBe('tab');
         expect(tab.props.accessibilityState).toMatchObject({ selected: tab.props.accessibilityLabel === selected });
       }
       const targets = [
         { screenId: 'services', params: { deploymentId: 'demo' } },
+        { screenId: 'needs', params: { deploymentId: 'demo' } },
         { screenId: 'issues', params: { deploymentId: 'demo' } },
       ];
       for (const [index, tab] of tabs.entries()) {
         await act(async () => tab.props.onPress());
         expect(openScreen).toHaveBeenLastCalledWith(targets[index]);
       }
-      expect(renderer.root.findAll(node => node.props.accessibilityRole === 'tab')).toHaveLength(2);
+      expect(renderer.root.findAll(node => node.props.accessibilityRole === 'tab')).toHaveLength(3);
       expect(JSON.stringify(renderer.toJSON())).not.toContain('Read-only. Open Fleet');
       expect(renderer.root.findByType('ScrollView' as any).props.contentContainerStyle.padding).toBe(16);
       const light = { ...props, params: { deploymentId: 'rejected', ...detail }, theme: { colors: { ...props.theme.colors, accent: '#036', foreground: '#222', foregroundMuted: '#555', surface0: '#fff' } }, layout: { compact: false, platform: 'web' } } as PluginScreenProps;
@@ -406,7 +410,7 @@ describe('package_and_registration', () => {
       renderer.root.findByType('SidebarRow' as any).props.onPress();
       expect(openScreen).toHaveBeenLastCalledWith({ screenId: 'fleet', params: { deploymentId: 'demo' } });
     }
-    cleanup(); expect(remove).toHaveBeenCalledTimes(6);
+    cleanup(); expect(remove).toHaveBeenCalledTimes(7);
   });
   it('gates every deep link with the shared real-schema setup/catalog states and foreground/offline repair', async () => {
     vi.useFakeTimers();
@@ -428,7 +432,7 @@ describe('package_and_registration', () => {
       const renderer = await render(client, React.createElement(screen.Component, { ...props, params: { deploymentId: 'demo' } }));
       const json = () => JSON.stringify(renderer.toJSON());
       expect(renderer.root.findAllByProps({ testID: 'orbi-catalog' })).toHaveLength(1);
-      // The Services / Issues navigation is persistent in every catalog state.
+      // The Services / Needs you / Issues navigation is persistent in every catalog state.
       expect(renderer.root.findAllByProps({ testID: 'orbi-navigation' })).toHaveLength(1);
       expect(renderer.root.findAllByProps({ accessibilityLabel: 'Orbi setup' })).toHaveLength(setupLabel(catalog) ? 1 : 0);
       if (setupLabel(catalog)) {

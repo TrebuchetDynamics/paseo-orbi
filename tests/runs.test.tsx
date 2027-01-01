@@ -457,7 +457,7 @@ it('bare runs links use the host overview and issue links use the selected repos
   expect(renderer.root.findAll(node => node.props.accessibilityLabel?.startsWith('Select '))).toHaveLength(0);
   expect(host.readOverview).toHaveBeenCalledWith({});
   await mount({ deploymentId: 'demo', runId: '22222222' });
-  expect(text()).toContain('Needs you');
+  expect(renderer.root.findByProps({ testID: 'orbi-board' })).toBeDefined();
   expect(host.readOverview).toHaveBeenCalledTimes(2);
   expect(host.readRuns).not.toHaveBeenCalled();
   expect(host.readRun).not.toHaveBeenCalled();
