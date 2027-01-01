@@ -89,3 +89,17 @@ it('forces a fresh overview even when a poll started during the retry', async ()
   expect(host.readOverview).toHaveBeenLastCalledWith({ manualRefresh: true });
   expect(text()).toContain('Nothing needs you.');
 });
+it('shows the stopped guidance when the board arrives after the retry', async () => {
+  let finishBoard!: (value: unknown) => void;
+  host.readBoard.mockReturnValueOnce(new Promise(resolve => { finishBoard = resolve; }));
+  host.relabel.mockResolvedValueOnce({ ok: true });
+  await render({ ...overview, needsYou: [failure(6)] });
+  await press('Retry 1');
+  host.readOverview.mockResolvedValue({ ...overview, needsYou: [] });
+  await press('Confirm retry');
+  expect(text()).toContain('Retried 1');
+  await act(async () => finishBoard({ ...ok, services: [{ deploymentId: 'shop-app-1', group: 'orbi-shop', state: 'stopped' }] }));
+  await settle();
+  expect(text()).toContain('Orbi is stopped for shop-app. Start it to pick these up.');
+  expect(host.readControl).not.toHaveBeenCalled();
+});

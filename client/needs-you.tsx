@@ -76,7 +76,7 @@ function cause({ failure, labelRole }: Stop['reason']) {
   return failureText(failure.reason_code);
 }
 
-type Result = { summary: string; stopped?: { repo: string; service: string }; error?: { row: Stop; message: string } };
+type Result = { summary: string; retried?: Stop; error?: { row: Stop; message: string } };
 
 export function NeedsYou({ hostId, theme, openScreen, ...reach }: Reach & {
   hostId: string; theme: Theme; openScreen: PluginClientContext['openScreen'];
@@ -118,9 +118,8 @@ export function NeedsYou({ hostId, theme, openScreen, ...reach }: Reach & {
         break;
       }
     }
-    const service = stopped(batch[0]);
     const summary = [`Retried ${retried}`, changed && `${changed} changed`, remaining && `${remaining} not tried`].filter(Boolean).join(' · ');
-    setResult({ summary, error, stopped: service && retried ? { repo: batch[0].repoLabel, service: service.group } : undefined });
+    setResult({ summary, error, retried: retried ? batch[0] : undefined });
     setPending(undefined);
     setBusy(false);
     query.refresh();
@@ -135,7 +134,8 @@ export function NeedsYou({ hostId, theme, openScreen, ...reach }: Reach & {
     </View>;
   }
   const error = result?.error;
-  const service = result?.stopped;
+  const retried = result?.retried;
+  const service = retried && stopped(retried);
   return <View testID="orbi-needs" style={{ gap: 12 }}>
     <OverviewHeader theme={theme} query={query} section="needsYou" title="Needs you" />
     {pending && <View style={{ gap: 6 }}>
@@ -151,8 +151,8 @@ export function NeedsYou({ hostId, theme, openScreen, ...reach }: Reach & {
       <ActionButton theme={theme} label={`Open #${error.row.number}`} accessibilityName={`Open #${error.row.number}`} onPress={open(error.row)} />
     </View>}
     {service && <View>
-      <Text style={text}>Orbi is stopped for {service.repo}. Start it to pick these up.</Text>
-      <ActionButton theme={theme} label="Open service" accessibilityName="Open service" onPress={() => openScreen({ screenId: 'services', params: { service: service.service } })} />
+      <Text style={text}>Orbi is stopped for {retried.repoLabel}. Start it to pick these up.</Text>
+      <ActionButton theme={theme} label="Open service" accessibilityName="Open service" onPress={() => openScreen({ screenId: 'services', params: { service: service.group } })} />
     </View>}
     {!rows.length && query.complete('needsYou') && <Text style={text}>Nothing needs you.</Text>}
     {decisions.map(row => issue(row, true))}
