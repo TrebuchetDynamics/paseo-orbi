@@ -7,21 +7,22 @@ Watch and control Orbi, the self-hosted AI coding agent that turns GitHub issues
 ## What it does
 
 This Paseo plugin brings your Orbi repositories together on one screen.
-Start on **Home** to see which issues need a decision. Open an issue to
-answer a question or follow its pull request. Switch to **Services** to
-check the workers on the selected host and change how many can run at once.
+**Services** opens first. See each service’s state and model while Orbi reads
+current issues and queue counts. Tap a service to inspect its workers, or
+choose an issue under **Needs you** to answer a question. Use **Host** to
+create a deployment, update all deployments or preview cleanup.
 
 ### Features
 
 | Capability | What you can do | Status |
 | --- | --- | --- |
 | Needs you | Find work that stopped and see what Orbi needs from you. | Available |
-| Running now / Waiting / Next up / Recently merged | See which issues occupy worker slots, what's queued and what shipped. | Available |
+| Current work and recent merges | See which issues occupy worker slots, what's queued and what shipped. | Available |
 | Issue detail | Trace an issue through its attempts, progress and pull request. | Available |
 | Services | Find failing services and inspect each worker and its timer. | Available |
 | Auto-discovery | Find local deployments and link their GitHub repositories automatically. | Available |
 | GitHub account and budget | Check the host's GitHub login, API requests remaining and reset times. | Available |
-| Command Center | Jump straight to Home, Issues or Services. | Available |
+| Command Center | Jump straight to Services or Issues. | Available |
 | Start, stop, update and resize deployments | Control scheduling, update Orbi or choose 1–5 worker slots. | Available |
 | Create a deployment | Pick a repository, reuse a model from this host and start scheduling. | Available |
 | Queue, unqueue and retry | Send an issue to Orbi, take it out of the queue or retry blocked work. | Available |
@@ -72,14 +73,14 @@ Check that `paseo plugin ls` shows `paseo-orbi` as `running`.
 Select the same host in Paseo. Check the host and repository before confirming any action.
 Open Orbi in the sidebar or press Ctrl+K and search Orbi.
 
-**Try it:** On Home, choose an issue under **Needs you** or **Running now**.
-If both lists are empty, go to **Issues**, pick a repository and open an
+**Try it:** On **Services**, choose an issue under **Needs you**.
+If the list is empty, go to **Issues**, pick a repository and open an
 issue by number. Check its latest attempt and follow the pull request if
 Orbi has opened one.
 
-**No repository?** Open **Services**. If you see **Not set up: no Orbi config found**,
+**No repository?** Open **Services**. If you see **Not set up**,
 restore the deployment's `orbi.toml` or correct the service's configuration
-path, then choose **Refresh services**. See [Failure and repair](docs/operator-guide.md#failure-and-repair).
+path, then choose **Refresh**. See [Failure and repair](docs/operator-guide.md#failure-and-repair).
 
 ## Requirements and compatibility
 
@@ -133,7 +134,7 @@ unsupported document affects only the features that depend on it.
 
 ### Can it start or stop Orbi?
 
-Yes. Open **Services → Details** and choose **Start** or **Stop** for the
+Yes. Tap a row in **Services** and choose **Start** or **Stop** for the
 whole deployment, not just one worker. These controls require
 [Kit's Orbi helper](docs/operator-guide.md#manage-an-existing-deployment) on the host.
 

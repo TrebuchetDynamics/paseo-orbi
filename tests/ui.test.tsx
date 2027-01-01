@@ -2,7 +2,7 @@ import './helpers/host';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { Text, TextInput } from 'react-native';
 import { expect, it, vi } from 'vitest';
-import { Disclosure, LabeledInput, Row, Section, SectionHeader, StatusBadge } from '../client/ui';
+import { Disclosure, LabeledInput, ListRow, Row, Section, SectionHeader, StatusBadge } from '../client/ui';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const theme = { colors: { accent: 'blue', foreground: 'black', foregroundMuted: 'gray', statusWarning: 'orange', statusDanger: 'red', statusSuccess: 'green' } } as any;
@@ -69,4 +69,10 @@ it('keeps fresh headings quiet and explains stale or failing readings', () => {
   expect(section('available', 'Current')).toEqual(['Running', 'Body']);
   expect(section('stale')).toEqual(['Running', 'Stale · Updated 12 min ago', 'Body']);
   expect(section('unavailable')).toEqual(['Running', 'The host is busy. Retrying shortly.', 'Body']);
+});
+
+it('keeps the model visible and accessible below a long issue title', () => {
+  const root = render(<ListRow theme={theme} title="Project · Running" meta="#42 Issue" secondMeta="astra · high" trailing="7 need you" onPress={vi.fn()} />);
+  expect(root.findByProps({ accessibilityRole: 'button' }).props.accessibilityLabel).toBe('Project · Running, #42 Issue, astra · high, 7 need you');
+  expect(root.findAllByType(Text).slice(1, 3).map(line => line.props.numberOfLines)).toEqual([1, 1]);
 });

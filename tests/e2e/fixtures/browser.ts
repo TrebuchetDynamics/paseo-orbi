@@ -73,7 +73,7 @@ export async function navigate(page: Page, view: string) {
   await page.getByRole('button', { name: 'Orbi', exact: true }).click();
   const title = page.getByTestId('plugin-surface-title').filter({ visible: true });
   await expect(title).toHaveText('Orbi');
-  if (view === 'home') return;
+  if (view === 'home') { await expect(page.getByTestId('orbi-board')).toBeVisible(); return; }
   const tab = view === 'services' ? 'Services' : 'Issues';
   const destination = page.getByRole('tab', { name: tab, exact: true });
   await destination.press('Enter');
@@ -86,13 +86,14 @@ export async function select(page: Page, view: string) {
   if (view === 'issue-detail') await openIssue(page, 'issues');
 }
 export async function openIssue(page: Page, from: string) {
-  await page.getByRole('button', { name: from === 'home' ? /^Slot 1 · #42 Issue 42/ : /^#42 host-a synthetic issue 42/ }).press('Enter');
+  if (from === 'home') await page.getByRole('tab', { name: 'Issues' }).press('Enter');
+  await page.getByRole('button', { name: /^#42 host-a synthetic issue 42/ }).press('Enter');
   await expect(page.getByTestId('plugin-surface-title').filter({ visible: true })).toHaveText('Issue #42');
   await expect(page.getByText('host-a synthetic issue 42', { exact: true })).toBeVisible();
 }
 export async function inspect(page: Page, view: string) {
   if (view === 'services') {
-    await expect(page.getByText('Example/project', { exact: true }).first()).toBeVisible();
+    await expect(page.getByTestId('orbi-family-orbi-demo')).toContainText('project · Stopped');
   } else {
     if (view !== 'issue-detail') await openIssue(page, view);
     await page.getByRole('button', { name: 'Show Run activity' }).press('Enter');
@@ -106,7 +107,7 @@ export async function assertReadOnly(page: Page) {
   await expect(page.getByRole('button', { name: /^(Retry|Requeue|Merge|Approve|Restart|Stop service|Start|Stop|Disable|Enable)\b/i })).toHaveCount(0);
 }
 export async function refresh(page: Page, view: string) {
-  const name = view === 'home' ? 'Refresh Running now' : /^Refresh (issue page|selected issue)$/;
+  const name = view === 'home' ? 'Refresh' : /^Refresh (issue page|selected issue)$/;
   await page.getByRole('button', { name, exact: true }).click();
 }
 export async function theme(page: Page, url: string, mode: string) {
@@ -124,16 +125,18 @@ export async function assertState(page: Page, view: string, scenario: string) {
     await expect(page.getByTestId('orbi-catalog')).toContainText(message); return;
   }
   if (view === 'services') {
-    await expect(page.getByTestId('orbi-host-services')).toContainText('Services: Current'); return;
+    await expect(page.getByTestId('orbi-family-orbi-demo')).toContainText('project · Stopped'); return;
   }
   const status = scenario === 'stale' ? 'Stale' : scenario === 'unavailable' ? 'Unavailable' : scenario === 'partial' ? 'Partial' : null;
   if (view === 'home') {
-    const home = page.getByTestId('orbi-home');
-    const running = home.getByRole('heading', { name: 'Running now' }).locator('..');
-    if (status) await expect(running).toContainText(status, { timeout: 65000 });
-    else await expect(running).toHaveText('Running nowRefresh');
-    if (scenario === 'empty') await expect(home).toContainText('2 slots idle');
-    if (scenario === 'available') await expect(home).toContainText('Slot 1 · #42 Issue 42');
+    const board = page.getByTestId('orbi-board');
+    await expect(board.getByTestId('orbi-family-orbi-demo')).toContainText('project · Stopped');
+    if (status) await expect(board).toContainText(status, { timeout: 65000 });
+    if (scenario === 'empty') await expect(board).toContainText('Nothing needs you.');
+    if (scenario === 'available') {
+      await expect(board).toContainText('#43 host-a synthetic issue 43');
+      await expect(board).not.toContainText(/Stale|Partial|Unavailable/);
+    }
     return;
   }
   const feature = page.getByTestId('orbi-issues');

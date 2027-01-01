@@ -72,20 +72,21 @@ export function Chip({ theme, label }: Themed & { label: string }) {
     fontSize: 12, paddingHorizontal: 6, paddingVertical: 2, borderRadius: 8, flexShrink: 1 }}>{label}</Text>;
 }
 
-type ListItem = Pick<ButtonProps, 'onPress' | 'testID'> & {
-  title: string; meta?: string; trailing?: string; tone?: Badge['tone']; labels?: string[];
+type ListItem = Pick<ButtonProps, 'onPress' | 'testID' | 'disabled'> & {
+  title: string; meta?: string; secondMeta?: string; trailing?: string; tone?: Badge['tone']; labels?: string[];
 };
-export function ListRow({ theme, title, meta, trailing, tone = 'muted', labels = [], onPress, testID, divider }: Themed & ListItem & { divider?: boolean }) {
+export function ListRow({ theme, title, meta, secondMeta, trailing, tone = 'muted', labels = [], onPress, testID, disabled, divider }: Themed & ListItem & { divider?: boolean }) {
   const { colors } = theme;
-  return <Pressable testID={testID} accessibilityRole="button" onPress={onPress}
-    accessibilityLabel={[title, meta, ...labels, trailing].filter(Boolean).join(', ')}
-    style={({ pressed }) => ({ alignSelf: 'stretch', flexDirection: 'row', alignItems: 'center', minHeight: 56, minWidth: 44,
+  return <Pressable testID={testID} accessibilityRole="button" disabled={disabled} accessibilityState={{ disabled }} onPress={disabled ? undefined : onPress}
+    accessibilityLabel={[title, meta, secondMeta, ...labels, trailing].filter(Boolean).join(', ')}
+    style={({ pressed }) => ({ alignSelf: 'stretch', opacity: disabled ? 0.5 : 1, flexDirection: 'row', alignItems: 'center', minHeight: 56, minWidth: 44,
       gap: 10, paddingVertical: 8, backgroundColor: pressed ? colors.surface1 : undefined })}>
     {divider && <View style={{ position: 'absolute', left: 0, right: 0, top: 0, height: 1, backgroundColor: colors.border }} />}
     <StatusDot theme={theme} tone={tone} />
     <View style={{ flex: 1, gap: 3 }}>
       <Text numberOfLines={2} style={{ color: colors.foreground, fontWeight: '600' }}>{title}</Text>
       {meta && <Text numberOfLines={1} style={{ color: colors.foregroundMuted }}>{meta}</Text>}
+      {secondMeta && <Text numberOfLines={1} style={{ color: colors.foregroundMuted }}>{secondMeta}</Text>}
       {labels.length > 0 && <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
         {labels.slice(0, 2).map(label => <Chip key={label} theme={theme} label={label} />)}
         {labels.length > 2 && <Text style={{ color: colors.foregroundMuted }}>{`+${labels.length - 2}`}</Text>}

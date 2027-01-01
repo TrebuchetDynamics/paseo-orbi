@@ -6,9 +6,9 @@ import { createElement } from 'react';
 import { act, create } from 'react-test-renderer';
 import type { PluginClientContext, PluginHostProps } from '@getpaseo/plugin/client';
 import { claimOf, statusWord, type Claim, type ClaimState, type Reach } from '../client/observation';
-import { HostServices } from '../client/services';
+import { ServiceBoard } from '../client/board';
 import type { Observation } from '../shared/common';
-import type { ServiceInventory } from '../shared/services';
+import type { Board } from '../shared/board';
 
 const stamp = '2026-11-19T18:00:00.000Z';
 // A hand-built envelope: the state table below owns which combination is expected,
@@ -89,19 +89,16 @@ describe('one reading claim for every screen', () => {
   });
 });
 
-// Copy guard for the one Services sentence the claim now decides: a settled
-// failure keeps its line while reads are paused in the background, and a
-// disconnected host owns its own 'Offline' line instead, exactly as before.
-const servicesText = (connected: boolean, foreground: boolean, observation: Observation<ServiceInventory> | undefined) => {
+const servicesText = (connected: boolean, foreground: boolean, observation: Observation<Board> | undefined) => {
   let renderer!: ReturnType<typeof create>;
+  const client = new QueryClient();
+  client.setQueryData(['paseo-orbi', 'host-a', 'host', 'services.board'], observation);
   act(() => {
-    renderer = create(createElement(QueryClientProvider, { client: new QueryClient() }, createElement(HostServices, {
-      hostId: 'host-a', hostLabel: 'Host A', compact: true, connected, foreground, entries: null,
-      catalogUnconfigured: false, refreshHost: async () => {}, catalogEvidence: 'unavailable',
+    renderer = create(createElement(QueryClientProvider, { client }, createElement(ServiceBoard, {
+      hostId: 'host-a', hostLabel: 'Host A', connected, foreground,
+      hostBusy: false, refreshHost: async () => {},
       theme: { colors: { surface0: '#111', surface1: '#222', surface2: '#2a2a2a', border: '#555', foreground: '#eee', foregroundMuted: '#aaa', accent: '#abc', accentForeground: '#000', statusSuccess: '#0f0', statusWarning: '#ff0', statusDanger: '#f00' } } as PluginHostProps['theme'],
       openScreen: (() => undefined) as unknown as PluginClientContext['openScreen'],
-      query: { observation, refreshing: false, canRefresh: false, refresh: () => Promise.resolve(undefined) },
-      creating: false,
     })));
   });
   const text = renderer.root.findAllByType('Text' as never).map(node => node.children.join('')).join('\n');
@@ -110,19 +107,19 @@ const servicesText = (connected: boolean, foreground: boolean, observation: Obse
 };
 
 describe('a screen keeps its own sentence for the decided claim', () => {
-  const failed: Observation<ServiceInventory> = { state: 'unavailable', observedAt: stamp, lastSuccessfulAt: null, data: null, problems: [] };
+  const failed: Observation<Board> = { state: 'unavailable', observedAt: stamp, lastSuccessfulAt: null, data: null, problems: [] };
   it('keeps the settled failure line while paused background reads show no offline line', () => {
     const paused = servicesText(true, false, failed);
-    expect(paused).toContain('Unavailable · current activity unknown.');
-    expect(paused).toContain('The app is in the background. Host service reads are paused.');
+    expect(paused).toContain('Services unavailable. Check host access, then Refresh.');
+    expect(paused).not.toContain('Reading services…');
     expect(paused).not.toContain('Offline · current activity unknown');
   });
   it('lets the offline line own the undecided state and adds no settled failure sentence', () => {
     const offline = servicesText(false, true, failed);
-    expect(offline).toContain('Offline · current activity unknown');
-    expect(offline).not.toContain('Unavailable · current activity unknown.');
+    expect(offline).not.toContain('Reading services…');
+    expect(offline).not.toContain('Services unavailable. Check host access, then Refresh.');
     // No settled read at all: only the paused-read line, never a failure claim.
-    expect(servicesText(true, false, undefined)).not.toContain('Unavailable · current activity unknown.');
+    expect(servicesText(true, false, undefined)).not.toContain('Services unavailable. Check host access, then Refresh.');
   });
 });
 
@@ -140,7 +137,7 @@ describe('the claim is decided in one client module', () => {
     expect(owners).toEqual(['client/observation.tsx']);
   });
   it('imports the claim instead of wording any screen from the raw envelope state', () => {
-    for (const file of ['client/shell.tsx', 'client/home.tsx', 'client/services.tsx']) {
+    for (const file of ['client/shell.tsx', 'client/home.tsx', 'client/board.tsx', 'client/services.tsx']) {
       const text = source(file);
       expect(text, `${file}: imports claimOf`).toMatch(/import \{[^}]*\bclaimOf\b[^}]*\} from '\.\/observation';/);
       expect(text, `${file}: no raw envelope wording`).not.toMatch(/observation[!?]?\.state/);

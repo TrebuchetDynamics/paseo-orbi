@@ -304,14 +304,13 @@ async function render(client: QueryClient, child: React.ReactNode) {
 }
 
 describe('package_and_registration', () => {
-  it('registers three global Command Center items that open Home, Issues and Services', async () => {
+  it('registers two global Command Center items that open Issues and Services', async () => {
     const addCommandCenterItem = vi.fn((_item: PluginCommandCenterItemContribution) => vi.fn());
     const cleanup = contributeClient({
       addScreen: () => vi.fn(), addSidebarHeaderItem: () => vi.fn(), addCommandCenterItem,
     } as unknown as PluginClientContext);
     const items = addCommandCenterItem.mock.calls.map(([item]) => item);
     expect(items).toMatchObject([
-      { id: 'open-home', title: 'Open Orbi Home', context: 'global', icon: 'LayoutDashboard' },
       { id: 'open-issues', title: 'Open Orbi Issues', context: 'global' },
       { id: 'open-services', title: 'Open Orbi Services', context: 'global' },
     ]);
@@ -320,7 +319,7 @@ describe('package_and_registration', () => {
       expect(item.keywords).toContain('orbi');
       if (item.context === 'global') await item.onSelect({ context: 'global', openScreen } as unknown as PluginGlobalCommandContext);
     }
-    expect(openScreen.mock.calls).toStrictEqual([[{ screenId: 'fleet' }], [{ screenId: 'issues' }], [{ screenId: 'services' }]]);
+    expect(openScreen.mock.calls).toStrictEqual([[{ screenId: 'issues' }], [{ screenId: 'services' }]]);
     cleanup();
     for (const result of addCommandCenterItem.mock.results) expect(result.value).toHaveBeenCalledTimes(1);
   });
@@ -346,32 +345,16 @@ describe('package_and_registration', () => {
       const renderer = await render(client, React.createElement(screen.Component, { ...props, params: { deploymentId: 'demo', ...detail } }));
       // A selected available repository is named by the selector, not a prompt;
       // the other catalogs (rejected/empty/invalid) keep the selection prompt.
-      expect(JSON.stringify(renderer.toJSON())).toContain(screen.id === 'fleet' ? 'Needs you' : screen.id === 'services' ? 'Service check off · activity unknown' : detail.issue ? 'Issue #42' : 'Search issues or #number');
+      expect(JSON.stringify(renderer.toJSON())).toContain(['fleet', 'services'].includes(screen.id) ? 'Needs you' : detail.issue ? 'Issue #42' : 'Search issues or #number');
       expect(JSON.stringify(renderer.toJSON())).toContain("The configuration does not match this deployment.");
       const screenText = () => renderer.root.findAllByType('Text' as any).map(node => node.children.join('')).join('\n');
       if (detail.issue) expect(screenText()).toContain('project (Example/project)');
       // No route repeats the host the Paseo header already names.
       expect(screenText()).not.toContain('Selected host:');
-      if (screen.id === 'fleet') {
-        // Home: persistent navigation, then attention; no embedded
-        // service inventory or technical-details disclosure.
-        expect(screenText()).toMatch(/^Home\nIssues\nServices\n/);
-        // The persistent navigation names the surface; no duplicate inner title.
-        expect(screenText()).not.toContain('Work · Host A');
-        expect(screenText()).toContain('Repositories');
-        expect(screenText()).not.toContain('Host A · Fleet');
-        expect(renderer.root.findAllByProps({ accessibilityLabel: 'Services (technical details)' })).toHaveLength(0);
-        expect(renderer.root.findAllByProps({ testID: 'orbi-host-services' })).toHaveLength(0);
-        expect(renderer.root.findAllByProps({ accessibilityLabel: 'View services' })).toHaveLength(0);
-        expect(renderer.root.findAllByProps({ testID: 'orbi-home' })).toHaveLength(1);
-        expect(renderer.root.findAllByProps({ accessibilityLabel: 'Refresh services' })).toHaveLength(0);
-        expect(renderer.root.findAll(node => node.props.accessibilityLabel === 'Issues')).toHaveLength(1);
-        await act(async () => renderer.root.findByProps({ accessibilityLabel: 'Issues' }).props.onPress());
-        expect(openScreen).toHaveBeenCalledWith({ screenId: 'issues', params: { deploymentId: 'demo' } });
-        expect(renderer.root.findAllByProps({ accessibilityLabel: 'Select project' })).toHaveLength(0);
-      } else if (screen.id === 'services') {
-        // Services is host-scoped: no repository selector and no repository read.
-        expect(screenText()).toContain('Services · Host A');
+      if (screen.id === 'fleet' || screen.id === 'services') {
+        expect(screenText()).toMatch(/^Services\nIssues\n/);
+        expect(renderer.root.findAllByProps({ testID: 'orbi-board' })).toHaveLength(1);
+        expect(renderer.root.findAllByProps({ accessibilityLabel: 'Refresh' })).toHaveLength(1);
         expect(renderer.root.findAll(node => node.props.accessibilityLabel?.startsWith('Select '))).toHaveLength(0);
       } else {
         expect(screenText()).not.toContain('select a repository to browse');
@@ -380,24 +363,23 @@ describe('package_and_registration', () => {
       const navigation = renderer.root.findByProps({ testID: 'orbi-navigation' });
       expect(navigation.findByProps({ accessibilityRole: 'tablist' }).props.style).toEqual({ flexDirection: 'row' });
       const tabs = navigation.findAllByType('Pressable' as any);
-      // Persistent Home / Issues / Services navigation; Runs and Blockers keep
+      // Persistent Services / Issues navigation; Runs and Blockers keep
       // their ids and links without a tab of their own.
-      expect(tabs.map(tab => tab.props.accessibilityLabel)).toEqual(['Home', 'Issues', 'Services']);
-      const selected = screen.id === 'fleet' ? 'Home' : screen.id === 'services' ? 'Services' : 'Issues';
+      expect(tabs.map(tab => tab.props.accessibilityLabel)).toEqual(['Services', 'Issues']);
+      const selected = screen.id === 'fleet' || screen.id === 'services' ? 'Services' : 'Issues';
       for (const tab of tabs) {
         expect(tab.props.accessibilityRole).toBe('tab');
         expect(tab.props.accessibilityState).toMatchObject({ selected: tab.props.accessibilityLabel === selected });
       }
       const targets = [
-        { screenId: 'fleet', params: { deploymentId: 'demo', surface: 'work' } },
-        { screenId: 'issues', params: { deploymentId: 'demo' } },
         { screenId: 'services', params: { deploymentId: 'demo' } },
+        { screenId: 'issues', params: { deploymentId: 'demo' } },
       ];
       for (const [index, tab] of tabs.entries()) {
         await act(async () => tab.props.onPress());
         expect(openScreen).toHaveBeenLastCalledWith(targets[index]);
       }
-      expect(renderer.root.findAll(node => node.props.accessibilityRole === 'tab')).toHaveLength(3);
+      expect(renderer.root.findAll(node => node.props.accessibilityRole === 'tab')).toHaveLength(2);
       expect(JSON.stringify(renderer.toJSON())).not.toContain('Read-only. Open Fleet');
       expect(renderer.root.findByType('ScrollView' as any).props.contentContainerStyle.padding).toBe(16);
       const light = { ...props, params: { deploymentId: 'rejected', ...detail }, theme: { colors: { ...props.theme.colors, accent: '#036', foreground: '#222', foregroundMuted: '#555', surface0: '#fff' } }, layout: { compact: false, platform: 'web' } } as PluginScreenProps;
@@ -411,8 +393,8 @@ describe('package_and_registration', () => {
         expect(screenText()).toContain('Selected host is offline. No other host will be used.');
         expect(screenText()).not.toContain('Selected host:');
       }
-      await act(async () => renderer.root.findByProps({ accessibilityLabel: 'Home' }).props.onPress());
-      expect(openScreen).toHaveBeenLastCalledWith({ screenId: 'fleet', params: screen.id === 'fleet' ? { deploymentId: 'demo', surface: 'work' } : { surface: 'work' } });
+      await act(async () => renderer.root.findByProps({ accessibilityLabel: 'Services' }).props.onPress());
+      expect(openScreen).toHaveBeenLastCalledWith({ screenId: 'services', params: ['fleet', 'services'].includes(screen.id) ? { deploymentId: 'demo' } : {} });
     }
     const renderer = await render(client, React.createElement(sidebar[0].Component, { ...props, currentScreen: null, openScreen, openPopover: vi.fn() }));
     const rows = renderer.root.findAll(node => node.type === ('SidebarRow' as any));
@@ -446,7 +428,7 @@ describe('package_and_registration', () => {
       const renderer = await render(client, React.createElement(screen.Component, { ...props, params: { deploymentId: 'demo' } }));
       const json = () => JSON.stringify(renderer.toJSON());
       expect(renderer.root.findAllByProps({ testID: 'orbi-catalog' })).toHaveLength(1);
-      // The Home / Issues / Services navigation is persistent in every catalog state.
+      // The Services / Issues navigation is persistent in every catalog state.
       expect(renderer.root.findAllByProps({ testID: 'orbi-navigation' })).toHaveLength(1);
       expect(renderer.root.findAllByProps({ accessibilityLabel: 'Orbi setup' })).toHaveLength(setupLabel(catalog) ? 1 : 0);
       if (setupLabel(catalog)) {
@@ -494,16 +476,18 @@ describe('package_and_registration', () => {
       problems: [], groups: [{ notSetUp: false, label: 'orbi-demo', kind: 'runner-family', association: 'matched', deploymentId: 'demo', units: [] }],
     }));
     host.readCatalog.mockReset().mockResolvedValue(unconfigured);
+    host.readBoard.mockResolvedValue({ state: 'available', observedAt: new Date().toISOString(), problems: [], services: [{ group: 'orbi-demo', label: 'orbi-demo', state: 'idle', setup: 'missing' }] });
     const inventoryClient = queryClient();
     const inventoryRenderer = await render(inventoryClient, React.createElement(screens[1].Component, { ...props, params: { deploymentId: 'demo' } }));
-    expect(inventoryRenderer.root.findAllByProps({ testID: 'orbi-host-services' })).toHaveLength(1);
+    expect(inventoryRenderer.root.findAllByProps({ testID: 'orbi-board' })).toHaveLength(1);
     expect(inventoryRenderer.root.findAllByProps({ testID: 'orbi-navigation' })).toHaveLength(1);
     expect(inventoryRenderer.root.findAll(node => node.props.accessibilityLabel?.startsWith('View repository'))).toHaveLength(0);
     // One explanation above the rows replaces the repeated Unlinked badge.
     expect(JSON.stringify(inventoryRenderer.toJSON())).toContain('No Orbi deployments found on');
     expect(JSON.stringify(inventoryRenderer.toJSON())).not.toContain('Unlinked');
-    await act(async () => inventoryRenderer.root.findByProps({ accessibilityLabel: 'Details for orbi-demo' }).props.onPress());
+    await act(async () => inventoryRenderer.root.findByProps({ accessibilityLabel: 'orbi-demo · Idle, Not set up' }).props.onPress());
     await act(async () => inventoryRenderer.update(tree(inventoryClient, React.createElement(screens[1].Component, { ...props, params: { service: 'orbi-demo' } }))));
+    await settle();
     expect(JSON.stringify(inventoryRenderer.toJSON())).toContain('not in the current authorized catalog');
     for (const read of features) expect(read).not.toHaveBeenCalled();
     await act(async () => inventoryRenderer.unmount());

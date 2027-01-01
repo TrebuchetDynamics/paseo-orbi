@@ -4,7 +4,7 @@ Operational detail for [paseo-orbi](../README.md): authorization, data flow and 
 
 ## Status
 
-Open **Orbi** on the intended Paseo host. The three tabs are **Home · Issues · Services**. Select an issue on Home or Issues to open its **Issue #N** detail.
+Open **Orbi** on the intended Paseo host. The two tabs are **Services** and **Issues**. Select an issue under **Needs you** or in **Issues** to open its **Issue #N** detail.
 
 The plugin observes; it does not plan or execute work:
 
@@ -21,18 +21,18 @@ Open **Orbi** on the intended host. There is no separate plugin configuration. T
 1. Discovery groups `orbi` and `orbi-<name>` families from [user units](#host-service-inventory). Weekly `-insights` units are auxiliary, not deployments.
 2. The daemon checks the lowest loaded service instance (`@1` for a template) using `systemctl --user show <unit> -p WorkingDirectory -p Environment`. Check these properties locally; do not share the environment. Absolute `ORBI_CONFIG` selects the TOML, otherwise the daemon looks for `orbi.toml` in the working directory.
 3. Check `repo_dir` and `deploy_home` (relative paths resolve from the TOML directory), one `source_repos` value such as `["Example/project"]`, a matching `unit_name` if set, and `max_concurrency` from 1 to 5. The public `src/orbi/labels.toml` must be readable beside the configuration. Retention defaults to 72 hours and `keep_failed_worktrees = true`. The host's signed-in `gh` user is the only trusted publisher; without a login no publisher is trusted.
-4. Select the repository on Home or Issues, or open **Details** in Services. Discovery runs at startup, on manual Home or Services refresh, and on reads at most once per minute otherwise. Adding or removing a deployment needs no plugin reload.
+4. Select the repository in Issues, or tap a service in Services. Discovery runs at startup, on manual Services refresh, and on reads at most once per minute otherwise. Adding or removing a deployment needs no plugin reload.
 
 ### Failure and repair
 
 - **No Orbi deployments found on &lt;host&gt;.** Check that the intended user has Orbi units. A checkout alone is not discovered.
-- **Not set up: no Orbi config found**: restore readable TOML or correct the unit properties, then **Refresh services**. These groups and groups with only masked or missing units do not count as needing attention.
+- **Not set up: no Orbi config found**: restore readable TOML or correct the unit properties, then **Refresh**. These groups and groups with only masked or missing units do not count as needing attention.
 - `multiple_repositories`: use one source per deployment. `config_mismatch`: check family name, fields and labels. `duplicate_deployment`: give each family a distinct deployment ID and repository. Rejected entries are not selectable. The catalog limit is 32.
 - `adapter_unknown`: check the local executable and `--version` output. Other reads remain available.
 
 ### Read-only Orbi commands
 
-Besides discovery’s `--version`, the monitoring runner accepts only `orbi status --json [--issue N]`, `orbi explain N --json` and `orbi config --json`. Home reads status and reuses deployment settings for five minutes. Settings are informational and never grant permissions. Issue detail requests `explain` v3 on selection or Refresh, never on a timer. If `unsupported_version` appears, use a deployment binary that emits v3 and Refresh. The [document rules](../ORBI-API.md) specify versions and refresh budgets. A bare tick, `doctor`, `suggest` and all other forms are forbidden.
+Besides discovery’s `--version`, the monitoring runner accepts only `orbi status --json [--issue N]`, `orbi explain N --json` and `orbi config --json`. The board reads status and reuses deployment settings for five minutes. Settings are informational and never grant permissions. Issue detail requests `explain` v3 on selection or Refresh, never on a timer. If `unsupported_version` appears, use a deployment binary that emits v3 and Refresh. The [document rules](../ORBI-API.md) specify versions and refresh budgets. A bare tick, `doctor`, `suggest` and all other forms are forbidden.
 
 Trust and protect the deployment executable and its parent directories. Use `<deploy_home>/.orbi/bin/orbi` with a target inside the deployment home. The child runs in `deployHome` without a shell, with only inherited `PATH` and `HOME` plus `ORBI_CONFIG` set to the authorized `configPath`. It shares the two-child pool, with one request in flight per deployment and exact command, a 20-second timeout and a 1 MiB combined output cap.
 
@@ -48,16 +48,16 @@ Preparation downloads only the locked runtime TOML parser (`smol-toml` 1.9.1) fr
 
 ## Navigation and shared setup
 
-The sidebar opens **Home**. Check the repository name first. If several repositories are available, select the one you want. A rejected entry shows diagnostics and cannot be selected. Switching hosts does not fall back to a different host, even if their labels match.
+The sidebar opens the [Services board](#services) for the selected host. Switching hosts never falls back to a different host, even if their labels match. To switch repositories, open **Issues** and tap the repository name. Rejected entries cannot be selected.
 
-- **Needs you** lists open issues marked `ai-blocked`, `ai-needs-detail` or `ai-awaiting-merge`. A reported base-CI failure that is waiting or resuming appears in **Waiting** instead. If a decision is needed, open the issue and follow **Answer on GitHub** to respond outside Paseo.
-- **Running now** shows held slots and any attributed issue or activity. **Waiting** also includes active issues without a held slot. **Next up** shows the ready issue reported by Orbi. **Recently merged** lists up to five closed issues labeled `ai-merged`.
-- **Deployment** shows scheduler state, capacity and the dispatch label. **View services** opens the selected host's [Services](#services) tab.
+- **Needs you** lists open issues marked `ai-blocked`, `ai-needs-detail` or `ai-awaiting-merge`. Confirm a short choice here, or open the issue for more context.
+- Expand **Recently merged** to see the first five closed issues labeled `ai-merged`. **Show more** reveals up to ten.
+- **Host** offers **New deployment**, **Update all** and **Clean up**. Confirm an update or review the cleanup preview before removing anything. Check the job result before retrying.
 
 ## What the data means
 
 - **Current** describes a successful observation, not a guarantee that the process is still running. Foreground summaries normally refresh every 30 seconds while connected. Issue detail reads on selection or Refresh. A failed refresh or 60 seconds without success can leave **Stale** evidence. **Offline** means the selected host is disconnected. Reconnect and refresh before acting.
-- **Partial** means some sources or records could not be read. **Unavailable** or missing evidence does not mean zero issues, idle workers or successful checks. Counts describe the observed scope, not repository totals. Home reads the reports of every issue it finds that needs you, up to 100 per GitHub search; beyond that the section is **Partial**. A direct issue lookup does not prove membership in a list.
+- **Partial** means some sources or records could not be read. **Unavailable** or missing evidence does not mean zero issues, idle workers or successful checks. Counts describe the observed scope, not repository totals. The board reads the reports of every issue it finds that needs you, up to 100 per GitHub search; beyond that the section is **Partial**. A direct issue lookup does not prove membership in a list.
 - A held slot is an Orbi status observation. The timer schedules a check and the worker runs it: they are two parts of one slot, not two workers. A waiting timer does not prove an issue is queued. Unit activity does not establish issue delivery. A unit-name match is display-only, not verified origin or authorization.
 - Reported stages, labels, receipts and retained history do not verify a merge or prove live execution. Check the associated GitHub PR and its current head. A retained failure may be historical. Automatic review or a maintainer merge wait is not a terminal failure. Missing artifacts do not clear a blocker, and presence does not guarantee retention.
 - Guidance and reported retry safety are **not permission to retry**. The plugin cannot requeue, approve or merge an issue. Orbi and the operator own recovery.
@@ -74,7 +74,7 @@ Authentication belongs to the operator and the daemon user's existing `gh` conte
 
 Lifecycle precedence is: verified associated PR merge or `ai-merged`; closed without merge evidence; `ai-blocked`; `ai-needs-detail`; `ai-epic`; reviewing (`ai-awaiting-merge`, `ai-pr-opened`, `ai-fix-needed`, with the specific label badge); `ai-in-progress`; `ai-planning` / `ai-paused`; `ai-ready`; Other. `ai-human-review` alone is not a wait state. Conflicting lifecycle labels remain visible as evidence warnings. A selected issue's newly read facts update its displayed group. Labels and receipts are **reported**, not verified merge evidence: verification requires the authorized PR's `merged_at`. GitHub terminal/manual facts outrank reported progress. Ready candidate never promises pickup; dependencies remain unknown until requested, and unavailable/incomplete dependency reads never mean unblocked. Foreign-repository dependencies are unavailable rather than incorrectly attributed locally.
 
-Browsing uses numbered pages of 100, sorted by updated time descending, excludes PR objects, and explicitly does not establish active membership. Observation and cache identity include the repository, state, exact label and page, so one filter's page can never be served as another's; a page that contains only pull requests still offers **Next page** instead of claiming no issues. The server-only `GitHubReader.listIssueScope` completely paginates **open** issues for Home; consumers must check `complete`. The scope request orders issues by creation time ascending, unlike the browser's updated-descending order, because the label and comment updates Orbi performs constantly would otherwise move an issue between pages of a live page-number scan; a scan that observes the same issue number twice is reported as `incomplete` instead of returning complete membership with a duplicate and a gap. Remaining limit: an issue closed, transferred or deleted during a multi-page scan can still shift a later open issue out of that one scan; the next scan, at most 30 seconds later, corrects it. Collections stop at ten pages or 60 seconds, with child deadlines reduced to the remaining cycle budget. A cap/failure never installs partial active membership or a new current run. Previous complete evidence is retained stale, or an initial incomplete result has no established members/run. Detail reads are on demand, not a sweep of historical issue comments. Identical requests coalesce and use a bounded memory-only, 30-second cache. An incomplete detail refresh can still show a newly confirmed closed/terminal fact while retaining explicitly incomplete report evidence. Report selections carry safe typed problems (including comment authentication failures), which also appear on the detail observation. A failed refresh of the same run's associated PR retains its previously verified merge stale; a different or conflicting identity cannot borrow that verification.
+Browsing uses numbered pages of 100, sorted by updated time descending, excludes PR objects, and explicitly does not establish active membership. Observation and cache identity include the repository, state, exact label and page, so one filter's page can never be served as another's; a page that contains only pull requests still offers **Next page** instead of claiming no issues. The server-only `GitHubReader.listIssueScope` completely paginates **open** issues for the board; consumers must check `complete`. The scope request orders issues by creation time ascending, unlike the browser's updated-descending order, because the label and comment updates Orbi performs constantly would otherwise move an issue between pages of a live page-number scan; a scan that observes the same issue number twice is reported as `incomplete` instead of returning complete membership with a duplicate and a gap. Remaining limit: an issue closed, transferred or deleted during a multi-page scan can still shift a later open issue out of that one scan; the next scan, at most 30 seconds later, corrects it. Collections stop at ten pages or 60 seconds, with child deadlines reduced to the remaining cycle budget. A cap/failure never installs partial active membership or a new current run. Previous complete evidence is retained stale, or an initial incomplete result has no established members/run. Detail reads are on demand, not a sweep of historical issue comments. Identical requests coalesce and use a bounded memory-only, 30-second cache. An incomplete detail refresh can still show a newly confirmed closed/terminal fact while retaining explicitly incomplete report evidence. Report selections carry safe typed problems (including comment authentication failures), which also appear on the detail observation. A failed refresh of the same run's associated PR retains its previously verified merge stale; a different or conflicting identity cannot borrow that verification.
 
 Formal metadata follows the [pinned public contracts](https://github.com/orbi-build/orbi/blob/fbafd09fe49a20299e96565f100633bca61ae2af/docs/public-contracts.mdx). Only the signed-in GitHub login authenticates publication; `authorAssociation` and copied markers grant no trust. A formal run prefix selects the newest updated run (numeric comment-ID tie break), then that run's newest progress. A newer missing/invalid report never borrows an older run. The reader validates the closed progress/failure/base-CI vocabularies and scene schema, strips every activity target, and does not parse arbitrary prose. The pinned base-CI writer's final block is accepted only on its formal validated base-CI failure, excluding quotes/fences. Legacy prose is missing; unknown versions are unsupported. Attribution includes repository, issue, REST comment ID and update time.
 
@@ -117,11 +117,13 @@ Invalid supported values reject that deployment as `invalid_config`; repair the 
 
 ## Services
 
-Open **Services** on the intended host. The heading names the selected host. All observed groups are listed, failures first. Choose **Details** on a group to see its slot problems and repository association.
+Each runner appears once. The summary counts services, not slots. Failed services come first, then running services, then idle or stopped services with decisions, then the remaining idle, stopped and unknown services. Each group sorts by repository label. Tap a row to inspect its slots and repository association.
 
-Only current complete/partial evidence publishes the failed-group attention count, and a partial reading qualifies it as observed groups (**1 of 3 observed groups needs attention**) rather than a host total; only a current complete empty check says **No Orbi units found**, while a partial empty reading says **Partial · no units confirmed; units may be missing.** and undecided states claim neither. After a failed refresh or disconnect every retained row is marked **Last seen** with the last successful time even when the header is offscreen, publishes no current count, and the marker clears on the next successful read; a host switch keeps no other host's rows or markers. Groups are sorted failed, running, idle, stopped, then unknown, with stable exact-label ties. A failed group names its first failed slot and unit kind (**Slot 3 · Worker failed**, or **Worker failed** for a non-slot unit) plus a remaining count; each group shows one state:
+The host supplies state and model independently of GitHub and `orbi status`. **Reading issue…** changes to an issue number and title, **No issue reported yet** if none was reported, or **Issue unavailable** if the read failed. Check the deployment’s status command and choose **Refresh**. An incomplete queue or decision read hides only that count. **Check orbi.toml** means the configuration is invalid; **Not set up** means it is missing. For **Setup not read yet**, refresh before changing anything.
 
-- **Running**: a worker is active, starting or finishing. A failed slot beside it is still named and counted.
+A partial read may omit services. Only a complete empty check says **No Orbi units found**. After a failed refresh or disconnect, retained rows say **Last seen** and the current summary disappears.
+
+- **Running**: a worker is active, starting or finishing. Open the service to check individual slots.
 - **Failed**: a timer failed, or a worker failed while its schedule is on.
 - **Idle**: the schedule is on and no worker is running.
 - **Stopped**: no schedule is on and no worker is running. **Stopped · last run was interrupted** means the last worker ended early. It does not count as needing attention; choose **Start** to resume.
@@ -129,23 +131,23 @@ Only current complete/partial evidence publishes the failed-group attention coun
 
 A failed weekly insights job does not change this state. Worker and timer facts for each slot stay in **Details**.
 
-The GitHub line below the title uses the daemon user's `gh api user` and `gh api rate_limit`, independent of repository configuration and service inventory permissions. It shows the login and remaining REST and GraphQL budgets. Below 10%, each low budget shows its own reset time in your local time zone. **Refresh services** bypasses the 60-second account cache. The rate-limit check itself doesn't consume budget.
+The GitHub line at the bottom of Services uses the daemon user's `gh api user` and `gh api rate_limit`, independent of repository configuration and service inventory permissions. It shows the login and remaining REST and GraphQL budgets. Below 10%, each low budget shows its own reset time in your local time zone. **Refresh** bypasses the 60-second account cache. The rate-limit check itself doesn't consume budget.
 
 If GitHub isn't connected, run `gh auth login` as the daemon user on the named computer, then refresh. If `gh` isn't installed, install GitHub CLI on the daemon's PATH. The plugin never signs in or stores tokens.
 
-Use **View N slots** to see each worker and timer together. **Show diagnostics** reveals the slot explanation, full association context and original unit data. “Not observed” is not proof of absence. **Back to Services** returns to the same list position. **Refresh services** rereads host inventory and GitHub account information. If the selected service is no longer in the evidence, return to the list and refresh; the plugin will not substitute another host or unit.
+Use **View N slots** to see each worker and timer together. **Show diagnostics** reveals the slot explanation, full association context and original unit data. “Not observed” is not proof of absence. Select **Services** to return to the board. **Refresh** rereads host inventory and GitHub account information. If the selected service is no longer in the evidence, return to the list and refresh; the plugin will not substitute another host or unit.
 
-Observed unit activity is not an active delivery, and this section attributes no issue: **Unlinked** means the configured catalog confirms no authorized match. Reported PR/issue history is never converted into a process status. The Services attention line describes observed service problems, not repository blockers, and performs no per-repository read.
+The state comes from systemd, not PR or issue history. A running worker may have no attributed issue. The **need you** count describes repository decisions, not failed units.
 
 Association is display-only. A family whose unit prefix uniquely and exactly matches one validated, available configured deployment says so and offers **View repository**, which opens Issues with that deployment selected in one activation. Unit origin is not verified. Duplicate claims are explained as ambiguous. Every other discovered family is explained as discovery-only, with **no disabled action** pretending to be a repair. A matched prefix whose deployment is missing from the current authorized catalog offers no action until authorization is restored, because missing, invalid and rejected catalogs still block every privileged read on every route (and never hide opted-in host inventory).
 
 ### Configured deployment observations
 
-Home uses a separate repository-scoped read.
+Service details use a separate repository-scoped read.
 
 For instances `1..max_concurrency`, the deployment reader independently reads `orbi-<unit_name>@<instance>.timer` and `.service`, or `orbi@<instance>` when `unit_name` is absent. The fixed read is `systemctl --user show <authorized-instance> --property=Id,LoadState,ActiveState,SubState,UnitFileState,Result,ExecMainCode,ExecMainStatus,NRestarts,LastTriggerUSec,NextElapseUSecRealtime,NextElapseUSecMonotonic --no-pager`. No `Environment`, `ExecStart`, unrestricted properties, control commands, locks or PID probes are requested. Only safe state fields and recognized trigger timestamp strings reach the UI; unknown/missing fields remain unavailable. Monotonic trigger values are not guessed into wall-clock times.
 
-Home shares one `orbi status --json` v1 read per deployment between slot and run observations, cached for 30 seconds.
+The board shares one `orbi status --json` v1 read per deployment between slot and run observations, cached for 30 seconds.
 
 If a read fails, the previous status stays **Stale** with its last success time and reason. Without a successful reading, occupancy is unknown. For `orbi: rate_limited`, wait for the reset and Refresh. For `orbi: unsupported_version`, configure a binary that emits status v1 and Refresh. Host service inventory is independent of these failures.
 
@@ -176,7 +178,7 @@ Repair: `process_failed` (including authorization/DBus failures), `process_timeo
 
 ### Create a deployment
 
-On the intended Linux host, choose **Services → New deployment**. The daemon user needs Kit’s Orbi helper, Git, a signed-in GitHub CLI with push access, and an existing Orbi deployment with a configured Pi provider and model. The form cannot install Orbi or Pi, provision credentials, or write `.orbi/env`. With no discovered models, configure the first deployment outside the plugin and refresh Services.
+On the intended Linux host, choose **Services → Host → New deployment**. The daemon user needs Kit’s Orbi helper, Git, a signed-in GitHub CLI with push access, and an existing Orbi deployment with a configured Pi provider and model. The form cannot install Orbi or Pi, provision credentials, or write `.orbi/env`. With no discovered models, configure the first deployment outside the plugin and refresh Services.
 
 Search recent repositories or type `OWNER/REPO`. Already deployed repositories are disabled. Choose a model already used on this host (most used by default), leave **Allow a paid (metered) model** off unless you intend to allow charges, and select 1–5 slots (default 1).
 
@@ -184,7 +186,7 @@ Search recent repositories or type `OWNER/REPO`. Already deployed repositories a
 
 ### Manage an existing deployment
 
-Open **Services → Details** for a discovered deployment on the selected host. Anyone with access to these plugin RPCs can act on every valid deployment. Actions affect the entire deployment, not an individual slot. The plugin never accepts a client-supplied command, unit or path.
+Tap a deployment in **Services** on the selected host. Anyone with access to these plugin RPCs can act on every valid deployment. Actions affect the entire deployment, not an individual slot. The plugin never accepts a client-supplied command, unit or path.
 
 - **Start** is immediate when no timer is active. **Stop** appears for active timers or workers. Confirm Stop to finish or stop work and disable the timers.
 - Confirm **Update** to stop workers, update the engine and start again.
@@ -196,7 +198,7 @@ Progress refreshes every five seconds. A busy response means this deployment or 
 
 ### Remove and restore a deployment
 
-In **Services → Details**, choose **Remove deployment** at the bottom. Check the repository and host, type the repository name shown (without the owner), then choose **Remove**. This stops Orbi and archives the setup, leaving the checkout and GitHub alone. Allow up to 40 minutes. On success, Services shows **Removed. The archive can restore it.**
+After selecting a service, choose **Remove deployment** at the bottom. Check the repository and host, type the repository name shown (without the owner), then choose **Remove**. This stops Orbi and archives the setup, leaving the checkout and GitHub alone. Allow up to 40 minutes. On success, Services shows **Removed. The archive can restore it.**
 
 Wait for other jobs and insights to finish. The checkout must be outside the deploy home, and the deploy home and `~/.local/state` must share a filesystem. For `stop_unverified`, check the host’s workers and timers and resolve the stop failure before retrying. If archiving or reloading failed, check both the original locations and the archive for a partial move first. The timers that were enabled before the first attempt stay recorded in `~/.local/state/orbi-removing-<id>.txt`; keep that file so a retry can include them. A completed removal moves it into the archive as `enabled-timers.txt`. If you decide to keep the deployment instead, delete it yourself.
 
@@ -216,7 +218,7 @@ paseo plugin ls
 paseo plugin logs paseo-orbi
 ```
 
-Without `--ref`, Paseo installs the repository's current default HEAD (`main`) at install time, not a GitHub Release. The offline checks do not promise that every `main` commit has passed live qualification. The commands above are instructions only: **none were run for this delivery**. Require `running` on the intended host, then open the three tabs and issue detail and exercise selected-host RPC success/failure and Refresh. An existing Git installation stays at its installed revision until the operator reviews and applies `paseo plugin update paseo-orbi`; that update checks the current default HEAD, shows the current and proposed revision and asks for approval, and declining or a failed update keeps the installed content. The daemon host needs Node 22.19.0 and Paseo `>0.15.0` (0.15.4 is the tested baseline); the daemon checks its version before installing or loading the plugin, and a rejected update keeps the installed revision. Git preparation runs the manifest argv `npm ci --omit=dev --ignore-scripts` using committed `package-lock.json`; npm must be on the daemon's PATH. Paseo supplies host libraries; they are not bundled.
+Without `--ref`, Paseo installs the repository's current default HEAD (`main`) at install time, not a GitHub Release. The offline checks do not promise that every `main` commit has passed live qualification. The commands above are instructions only: **none were run for this delivery**. Require `running` on the intended host, then open the two tabs and issue detail and exercise selected-host RPC success/failure and Refresh. An existing Git installation stays at its installed revision until the operator reviews and applies `paseo plugin update paseo-orbi`; that update checks the current default HEAD, shows the current and proposed revision and asks for approval, and declining or a failed update keeps the installed content. The daemon host needs Node 22.19.0 and Paseo `>0.15.0` (0.15.4 is the tested baseline); the daemon checks its version before installing or loading the plugin, and a rejected update keeps the installed revision. Git preparation runs the manifest argv `npm ci --omit=dev --ignore-scripts` using committed `package-lock.json`; npm must be on the daemon's PATH. Paseo supplies host libraries; they are not bundled.
 
 **Historical offline evidence (reproducing that revision only).** Commit `875c69a101a102a8f14b064f0664069b5e603f4f` is the historical offline-tested Git candidate (Node 22.19.0; 97 tests, typecheck, boundary guard, pack inspection and isolated locked production preparation passed). It is not needed for a fresh install and is not a permanent update pin. To reproduce it deliberately:
 
@@ -233,7 +235,7 @@ An initial `--ref` does not pin later ordinary updates; inspect and authorize up
 - Separately authorized installation of that exact revision on a test daemon.
 - Inspection of `pluginsEnabled` and explicit consent if it is absent/false.
 - Confirmation of `running` status and safe logs on the intended host.
-- Selected-host real RPC success and failure for the three tabs and issue detail, including configuration errors and repair/Refresh.
+- Selected-host real RPC success and failure for the two tabs and issue detail, including configuration errors and repair/Refresh.
 - Wide/compact and light/dark physical clients (desktop and native mobile), including accessibility behavior.
 - Authorized reload cleanup of registrations, timers, reads and process groups.
 - Installed rows for the declared `>0.15.0` admission — 0.15.1, 0.15.4, 0.16.0-beta.2 and 0.16.0 — are **NOT_RUN** for #23; declared admission never qualifies an installed version.

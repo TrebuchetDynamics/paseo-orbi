@@ -32,7 +32,7 @@ export function NewDeployment({ hostId, hostLabel, theme, active, onBack, linked
   useEffect(() => {
     if (!finished) return;
     void client.invalidateQueries({ queryKey: ['paseo-orbi', hostId, 'catalog', 'deployments.list'] });
-    void client.invalidateQueries({ queryKey: ['paseo-orbi', hostId, 'host', 'services.inventory'] });
+    void client.invalidateQueries({ queryKey: ['paseo-orbi', hostId, 'host'] });
   }, [finished, client, hostId]);
   const label = job?.state === 'succeeded' ? linked(repo) : undefined;
   // Paseo keeps this route mounted beneath the pushed service details.

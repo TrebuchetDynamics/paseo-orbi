@@ -41,7 +41,7 @@ for (const view of scenarioViews) {
     if (scenario === 'stale') { await assertState(page, view, 'available'); await state(host, 'stale'); await page.waitForTimeout(30100); await refresh(page, view); }
     await assertState(page, view, scenario);
     if (scenario !== 'empty') {
-      const repair = view === 'home' ? /Couldn't read from the host/
+      const repair = view === 'home' ? /GitHub denied access|Some information is missing/
         : /Ask the operator to repair the daemon user's existing gh authentication|Repair access externally, then Refresh/;
       await expect(page.getByText(repair).first()).toBeVisible();
       await state(host, 'available'); // only fixture writer repairs; the observer never mutates
@@ -71,7 +71,7 @@ test('refresh coalesces, polls at 30 seconds and selection-only detail ages at 6
   await page.waitForTimeout(31000);
   expect(Date.now() - start).toBeGreaterThanOrEqual(30000); expect(await count()).toBeGreaterThan(before);
   await state(host, 'late');
-  const control = page.getByRole('button', { name: 'Refresh Running now' });
+  const control = page.getByRole('button', { name: 'Refresh', exact: true });
   await control.click(); await expect(control).toBeDisabled();
   const during = await count(); await page.waitForTimeout(200);
   expect(await count() - during).toBeLessThanOrEqual(2);

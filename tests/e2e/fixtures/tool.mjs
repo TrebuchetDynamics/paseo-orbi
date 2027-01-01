@@ -10,7 +10,21 @@ const response = (data, status = 200) => `HTTP/2.0 ${status} Status\r\nContent-T
 const stamp = '2026-11-14T23:00:00Z';
 const issue = n => ({ number: n, title: `${alias} synthetic issue ${n}`, state: n === 41 ? 'closed' : 'open', updated_at: stamp,
   labels: [{ name: n === 41 ? 'ai-merged' : n === 42 ? 'ai-in-progress' : n === 43 ? 'ai-blocked' : 'ai-ready' }] });
-if (name === 'systemctl' && exact(['--user', 'list-units', '--all', '--type=service,timer', '--plain', '--no-legend', '--no-pager', '--full', 'orbi*.service', 'orbi*.timer'])) {
+// The board's three fixed overview searches for the synthetic deployment.
+const search = [
+  ['open label:"ai-blocked","ai-needs-detail","ai-awaiting-merge"', 100, 43],
+  ['closed label:"ai-merged"', 10, 41], ['open label:"ai-ready"', 100, 44],
+].find(([scope, limit]) => exact(['api', '--hostname', 'github.com', '--method', 'GET', '--include',
+  '-H', 'Accept: application/vnd.github+json', '-H', 'X-GitHub-Api-Version: 2022-11-28', 'search/issues',
+  '-f', `q=is:issue is:${scope} repo:Example/project`, '-f', `per_page=${limit}`, '-f', 'sort=updated', '-f', 'order=desc']));
+if (name === 'gh' && search) {
+  allowed = true;
+  const number = search[2];
+  const items = scenario === 'empty' ? [] : [{ ...issue(number), repository_url: 'https://api.github.com/repos/Example/project',
+    ...(number === 41 && { closed_at: stamp }) }];
+  body = ['unavailable', 'stale'].includes(scenario) ? response({}, 401)
+    : response({ items, total_count: items.length, incomplete_results: scenario === 'partial' });
+} else if (name === 'systemctl' && exact(['--user', 'list-units', '--all', '--type=service,timer', '--plain', '--no-legend', '--no-pager', '--full', 'orbi*.service', 'orbi*.timer'])) {
   allowed = true; body = 'orbi-demo@1.service loaded inactive dead\n';
 } else if (name === 'systemctl' && exact(['--user', 'list-unit-files', '--type=service,timer', '--no-legend', '--no-pager', '--full', 'orbi*.service', 'orbi*.timer'])) {
   allowed = true; body = 'orbi-demo@.service enabled\n';

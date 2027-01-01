@@ -62,7 +62,7 @@ it('matches each feature status to its tracked issue', () => {
   const table = page.split('### Features')[1]?.split('\n## ')[0] ?? '';
   const rows = table.split('\n').filter(line => line.startsWith('|')).slice(2)
     .map(line => line.split('|').slice(1, -1).map(cell => cell.trim()));
-  const expected = new Map(['Needs you', 'Running now / Waiting / Next up / Recently merged', 'Issue detail',
+  const expected = new Map(['Needs you', 'Current work and recent merges', 'Issue detail',
     'Services', ...Object.values(completed)].map(name => [name, 'Available']));
   for (const [issue, name] of Object.entries(open)) expected.set(name, `Coming — #${issue}`);
   expect(rows).toHaveLength(expected.size);
