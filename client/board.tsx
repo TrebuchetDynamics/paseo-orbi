@@ -36,11 +36,13 @@ export function useWork(hostId: string, reach: Reach) {
 }
 
 function currentIssue(deploymentId: string | null, work: ReturnType<typeof useSnapshot<Work>>) {
-  if (work.claim.reading) return 'Reading issue…';
-  if (!work.claim.reach || work.claim.stale || work.claim.state === 'unavailable') return 'Issue unavailable';
-  const issue = work.observation?.data?.work.find(row => row.deploymentId === deploymentId && row.issue)?.issue;
+  const rows = work.observation?.data?.work.filter(row => row.deploymentId === deploymentId) ?? [];
+  const issue = rows.find(row => row.issue)?.issue;
   if (issue) return `#${issue.number} ${issue.title}`;
-  return work.claim.state === 'partial' ? 'Issue unavailable' : 'No issue reported yet';
+  if (rows.some(row => row.read === 'reading')) return 'Reading issue…';
+  if (rows.length) return rows.some(row => row.read === 'failed') ? 'Issue unavailable' : 'No issue reported yet';
+  if (work.claim.reading) return 'Reading issue…';
+  return work.claim.reach && work.claim.state === 'available' ? 'No issue reported yet' : 'Issue unavailable';
 }
 
 export function ServiceBoard({ connected, foreground, hostBusy, refreshHost, ...props }: Reach & {

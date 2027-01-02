@@ -3,12 +3,17 @@ import { DeploymentStatus } from '../shared/status';
 import type { ConfigRepository } from './config';
 import type { OrbiCli } from './orbi-cli';
 
-// Only a Fleet or Runs request starts a refresh. Keep the flight through
-// validation and cache publication, not just the lifetime of the CLI child.
+// Keep the flight through validation and cache publication, even if a board
+// request stops waiting before the CLI child finishes.
 export class StatusReader {
   private readonly pending = new Map<string, Promise<Observation<DeploymentStatus>>>();
   private readonly cache = new Map<string, Observation<DeploymentStatus>>();
   constructor(private readonly repository: ConfigRepository, private readonly cli: OrbiCli, private readonly clock: () => Date) {}
+
+  recentSuccess(id: string, repo: string, at: Date) {
+    const cached = this.cache.get(`${id}:${repo}`);
+    return cached?.lastSuccessfulAt && at.getTime() - Date.parse(cached.lastSuccessfulAt) <= 120_000 ? cached.data : null;
+  }
 
   async read(id: string): Promise<Observation<DeploymentStatus>> {
     const { repo } = this.repository.resolve(id);
