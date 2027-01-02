@@ -4,17 +4,19 @@ import { instancesOf, isWorking, runtimeComplete, serviceState } from '../shared
 import type { ServiceInventory } from '../shared/services';
 import type { ConfigRepository } from './config';
 
-function snapshot(config: ConfigRepository, inventory: ServiceInventory): Omit<Work, 'work'> {
+function snapshot(config: ConfigRepository, inventory: ServiceInventory, problems: Problem[]): Omit<Work, 'work'> {
   return {
     observedAt: inventory.observedAt ?? config.ports.clock().toISOString(),
     state: inventory.state === 'complete' ? 'available' : inventory.state === 'partial' ? 'partial' : 'unavailable',
-    problems: inventory.state === 'complete' ? [] : [{ source: 'systemd', code: 'incomplete' }],
+    problems,
   };
 }
 
 export async function readBoard(config: ConfigRepository, manual = false): Promise<Board> {
   const { inventory, setups, deployments, problems } = await config.board(manual);
-  const result = snapshot(config, inventory);
+  const codes = new Set(inventory.problems.map(({ code }) =>
+    code === 'malformed_record' || code === 'row_limit' ? 'incomplete' : code));
+  const result = snapshot(config, inventory, Array.from(codes, code => ({ source: 'systemd', code })));
   result.problems.push(...problems);
   if (problems.length && result.state === 'available') result.state = 'partial';
   const complete = runtimeComplete(inventory);
@@ -31,7 +33,7 @@ export async function readBoard(config: ConfigRepository, manual = false): Promi
 }
 
 export async function readWork(config: ConfigRepository, inventory: ServiceInventory): Promise<Work> {
-  const result = snapshot(config, inventory);
+  const result = snapshot(config, inventory, inventory.state === 'complete' ? [] : [{ source: 'systemd', code: 'incomplete' }]);
   const groups = await Promise.all(inventory.groups.map(async (group): Promise<Work['work']> => {
     const { deploymentId } = group;
     if (group.association !== 'matched' || !deploymentId) return [];

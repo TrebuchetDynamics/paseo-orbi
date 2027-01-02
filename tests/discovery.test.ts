@@ -65,10 +65,62 @@ it('refreshes atomically, throttles automatic reads and isolates duplicates and 
   expect(() => repo.resolve('one')).toThrow();
   units.length = 0; await repo.refresh(); expect(() => repo.resolve('three')).toThrow();
 });
-it('supports twenty families', async () => {
-  const { repo, add } = host();
+it('starts three version reads together and reuses successful labels until expiry or invalidation', async () => {
+  const { repo, add, version, show } = host();
+  await Promise.all(['one', 'two', 'three'].map(id => add(id)));
+  let now = Date.now();
+  vi.spyOn(repo.ports, 'clock').mockImplementation(() => new Date(now));
+  let release!: () => void;
+  const ready = new Promise<void>(resolve => { release = resolve; });
+  version.mockImplementation(async () => {
+    if (version.mock.calls.length === 3) release();
+    await ready;
+    return 'orbi 0.7.93';
+  });
+  await repo.refresh();
+  now += 61_000;
+  await repo.refresh(false);
+  await repo.refresh(true);
+  expect(show).toHaveBeenCalledTimes(9);
+  expect(version).toHaveBeenCalledTimes(3);
+  now += 540_000;
+  version.mockRejectedValue(new ReadError('process_limit'));
+  await repo.refresh(false);
+  expect(version).toHaveBeenCalledTimes(6);
+  expect(repo.catalog().entries.map(entry => entry.problems)).toEqual([[], [], []]);
+  expect(repo.resolve('one').adapter).toBe('orbi-0.7.93');
+  version.mockResolvedValue('orbi 0.7.94');
+  await repo.refresh();
+  expect(repo.resolve('one').adapter).toBe('orbi-0.7.94');
+  repo.invalidate();
+  version.mockResolvedValue('orbi 0.7.95');
+  await repo.refresh(false);
+  expect(version).toHaveBeenCalledTimes(12);
+  expect(repo.resolve('one').adapter).toBe('orbi-0.7.95');
+}, 3000);
+
+it('does not cache a version read that was in flight during an update', async () => {
+  const { repo, add, version } = host();
+  await add('one');
+  version.mockImplementationOnce(async () => { repo.invalidate(); return 'orbi 0.7.92'; });
+  await repo.refresh();
+  await repo.refresh(false);
+  expect(version).toHaveBeenCalledTimes(2);
+  expect(repo.resolve('one').adapter).toBe('orbi-0.7.93');
+});
+
+it('supports twenty families with at most four version reads in flight', async () => {
+  const { repo, add, version } = host();
   for (let i = 0; i < 20; i++) await add(`d${i}`);
+  let active = 0, peak = 0;
+  version.mockImplementation(async () => {
+    peak = Math.max(peak, ++active);
+    await Promise.resolve();
+    active--;
+    return 'orbi 0.7.93';
+  });
   await repo.refresh(); expect(repo.catalog().entries.filter(e => e.status === 'available')).toHaveLength(20);
+  expect(peak).toBe(4);
 });
 
 it('uses the lowest loaded service or template slot, canonical ids and one version check per home', async () => {

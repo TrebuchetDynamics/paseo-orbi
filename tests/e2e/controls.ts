@@ -48,6 +48,15 @@ export async function exerciseControls() {
 
     // Build the transcript independently of the stand-ins, including all discovery reads.
     const expected: string[][] = [];
+    const versionBatches: [number, number][] = [];
+    async function checkCalls() {
+      const calls = await host.calls();
+      // Only the version reads within one discovery can arrive out of order.
+      for (const [start, count] of versionBatches) {
+        calls.splice(start, count, ...calls.slice(start, start + count).sort());
+      }
+      expect(calls).toEqual(expected);
+    }
     const gh = (...args: string[]) => ['gh', 'api', ...args];
     const ctl = (...args: string[]) => ['systemctl', '--user', ...args];
     const kit = (...args: string[]) => ['python3', '-B', host.script, ...args, '--json'];
@@ -57,9 +66,10 @@ export async function exerciseControls() {
       const patterns = [...flags, 'orbi*.service', 'orbi*.timer'];
       expected.push(ctl('list-units', '--all', '--type=service,timer', '--plain', ...patterns), ctl('list-unit-files', '--type=service,timer', ...patterns));
       if (startup) expected.push(gh('user'), gh('rate_limit'));
-      for (const id of created ? ['alpha', 'beta', 'new'] : ['alpha', 'beta']) {
-        expected.push(ctl('show', `orbi-${id}@1.service`, '-p', 'WorkingDirectory', '-p', 'Environment'), [host.cli(id), '--version']);
-      }
+      const ids = created ? ['alpha', 'beta', 'new'] : ['alpha', 'beta'];
+      for (const id of ids) expected.push(ctl('show', `orbi-${id}@1.service`, '-p', 'WorkingDirectory', '-p', 'Environment'));
+      versionBatches.push([expected.length, ids.length]);
+      for (const id of ids) expected.push([host.cli(id), '--version']);
     }
     async function finish(result: { jobId: string } | { refused: string }, match: object) {
       if (!('jobId' in result)) throw new Error(`Job refused: ${result.refused}`);
@@ -110,7 +120,7 @@ export async function exerciseControls() {
     expected.push(kit('prune'));
     const previewId = await finish(await rpc(deploymentsAct, { action: 'prune' }), { action: 'prune', candidates: [{ name: 'orbi-old', reason: 'repo_missing' }] });
     await act({ action: 'prune', previewId }, kit('prune', '--apply'), { removed: { units: 1, worktrees: 0 } });
-    expect(await host.calls()).toEqual(expected);
+    await checkCalls();
 
     const selected = { deploymentId, issue: 42 }, path = `repos/${repo}/issues/42`;
     const get = (url: string) => gh('--hostname', 'github.com', '--method', 'GET', '--include', '-H', 'Accept: application/vnd.github+json', '-H', 'X-GitHub-Api-Version: 2022-11-28', url);
@@ -184,7 +194,7 @@ export async function exerciseControls() {
     await finish(await rpc(deploymentsAct, { ...target, action: 'remove' }), { action: 'remove', mutated: true });
     discover(false);
     expect((await rpc(deploymentsList)).entries).toEqual(initial);
-    expect(await host.calls()).toEqual(expected);
+    await checkCalls();
 
     expect((await rpc(servicesBoard)).services).toMatchObject([
       { deploymentId: 'alpha', state: 'running', model: { model: 'small' } },

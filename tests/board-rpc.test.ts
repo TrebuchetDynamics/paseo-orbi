@@ -62,12 +62,34 @@ it('returns stale discovery while gh is blocked and reuses the settled refresh',
     expect(f.port.orbiVersion).not.toHaveBeenCalled();
     f.advance(35000); // Discovery time must not consume the next snapshot’s lifetime.
   } finally { release(); }
-  await f.settle(); expect(f.port.orbiVersion).toHaveBeenCalledTimes(1);
+  await f.settle(); expect(f.port.orbiVersion).not.toHaveBeenCalled();
   await f.board(); // Renew the 30 s host inventory.
   f.advance(26000); vi.clearAllMocks(); await f.board();
   expect(f.port.hostInventory).not.toHaveBeenCalled();
   expect(f.port.githubAccount).not.toHaveBeenCalled(); expect(f.port.orbiVersion).not.toHaveBeenCalled();
 }, 3000);
+
+it('reports host contention between discovery passes and recovers on Refresh', async () => {
+  const f = await setup();
+  expect((await f.board()).services).toHaveLength(3);
+  f.advance(31000);
+  vi.mocked(f.port.hostInventory).mockRejectedValueOnce(new ReadError('process_limit'))
+    .mockRejectedValueOnce(new ReadError('process_limit'));
+  const board = await f.board();
+  expect(board.problems).toContainEqual({ source: 'systemd', code: 'process_limit' });
+  expect(board.problems).not.toContainEqual({ source: 'systemd', code: 'incomplete' });
+  expect((await f.board(true)).services).toHaveLength(3);
+});
+
+it('keeps a host timeout alongside an unrepresentable inventory problem', async () => {
+  const f = await setup();
+  await f.board(); f.advance(31000);
+  vi.mocked(f.port.hostInventory).mockResolvedValueOnce('malformed')
+    .mockRejectedValueOnce(new ReadError('process_timeout'));
+  expect((await f.board()).problems).toEqual([
+    { source: 'systemd', code: 'incomplete' }, { source: 'systemd', code: 'process_timeout' },
+  ]);
+});
 
 it('distinguishes a missing config from rejected TOML', async () => {
   const f = await setup(); await f.board();

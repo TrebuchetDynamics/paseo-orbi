@@ -19,19 +19,38 @@ function fixture(duration = 200) {
     setTimeout(() => { active--; child.emit('close', 0); }, duration);
     return child;
   });
-  const run = () => ports.process('demo', { kind: 'journalctl', slot: 1 });
+  const run = () => ports.process('demo', { kind: 'systemctl-show', slot: 1, unit: 'service' });
   return { ports, run, starts, peak: () => peak };
 }
 
+it('starts inventory immediately behind five slow Orbi reads and limits each tool to four', async () => {
+  const { ports, run, starts } = fixture();
+  const reads = Array.from({ length: 5 }, (_, i) =>
+    ports['operations'].run(`/deploy-${i}/orbi`, [], 20000, { orbi: { deployHome: `/deploy-${i}` } }));
+  reads.push(ports.hostInventory('runtime'));
+  expect(starts).toEqual(['/deploy-0/orbi', '/deploy-1/orbi', '/deploy-2/orbi', '/deploy-3/orbi', 'systemctl']);
+  reads.push(...Array.from({ length: 4 }, run));
+  for (let i = 0; i < 5; i++) {
+    reads.push(ports.process('demo', { kind: 'journalctl', slot: 1 }), ports.githubAccount('user'), ports.origin('/repo'));
+  }
+  for (const tool of ['systemctl', 'journalctl', 'gh', 'git']) {
+    expect(starts.filter(command => command === tool)).toHaveLength(4);
+  }
+  await vi.advanceTimersByTimeAsync(200);
+  expect(starts).toHaveLength(25);
+  await vi.advanceTimersByTimeAsync(200);
+  await Promise.all(reads);
+});
+
 it('finishes ten concurrent reads in batches of four, with manual inventory first in line', async () => {
-  const { ports, run, starts, peak } = fixture();
+  const { ports, run, peak } = fixture();
   const reads = Array.from({ length: 9 }, run);
   reads.push(ports.hostInventory('runtime', 10000, true));
   const all = expect(Promise.all(reads)).resolves.toHaveLength(10);
   await vi.advanceTimersByTimeAsync(600);
   await all;
   expect(peak()).toBe(4);
-  expect(starts[4]).toBe('systemctl');
+  expect(spawn.mock.calls[4][1][1]).toBe('list-units');
   expect(vi.getTimerCount()).toBe(0);
 });
 
@@ -56,22 +75,22 @@ it('expires at 15 seconds, removes the waiter and rejects remaining work on disp
   expect(vi.getTimerCount()).toBe(0);
 });
 
-it('counts waiting against remaining inventory and GitHub deadlines', async () => {
+it.each(['systemctl', 'gh'])('counts waiting against the remaining %s deadline', async tool => {
   const { ports, run } = fixture();
-  const running = Array.from({ length: 4 }, run);
-  const inventory = expect(ports.hostInventory('runtime', 300)).rejects.toThrow('process_timeout');
-  const github = expect(ports.process('demo', { kind: 'gh-api-get', resource: 'issue', issue: 1, page: 1 }, 300))
-    .rejects.toThrow('process_timeout');
+  const running = Array.from({ length: 4 }, tool === 'systemctl' ? run : () => ports.githubAccount('user'));
+  const read = tool === 'systemctl' ? ports.hostInventory('runtime', 300)
+    : ports.process('demo', { kind: 'gh-api-get', resource: 'issue', issue: 1, page: 1 }, 300);
+  const timedOut = expect(read).rejects.toThrow('process_timeout');
   await vi.advanceTimersByTimeAsync(400);
-  await Promise.all([...running, inventory, github]);
+  await Promise.all([...running, timedOut]);
 });
 
 it('keeps FIFO order within both manual and background reads', async () => {
-  const { ports, run, starts } = fixture();
+  const { ports, run } = fixture();
   const running = Array.from({ length: 4 }, run);
-  const reads = [...running, ports.origin('/repo'), run(), ports.hostInventory('runtime', 10000, true),
-    ports.process('demo', { kind: 'gh-api-get', resource: 'issue', issue: 1, page: 1 }, 10000, true)];
+  const units = ['orbi-a@1.service', 'orbi-b@1.service', 'orbi-c@1.service', 'orbi-d@1.service'];
+  const reads = units.map((unit, i) => ports.unitEnvironment(unit, i >= 2));
   await vi.advanceTimersByTimeAsync(400);
-  await Promise.all(reads);
-  expect(starts.slice(4)).toEqual(['systemctl', 'gh', 'git', 'journalctl']);
+  await Promise.all([...running, ...reads]);
+  expect(spawn.mock.calls.slice(4).map(([, args]) => args[2])).toEqual([units[2], units[3], units[0], units[1]]);
 });

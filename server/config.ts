@@ -93,6 +93,7 @@ export class ConfigRepository {
   private deployments = new Map<string, ValidatedDeployment>();
   private missing = new Set<string>();
   private setups = new Map<string, GroupSetup>();
+  private readonly versions = new Map<string, { version: string; expires: number }>();
   private boardFreshUntil = 0;
   private nextRead = 0;
   private pending?: Promise<void>;
@@ -100,6 +101,7 @@ export class ConfigRepository {
     this.inventory = createServiceInventory({ enabled: true, claims: () => [], port: this.ports, signal });
   }
   invalidate() {
+    this.versions.clear();
     this.boardFreshUntil = 0;
     this.nextRead = 0;
     this.inventory.invalidate();
@@ -137,6 +139,16 @@ export class ConfigRepository {
       ...associate(group.label, group.kind, claims), notSetUp: this.missing.has(group.label),
     })) };
   }
+  private async version(deployHome: string, manual: boolean) {
+    const cached = this.versions.get(deployHome);
+    if (cached && this.ports.clock().getTime() < cached.expires) return cached.version;
+    const output = await this.ports.orbiVersion(deployHome, manual).catch(() => '');
+    const version = output.match(/\b(\d+\.\d+\.\d+)\b/)?.[1];
+    if (!version) return cached?.version ?? 'unknown';
+    // invalidate() leaves nextRead at zero until this discovery pass settles.
+    if (this.nextRead !== 0) this.versions.set(deployHome, { version, expires: this.ports.clock().getTime() + 600_000 });
+    return version;
+  }
   private async discover(manual: boolean) {
     const snapshot = await this.inventory({ manualRefresh: manual });
     // A queue timeout during concurrent polling is not evidence
@@ -151,7 +163,7 @@ export class ConfigRepository {
     const missing = new Set<string>();
     const entries = new Map<string, DeploymentCatalog['entries'][number]>();
     const helperInstalled = families.length > 0 && await installedHelper() !== null;
-    const versions = new Map<string, string>();
+    const byHome = new Map<string, { entry: DeploymentCatalog['entries'][number]; deployment: Omit<ValidatedDeployment, 'adapter'> }[]>();
     const login = families.length ? await githubLogin() : null;
     const trustedPublisherLogins = Object.freeze(login ? [login] : []);
     if (snapshot.state === 'unavailable' || (snapshot.state === 'partial' && !families.length)) {
@@ -170,7 +182,7 @@ export class ConfigRepository {
         missing.add(group.label); continue;
       }
       if (catalog.entries.length === 32) {
-        catalog.state = 'invalid'; catalog.entries = []; valid.clear(); entries.clear();
+        catalog.state = 'invalid'; catalog.entries = []; byHome.clear(); entries.clear();
         catalog.problems.push(problem('too_many_deployments')); break;
       }
       catalog.state = 'configured';
@@ -202,20 +214,30 @@ export class ConfigRepository {
         await boundedDirectory(repoDir, this.signal); await boundedDirectory(deployHome, this.signal);
         const labels = await contractFacts(base, this.signal);
         if (!labels.ok) { safe.problems.push(problem(labels.code, 'labels')); continue; }
-        if (!versions.has(deployHome)) {
-          const output = await this.ports.orbiVersion(deployHome, manual).catch(() => '');
-          versions.set(deployHome, output.match(/\b(\d+\.\d+\.\d+)\b/)?.[1] ?? 'unknown');
-        }
-        safe.adapter = `orbi-${versions.get(deployHome)}`;
-        if (safe.adapter === 'orbi-unknown') safe.problems.push(problem('adapter_unknown'));
         safe.status = 'available';
         safe.capacity = capacity;
-        valid.set(safe.id, Object.freeze({ id: safe.id, repo, pi: piSelection(toml, base), configPath, repoDir, deployHome,
-          orbiCli: resolve(deployHome, '.orbi/bin/orbi'), adapter: safe.adapter, labels: labels.labels,
+        const candidates = byHome.get(deployHome) ?? [];
+        candidates.push({ entry: safe, deployment: { id: safe.id, repo, pi: piSelection(toml, base), configPath, repoDir, deployHome,
+          orbiCli: resolve(deployHome, '.orbi/bin/orbi'), labels: labels.labels,
           unitName: group.label === 'orbi' ? null : group.label.slice(5), capacity, trustedPublisherLogins,
-          worktreeRetainHours, keepFailedWorktrees, workspaceShortcut: null, shortcutProblem: null }));
+          worktreeRetainHours, keepFailedWorktrees, workspaceShortcut: null, shortcutProblem: null } });
+        byHome.set(deployHome, candidates);
       } catch (error) { safe.problems.push(problem(error instanceof ReadError ? error.code : 'config_mismatch')); }
     }
+    // Workers share the iterator so each home is checked once, even on failure.
+    const homes = byHome.entries();
+    await Promise.all(Array.from({ length: Math.min(4, byHome.size) }, async () => {
+      for (const [home, candidates] of homes) {
+        if (this.signal?.aborted) return;
+        const version = await this.version(home, manual);
+        for (const { entry, deployment } of candidates) {
+          entry.adapter = `orbi-${version}`;
+          if (version === 'unknown') entry.problems.push(problem('adapter_unknown'));
+          valid.set(entry.id, Object.freeze({ ...deployment, adapter: entry.adapter }));
+        }
+      }
+    }));
+    if (this.signal?.aborted) return;
     for (const entry of catalog.entries) {
       if (catalog.entries.some(other => other !== entry && (other.id === entry.id || (entry.repo && other.repo.toLowerCase() === entry.repo.toLowerCase())))) {
         valid.delete(entry.id); entry.status = 'invalid_config'; entry.problems.unshift(problem('duplicate_deployment'));

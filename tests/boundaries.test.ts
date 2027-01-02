@@ -254,7 +254,7 @@ describe('package_and_registration boundaries', () => {
     expect(port).toContain("'--method', 'GET'");
     expect(port.replace(/\s+/g, ' ')).toContain("['api', '--hostname', 'github.com', '--method', 'GET', '--include', '-H', 'Accept: application/vnd.github+json', '-H', 'X-GitHub-Api-Version: 2022-11-28', 'search/issues', '-f', `q=${q}`, '-f', `per_page=${perPage}`, '-f', 'sort=updated', '-f', 'order=desc']");
     expect(port).toContain('constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK');
-    expect(port).toContain('this.active >= 4');
+    expect(port).toContain('pool.active >= 4');
     expect(port).toContain('length > 1024 * 1024');
     expect(port).toContain('timeoutMs > 10000');
     // Presence/type only: the shortcut adapter has one fd-relative metadata read and
