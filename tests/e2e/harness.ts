@@ -6,7 +6,7 @@ import type { ChildProcess } from 'node:child_process';
 import { spawn, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createServer } from 'node:net';
-import { mkdtemp, mkdir, readFile, writeFile, realpath, lstat, readdir, rm, chmod, symlink, readlink, access, stat, rename } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, writeFile, realpath, lstat, readdir, rm, symlink, readlink, access, stat, rename } from 'node:fs/promises';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
 import { statusDocument } from '../helpers/status';
@@ -215,7 +215,7 @@ export async function finishFailedStart(primary: unknown, cleanup: () => Promise
   catch (secondary) { throw new AggregateError([primary, secondary], `Startup failed: ${String(primary)}; cleanup failed: ${String(secondary)}`); }
   throw primary;
 }
-export async function prepareTelemetry(root: string, alias: string, profile: 'release' | 'installed') {
+export async function prepareTelemetry(root: string, alias: string, profile: 'release' | 'installed', registrationDirectory: string | null) {
   const data = await fixture(profile, root); // existing pinned source data, no engine execution
   const registry = join(root, `${alias}-reads.jsonl`), calls = join(root, `${alias}-calls.jsonl`), state = join(root, `${alias}-state.json`);
   await writeFile(registry, ''); await writeFile(calls, '');
@@ -226,18 +226,27 @@ export async function prepareTelemetry(root: string, alias: string, profile: 're
   await writeFile(join(scene, '.pi-session/one.jsonl'), [records.session, records.message].map(r => JSON.stringify(r)).join('\n') + '\n');
   const bin = join(data.deployHome, '.orbi/bin');
   await mkdir(bin, { recursive: true });
-  await writeFile(join(bin, 'orbi'), `#!${process.execPath}
-if (process.argv.slice(2).join(' ') === '--version') { console.log('orbi 0.7.41'); process.exit(0); }
-if (process.argv.slice(2).join(' ') !== 'status --json') process.exit(64);
-const data = JSON.parse(require('node:fs').readFileSync(${JSON.stringify(state)}, 'utf8'));
-if (['unavailable', 'stale'].includes(data.scenario)) process.exit(1);
-console.log(JSON.stringify(data.status));`, { mode: 0o700 });
+  // ReadPorts passes only PATH, HOME and (except for --version) ORBI_CONFIG.
+  // A launched host must preload through the interpreter line instead of
+  // relying on NODE_OPTIONS. Only the standalone adapter unit test uses null.
+  const nodeArgs = registrationDirectory ? [`--require=${join(registrationDirectory, 'process-register.cjs')}`] : [];
+  const interpreter = [process.execPath, ...nodeArgs];
+  const shebang = '#!' + interpreter.join(' ');
+  if (interpreter.some(arg => /\s/.test(arg)) || Buffer.byteLength(shebang) > 255) throw new Error('Unsafe or truncated fixture interpreter line');
+  const entry = join(bin, 'orbi');
+  const standin = await readFile(new URL('./fixtures/tool.mjs', import.meta.url), 'utf8');
+  await writeFile(entry, `${shebang}
+process.env.ORBI_E2E_STATE = ${JSON.stringify(state)};
+process.env.ORBI_E2E_CALLS = ${JSON.stringify(calls)};
+${standin}`, { mode: 0o700, flag: 'wx' });
+  const orbi: ProcessSpec = { role: 'fixture', entry, digest: hash(await readFile(entry)), args: 'fixture', nodeArgs,
+    orbi: { deployHome: data.deployHome, configPath: data.configPath } };
   const setState = async (scenario: string) => {
     const status = statusDocument('Example/project', scenario === 'empty' ? [] : [[42, '84360d31']]);
     await writeFile(state, JSON.stringify({ scenario, alias, records, guidance, status, configPath: data.configPath }));
   };
   await setState('available');
-  return { data, registry, calls, state, setState };
+  return { data, registry, calls, state, setState, orbi };
 }
 // All registration records are requests, never authority. Kernel capture plus the exact
 // immutable launch specification is the only route into this cumulative ledger.
@@ -246,7 +255,8 @@ export const psArguments: (parent: string, args: string[]) => boolean = protocol
 export const monotonic: () => number = protocol.now;
 const hash = (bytes: Buffer | string) => createHash('sha256').update(bytes).digest('hex');
 export type ProcessSpec = { role: 'root' | 'supervisor' | 'daemon' | 'plugin' | 'terminal-launcher' | 'terminal-worker' | 'fixture' | 'ps' | 'esbuild'; entry: string; digest: string;
-  args: string[] | 'launcher' | 'worker' | 'fixture' | 'ps'; nodeArgs?: string[]; native?: { target: string; digest: string } };
+  args: string[] | 'launcher' | 'worker' | 'fixture' | 'ps'; nodeArgs?: string[]; native?: { target: string; digest: string };
+  orbi?: { deployHome: string; configPath: string } };
 type Captured = { identity: Identity; spec: ProcessSpec; args: string[]; nativeObserved: boolean };
 const edges: Record<string, string[]> = { root: ['supervisor'], supervisor: ['daemon'], daemon: ['plugin', 'terminal-launcher', 'ps', 'esbuild'], 'terminal-launcher': ['terminal-worker'], 'terminal-worker': ['ps'], plugin: ['fixture'] };
 export function registrationRuntime(version = process.version, platform = process.platform, execve = (process as unknown as { execve?: unknown }).execve) {
@@ -261,6 +271,13 @@ export function managementArgs(args: string[], candidate: string) {
 // Fixture choice is captured before launch so the registration scanner validates
 // argv against the exact stand-in that host was given. #12 keeps the standard tool.
 export type FixtureLane = 'standard' | 'host-first';
+// Classification is applied only to commands that also pass the fixture's
+// exact argv allowlist. Reading unit state or repository data is not discovery.
+export function discoveryRead(name: string, args: string[]) {
+  if (name === 'gh') return args.length === 2 && args[0] === 'api' && ['user', 'rate_limit'].includes(args[1]);
+  return name === 'systemctl' && args[0] === '--user' && (['list-units', 'list-unit-files'].includes(args[1]) ||
+    (args[1] === 'show' && JSON.stringify(args.slice(3)) === JSON.stringify(['-p', 'WorkingDirectory', '-p', 'Environment'])));
+}
 export async function createRegistration(input: { root: string; home: string; directory: string; env: NodeJS.ProcessEnv; specs: ProcessSpec[]; startupDeadline: number; runtime?: string; esbuild?: string; fixture?: FixtureLane }) {
   registrationRuntime();
   if (input.env.ORBI_E2E_OWNER !== input.root || input.env.PASEO_HOME !== input.home || await realpath(input.root) !== input.root || await realpath(input.home) !== input.home || !input.directory.startsWith(input.root + '/') || resolve(input.directory) !== input.directory) throw new Error('Registration requires canonical owned host invariants');
@@ -309,22 +326,33 @@ export async function createRegistration(input: { root: string; home: string; di
     if (argv[0] !== process.execPath || JSON.stringify(argv.slice(1, 1 + nodeArgs.length)) !== JSON.stringify(nodeArgs) || argv[1 + nodeArgs.length] !== spec.entry || !protocol.argsMatch(spec, argv.slice(2 + nodeArgs.length), config)) throw new Error('Exact entry/argv provenance mismatch');
     if (args && JSON.stringify(args) !== JSON.stringify(argv.slice(2 + nodeArgs.length))) throw new Error('Spawn argv mismatch');
     if (await realpath(spec.entry) !== spec.entry || hash(await readFile(spec.entry)) !== spec.digest) throw new Error('Entry content mismatch');
-    const values = protocol.read(`/proc/${p.pid}/environ`, 65536).split('\0');
-    for (const key of invariants) if (env[key] !== undefined && !values.includes(`${key}=${env[key]}`)) throw new Error(`Immutable host invariant mismatch: ${key}`);
-    for (const field of values.filter(Boolean)) {
-      const split = field.indexOf('='), key = field.slice(0, split), value = field.slice(split + 1);
-      if (key === 'ESBUILD_BINARY_PATH' && value === config.esbuild) continue;
-      if (key === 'LC_ALL' && value === 'C' && spec.role === 'ps') continue;
-      if (key === 'ELECTRON_RUN_AS_NODE' && value === '1' && ['terminal-launcher', 'terminal-worker', 'ps'].includes(spec.role)) continue;
-      if (key === 'NODE_CHANNEL_FD' && value === '3' && ['daemon', 'plugin'].includes(spec.role)) continue;
-      if (key === 'NODE_CHANNEL_SERIALIZATION_MODE' && value === (spec.role === 'plugin' ? 'advanced' : 'json') && ['daemon', 'plugin'].includes(spec.role)) continue;
-      if (env[key] !== value) throw new Error(`Unrecognized role environment overlay: ${key}`);
+    const command = argv.slice(2 + nodeArgs.length) as string[];
+    const values = protocol.read(`/proc/${p.pid}/environ`, 65536).split('\0').filter(Boolean);
+    if (spec.orbi) {
+      const expected = [`PATH=${env.PATH}`, `HOME=${env.HOME}`];
+      if (command[0] !== '--version') expected.push(`ORBI_CONFIG=${spec.orbi.configPath}`);
+      if (spec.role !== 'fixture' || await readlink(`/proc/${p.pid}/cwd`) !== spec.orbi.deployHome ||
+        JSON.stringify(values.sort()) !== JSON.stringify(expected.sort())) throw new Error('Orbi fixture directory/environment mismatch');
+    } else {
+      const discovery = spec.role === 'fixture' && spec.entry.endsWith('/systemctl') && discoveryRead('systemctl', command);
+      const locale = discovery ? { LANG: 'C', LC_ALL: 'C', SYSTEMD_COLORS: '0' } : {};
+      const expected: NodeJS.ProcessEnv = { ...env, ...locale };
+      for (const key of [...invariants, ...Object.keys(locale)]) if (expected[key] !== undefined && !values.includes(`${key}=${expected[key]}`)) throw new Error(`Immutable host invariant mismatch: ${key}`);
+      for (const field of values) {
+        const split = field.indexOf('='), key = field.slice(0, split), value = field.slice(split + 1);
+        if (key === 'ESBUILD_BINARY_PATH' && value === config.esbuild) continue;
+        if (key === 'LC_ALL' && value === 'C' && spec.role === 'ps') continue;
+        if (key === 'ELECTRON_RUN_AS_NODE' && value === '1' && ['terminal-launcher', 'terminal-worker', 'ps'].includes(spec.role)) continue;
+        if (key === 'NODE_CHANNEL_FD' && value === '3' && ['daemon', 'plugin'].includes(spec.role)) continue;
+        if (key === 'NODE_CHANNEL_SERIALIZATION_MODE' && value === (spec.role === 'plugin' ? 'advanced' : 'json') && ['daemon', 'plugin'].includes(spec.role)) continue;
+        if (expected[key] !== value) throw new Error(`Unrecognized role environment overlay: ${key}`);
+      }
     }
     // Source-supported overlays (LC_ALL=C, Node IPC, ELECTRON_RUN_AS_NODE) are
     // deliberately not compared as an identical environment. Restored esbuild is
     // not necessarily visible in exec-time /proc/environ.
     if (!same(p, (await identity(p.pid))!)) throw new Error('Registration identity changed during validation');
-    return argv.slice(2 + nodeArgs.length) as string[];
+    return command;
   }
   async function verify(group?: Identity[]) {
     for (const captured of ledger.filter(c => !group || group.some(p => same(p, c.identity)))) {
@@ -478,7 +506,6 @@ export async function pinnedProcessSpecs(home: string, bin: string, cli: string,
     { role: 'terminal-worker', entry: worker, digest: hash(await readFile(bundle)), args: 'worker' },
     { ...await spec('ps', ps, 'ps'), native: { target: nativePs, digest: hash(await readFile(nativePs)) } },
     { ...await spec('esbuild', esbuild, ['--service=0.25.12', '--ping']), native: { target: nativeEsbuild, digest: hash(await readFile(nativeEsbuild)) } }];
-  for (const name of ['gh', 'systemctl', 'journalctl']) specs.push(await spec('fixture', join(bin, name), 'fixture'));
   return { specs, runtime, esbuild };
 }
 export type Host = Awaited<ReturnType<typeof makeHost>>;
@@ -492,7 +519,18 @@ export async function installStandin(root: string, bin: string, lane: FixtureLan
     await mkdir(join(root, 'fixtures'), { recursive: true, mode: 0o700 });
     await writeFile(join(root, 'fixtures', 'tool.mjs'), await readFile(new URL('./fixtures/tool.mjs', import.meta.url)));
   }
-  for (const name of ['gh', 'systemctl', 'journalctl']) { const path = join(bin, name); await writeFile(path, `#!${process.execPath}\n${standin}`); await chmod(path, 0o700); }
+  const specs: ProcessSpec[] = [];
+  for (const name of ['gh', 'systemctl', 'journalctl']) {
+    const entry = join(bin, name);
+    await writeFile(entry, `#!${process.execPath}\n${standin}`, { mode: 0o700, flag: 'wx' });
+    const spec: ProcessSpec = { role: 'fixture', entry, digest: hash(await readFile(entry)), args: 'fixture' };
+    specs.push(spec);
+    if (name === 'gh') {
+      const { boardSearches } = await import(new URL('./fixtures/tool.mjs', import.meta.url).href);
+      for (const { args } of boardSearches) specs.push({ ...spec, args });
+    }
+  }
+  return specs;
 }
 export async function makeHost(root: string, alias: string, profile: 'release' | 'installed', candidate: string, cli: string, mode: 'available' | 'unconfigured', retained: unknown[] = [], options: HostOptions = {}) {
   const fixtureLane = options.fixture ?? 'standard';
@@ -501,8 +539,9 @@ export async function makeHost(root: string, alias: string, profile: 'release' |
   const home = join(root, alias); await mkdir(home);
   const bin = join(root, `${alias}-bin`); await mkdir(bin);
   await symlink(process.execPath, join(bin, 'node'));
-  const { data, registry, calls, state, setState } = await prepareTelemetry(root, alias, profile);
-  await installStandin(root, bin, fixtureLane);
+  const directory = join(root, `${alias}-registration`);
+  const { data, registry, calls, state, setState, orbi } = await prepareTelemetry(root, alias, profile, directory);
+  const standins = await installStandin(root, bin, fixtureLane);
   const port = await reservePort();
   const host = `tcp://127.0.0.1:${port.port}`;
   const env: NodeJS.ProcessEnv = { ...environment(root, bin, home), PASEO_LISTEN: `127.0.0.1:${port.port}`, PASEO_WEB_UI_ENABLED: 'true', PASEO_RELAY_ENABLED: 'false',
@@ -529,8 +568,8 @@ export async function makeHost(root: string, alias: string, profile: 'release' |
     isolation(root, home, host, true, true);
     for (const path of [env.XDG_CONFIG_HOME, env.XDG_DATA_HOME, env.XDG_CACHE_HOME]) await mkdir(path!, { recursive: true });
     await writeFile(join(home, 'config.json'), JSON.stringify({ version: 1, daemon: { listen: env.PASEO_LISTEN, relay: { enabled: false }, mcp: { enabled: false, injectIntoAgents: false }, browserTools: { enabled: false }, usage: { enabled: false }, enableTerminalAgentHooks: false }, agents: { resumeOnStartup: false, metadataGeneration: { providers: [] } }, features: { webUi: { enabled: true }, dictation: { enabled: false }, voiceMode: { enabled: false } }, pluginsEnabled: true }));
-    const directory = join(root, `${alias}-registration`);
     const pinned = await pinnedProcessSpecs(home, bin, cli, directory);
+    pinned.specs.push(...standins, orbi);
     const registration = await createRegistration({ root, home, directory, env, ...pinned, fixture: fixtureLane, startupDeadline: performance.now() + Math.max(0, startup.deadline - Date.now()) });
     handle.registration = registration; handle.daemonEnv = registration.env;
     await port.release();

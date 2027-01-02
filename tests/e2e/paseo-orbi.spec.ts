@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { test, expect, navigate, select, state, configure, refresh, inspect, assertReadOnly, assertState, cli } from './fixtures/browser';
 import { views, scenarioViews, smokeTitle } from './evidence.mjs';
+import { discoveryRead } from './harness';
 
 for (const view of views) {
   test(smokeTitle(view), async ({ page, lease }) => {
@@ -56,9 +57,12 @@ test('invalid, missing and mismatched configuration refuse telemetry', async ({ 
   for (const mode of ['invalid', 'unconfigured', 'mismatched-repo']) {
     const before = (await readFile(host.calls, 'utf8')).length;
     await configure(host, mode); await page.goto(host.url); await navigate(page, 'home');
-    // Removing a configured file is invalid; an unset startup variable is tested separately.
-    await assertState(page, 'catalog', mode === 'unconfigured' ? 'invalid' : mode);
-    expect((await readFile(host.calls, 'utf8')).length).toBe(before);
+    await assertState(page, 'catalog', mode);
+    // The board must discover the service and its TOML before reporting the
+    // problem. No deployment, repository, status or journal reads may follow.
+    const reads = (await readFile(host.calls, 'utf8')).slice(before).trim().split('\n').filter(Boolean).map(line => JSON.parse(line));
+    expect(reads.some(call => call.name === 'systemctl' && call.args[1] === 'show')).toBe(true);
+    expect(reads.filter(call => !call.allowed || !discoveryRead(call.name, call.args))).toEqual([]);
   }
   await configure(host, 'available'); await page.goto(host.url); await navigate(page, 'home');
   await assertState(page, 'home', 'available');
