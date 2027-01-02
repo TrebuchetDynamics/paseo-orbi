@@ -146,18 +146,16 @@ function environmentFile(bytes: Buffer) {
 }
 
 // Shared bounded child execution for every fixed operation: no shell, stdin
-// ignored, at most four concurrent children, 10 seconds (20 for Orbi) and
+// ignored, at most four concurrent children per tool, 10 seconds (20 for Orbi) and
 // 1 MiB combined stdout/stderr. Timeout and disposal kill each child's own
 // process group (helpers can inherit the output pipes), then reap the child.
 type Waiter = { start(): void; dispose(): void };
+type ChildPool = { active: number; manual: Waiter[]; background: Waiter[] };
 class ChildOperations {
-  private readonly manual: Waiter[] = [];
-  private readonly background: Waiter[] = [];
-  private active = 0;
+  private readonly pools = new Map<string, ChildPool>();
   private disposed = false;
 
-  private wait(timeoutMs: number, priority = false) {
-    const queue = priority ? this.manual : this.background;
+  private wait(queue: Waiter[], timeoutMs: number) {
     return new Promise<void>((resolve, reject) => {
       const waiter = {
         start() { clearTimeout(timer); resolve(); },
@@ -179,14 +177,21 @@ class ChildOperations {
       : githubWrite || options.github ? { ...process.env, GH_HOST: 'github.com' } : options.orbi ? { PATH: process.env.PATH, HOME: process.env.HOME, ORBI_CONFIG: options.orbi.configPath }
       : options.fixedLocale ? { ...process.env, LC_ALL: 'C', LANG: 'C', SYSTEMD_COLORS: '0' } : process.env;
     if (this.disposed) throw new ReadError('disposed');
-    if (this.active >= 4) {
+    // Orbi binaries have distinct paths but share one tool budget.
+    const tool = options.orbi ? 'orbi' : command;
+    let pool = this.pools.get(tool);
+    if (!pool) {
+      pool = { active: 0, manual: [], background: [] };
+      this.pools.set(tool, pool);
+    }
+    if (pool.active >= 4) {
       const queuedAt = Date.now();
-      await this.wait(timeoutMs, options.priority);
+      await this.wait(options.priority ? pool.manual : pool.background, timeoutMs);
       // Inventory and GitHub pass a remaining budget, not a fresh child timeout.
       const elapsed = Math.max(0, Date.now() - queuedAt);
       if (elapsed >= Math.min(timeoutMs, 15000)) timeoutMs = 0;
       else if (options.deadline) timeoutMs -= elapsed;
-    } else this.active++;
+    } else pool.active++;
     return new Promise<string>((resolveResult, reject) => {
       if (this.disposed) throw new ReadError('disposed');
       if (timeoutMs <= 0) throw new ReadError('process_limit');
@@ -248,14 +253,16 @@ class ChildOperations {
       child.stdout!.on('data', collect(true)); child.stderr!.on('data', collect(false));
     }).finally(() => {
       // Transfer the reserved slot before a new arrival can take it.
-      const next = this.manual.shift() ?? this.background.shift();
+      const next = pool.manual.shift() ?? pool.background.shift();
       if (next) next.start();
-      else this.active--;
+      else pool.active--;
     });
   }
   async dispose() {
     this.disposed = true;
-    for (const waiter of [...this.manual.splice(0), ...this.background.splice(0)]) waiter.dispose();
+    for (const pool of this.pools.values()) {
+      for (const waiter of [...pool.manual.splice(0), ...pool.background.splice(0)]) waiter.dispose();
+    }
     await Promise.all([...this.children.values()].map(stop => stop()));
   }
 }
@@ -544,7 +551,7 @@ export class ReadPorts {
   // Dedicated host-scoped inventory port: two fixed systemctl argv forms only.
   // It never resolves a deployment/config entry, so a name match can never
   // become a repository read capability. The caller passes the remaining
-  // overall deadline; the shared child ceiling, byte cap and disposal apply.
+  // overall deadline; the systemctl child ceiling, byte cap and disposal apply.
   async hostInventory(operation: 'runtime' | 'installed', timeoutMs = 10000, priority = false): Promise<string> {
     this.assertActive();
     if (operation !== 'runtime' && operation !== 'installed') throw new ReadError('unsafe_path');

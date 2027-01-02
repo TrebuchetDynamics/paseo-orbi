@@ -14,7 +14,7 @@ Commands below use `R` for the discovered `OWNER/REPO`, `N` for an issue number,
 
 | Control (RPC and action) | Screen | Command or data source | When offered |
 |---|---|---|---|
-| `deployments.list` Discover | All tabs | `systemctl --user show` → TOML, labels and `orbi --version` | Startup, refresh or discovery due; only valid single-repo entries authorize actions |
+| `deployments.list` Discover | All tabs | `systemctl --user show` → TOML, labels and `orbi --version` (up to four homes at once) | Startup, refresh or discovery due. Separate four-slot pools for `systemctl`, `journalctl`, `gh`, `git` and Orbi. Reuse successful display versions per `deploy_home` for 10 minutes even on Refresh; keep the last success on failure and clear on update. Only valid single-repo entries authorize actions |
 | `home.overview` Overview | Home | GitHub issue search, service inventory and `orbi status --json` | Host overview, across discovered repositories |
 | `attention.list` Needs attention | RPC only | GitHub open issues and reports | Selected deployment |
 | `github.account` Account and budgets | Services | `gh api user` and `gh api rate_limit` | Even without deployments; refresh after signing in |

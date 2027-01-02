@@ -23,18 +23,23 @@ Open **Orbi** on the intended host. There is no separate plugin configuration. T
 3. Check `repo_dir` and `deploy_home` (relative paths resolve from the TOML directory), one `source_repos` value such as `["Example/project"]`, a matching `unit_name` if set, and `max_concurrency` from 1 to 5. The public `src/orbi/labels.toml` must be readable beside the configuration. Retention defaults to 72 hours and `keep_failed_worktrees = true`. The host's signed-in `gh` user is the only trusted publisher; without a login no publisher is trusted.
 4. Select the repository in Issues, or tap a service in Services. Discovery runs at startup, on manual Services refresh, and on reads at most once per minute otherwise. Adding or removing a deployment needs no plugin reload.
 
+Discovery checks `orbi --version` for up to four deployment homes at a time. It reuses each successful display label for 10 minutes, even on manual **Refresh**. If a later check fails, the last known label stays visible and discovery retries next time. An update clears saved versions, including results still in flight.
+
 ### Failure and repair
 
 - **No Orbi deployments found on &lt;host&gt;.** Check that the intended user has Orbi units. A checkout alone is not discovered.
 - **Not set up: no Orbi config found**: restore readable TOML or correct the unit properties, then **Refresh**. These groups and groups with only masked or missing units do not count as needing attention.
 - `multiple_repositories`: use one source per deployment. `config_mismatch`: check family name, fields and labels. `duplicate_deployment`: give each family a distinct deployment ID and repository. Rejected entries are not selectable. The catalog limit is 32.
 - `adapter_unknown`: check the local executable and `--version` output. Other reads remain available.
+- `systemd: process_limit` ("The host is busy. Retrying shortly."): wait for host reads to finish, then **Refresh**.
 
 ### Read-only Orbi commands
 
 Besides discovery’s `--version`, the monitoring runner accepts only `orbi status --json [--issue N]`, `orbi explain N --json` and `orbi config --json`. The board reads status and reuses deployment settings for five minutes. Settings are informational and never grant permissions. Issue detail requests `explain` v3 on selection or Refresh, never on a timer. If `unsupported_version` appears, use a deployment binary that emits v3 and Refresh. The [document rules](../ORBI-API.md) specify versions and refresh budgets. A bare tick, `doctor`, `suggest` and all other forms are forbidden.
 
-Trust and protect the deployment executable and its parent directories. Use `<deploy_home>/.orbi/bin/orbi` with a target inside the deployment home. The child runs in `deployHome` without a shell, with only inherited `PATH` and `HOME` plus `ORBI_CONFIG` set to the authorized `configPath`. It shares the two-child pool, with one request in flight per deployment and exact command, a 20-second timeout and a 1 MiB combined output cap.
+Trust and protect the deployment executable and its parent directories. Use `<deploy_home>/.orbi/bin/orbi` with a target inside the deployment home. The child runs in `deployHome` without a shell, with only inherited `PATH` and `HOME` plus `ORBI_CONFIG` set to the authorized `configPath`. Monitoring allows one request in flight per deployment and exact command, with a 20-second timeout and a 1 MiB combined output cap.
+
+`systemctl`, `journalctl`, `gh`, `git` and Orbi each have four child slots. All deployment binaries share the Orbi slots, so slow status reads cannot occupy `systemctl` slots. Each queue serves manual reads first, then background reads, in arrival order within each group. A read can wait up to 15 seconds or its shorter timeout. Queue time counts against inventory and GitHub request deadlines.
 
 For `process_failed`, check the executable, permissions and configuration. For `process_timeout` or `read_limit`, check command duration or output size. For `invalid_response` or `unsupported_version`, check the document format and reader support. For `rate_limited`, wait 60 seconds or use manual Refresh to clear that deployment's pause. Only the affected feature loses current data; readers retain timestamped stale evidence. Host systemd inventory remains independent. Only documented projections may reach clients, never raw documents, stderr, paths or PIDs. Path-valued settings show set/unset.
 
@@ -179,7 +184,7 @@ systemctl --user list-units --all --type=service,timer --plain --no-legend --no-
 systemctl --user list-unit-files --type=service,timer --no-legend --no-pager --full 'orbi*.service' 'orbi*.timer'
 ```
 
-The literal globs are single argv elements; shell is off, stdin ignored, and `LC_ALL`/`LANG` are `C` with `SYSTEMD_COLORS=0`. Both reads share the existing two-child cap, 1 MiB combined stdout/stderr ceiling, per-child timeout and process-group kill/reap, plus one overall 10-second deadline: a child that reaches the byte or time limit is stopped and the second read is not launched after the deadline. Discovery then reads the two unit properties described in [Setup](#setup). No other user or system manager is queried.
+The literal globs are single argv elements; shell is off, stdin ignored, and `LC_ALL`/`LANG` are `C` with `SYSTEMD_COLORS=0`. Both reads use the four-slot `systemctl` pool. Each child has a 1 MiB combined stdout/stderr ceiling, a timeout and process-group kill/reap. Both reads share one overall 10-second deadline: a child that reaches the byte or time limit is stopped and the second read is not launched after the deadline. Discovery then reads the two unit properties described in [Setup](#setup). No other user or system manager is queried.
 
 Rows are parsed from validated `ID LOAD ACTIVE SUB` (loaded runtime state) and unit-file `ID state` (installed names) only; descriptions, vendor presets, paths, environment and stderr are never stored or transported. Service and timer sightings are deduplicated by ID while keeping per-source availability, and runtime and installed facts stay separately nullable: a timer schedule is never reported as runner execution, and an installed name is not a running service. Units are grouped by sanitized unit-family prefix with kind `runner-family`, `auxiliary` (the known `orbi-exporter`) or `other` (other safe orbi-prefixed names). Default/named templates and their observed slots stay in one group; unpaired service/timer records are retained; no slot, occupancy or authentication claim is synthesized.
 
