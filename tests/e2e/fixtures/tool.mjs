@@ -2,7 +2,16 @@
 import { readFileSync, appendFileSync } from 'node:fs';
 import { basename } from 'node:path';
 
-export function operation(name, args, { scenario, alias, records, guidance, configPath }) {
+// Also pinned as three exact argv arrays by the pre-entry collector. All other
+// fixture commands stay within its normal 16-argument limit.
+export const boardSearches = [
+  ['open label:"ai-blocked","ai-needs-detail","ai-awaiting-merge"', 100, 43],
+  ['closed label:"ai-merged"', 10, 41], ['open label:"ai-ready"', 100, 44],
+].map(([scope, limit, number]) => ({ number, args: ['api', '--hostname', 'github.com', '--method', 'GET', '--include',
+  '-H', 'Accept: application/vnd.github+json', '-H', 'X-GitHub-Api-Version: 2022-11-28', 'search/issues',
+  '-f', `q=is:issue is:${scope} repo:Example/project`, '-f', `per_page=${limit}`, '-f', 'sort=updated', '-f', 'order=desc'] }));
+
+export function operation(name, args, { scenario, alias, records, guidance, configPath, status }) {
 const properties = '--property=Id,LoadState,ActiveState,SubState,UnitFileState,Result,ExecMainCode,ExecMainStatus,NRestarts,LastTriggerUSec,NextElapseUSecRealtime,NextElapseUSecMonotonic';
 const exact = expected => JSON.stringify(args) === JSON.stringify(expected);
 let allowed = false, body = '', code = 0;
@@ -10,16 +19,26 @@ const response = (data, status = 200) => `HTTP/2.0 ${status} Status\r\nContent-T
 const stamp = '2026-11-14T23:00:00Z';
 const issue = n => ({ number: n, title: `${alias} synthetic issue ${n}`, state: n === 41 ? 'closed' : 'open', updated_at: stamp,
   labels: [{ name: n === 41 ? 'ai-merged' : n === 42 ? 'ai-in-progress' : n === 43 ? 'ai-blocked' : 'ai-ready' }] });
-// The board's three fixed overview searches for the synthetic deployment.
-const search = [
-  ['open label:"ai-blocked","ai-needs-detail","ai-awaiting-merge"', 100, 43],
-  ['closed label:"ai-merged"', 10, 41], ['open label:"ai-ready"', 100, 44],
-].find(([scope, limit]) => exact(['api', '--hostname', 'github.com', '--method', 'GET', '--include',
-  '-H', 'Accept: application/vnd.github+json', '-H', 'X-GitHub-Api-Version: 2022-11-28', 'search/issues',
-  '-f', `q=is:issue is:${scope} repo:Example/project`, '-f', `per_page=${limit}`, '-f', 'sort=updated', '-f', 'order=desc']));
-if (name === 'gh' && search) {
+const search = boardSearches.find(row => exact(row.args));
+if (name === 'orbi' && exact(['--version'])) {
+  allowed = true; body = 'orbi 0.7.41\n';
+} else if (name === 'orbi' && exact(['status', '--json'])) {
   allowed = true;
-  const number = search[2];
+  if (['unavailable', 'stale'].includes(scenario)) code = 1;
+  else body = JSON.stringify(status);
+} else if (name === 'orbi' && exact(['config', '--json'])) {
+  allowed = true;
+  if (['unavailable', 'stale'].includes(scenario)) code = 1;
+  else body = JSON.stringify({ version: 1, repositories: [{ repo: 'Example/project', keys: {}, policy: { state: 'absent' } }] });
+} else if (name === 'orbi' && ['42', '142'].some(n => exact(['explain', n, '--json']))) {
+  allowed = true;
+  if (['unavailable', 'stale', 'empty'].includes(scenario)) code = 1;
+  else body = JSON.stringify({ version: 3, repo: 'Example/project', issue: issue(Number(args[1])), attempts: [],
+    claim: { claimable: false, reasons: args[1] === '42' ? [{ code: 'in_delivery', label: 'ai-in-progress' }] : [{ code: 'waiting_for_idle_runner', slot: 1 }] },
+    resume: null });
+} else if (name === 'gh' && search) {
+  allowed = true;
+  const { number } = search;
   const items = scenario === 'empty' ? [] : [{ ...issue(number), repository_url: 'https://api.github.com/repos/Example/project',
     ...(number === 41 && { closed_at: stamp }) }];
   body = ['unavailable', 'stale'].includes(scenario) ? response({}, 401)
@@ -71,7 +90,7 @@ return { allowed, body, code };
 
 const name = basename(process.argv[1] ?? "");
 // The host-first stand-in delegates operations without running this entry twice.
-if (!process.env.ORBI_E2E_DELEGATED && ["gh", "systemctl", "journalctl"].includes(name)) {
+if (!process.env.ORBI_E2E_DELEGATED && ["gh", "systemctl", "journalctl", "orbi"].includes(name)) {
 // Ownership was acknowledged by the CJS preload before this ESM entry.
 // Calls below are telemetry only, never a signaling capability.
 const args = process.argv.slice(2);

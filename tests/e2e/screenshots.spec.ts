@@ -1,20 +1,15 @@
 import { test, theme, navigate, select, state, configure, refresh, inspect, capture, assertState } from './fixtures/browser';
 import { matrix } from './evidence.mjs';
-import { start } from './harness';
 
 for (const c of matrix) test(`screenshot ${c.id}`, async ({ page, browser, lease }) => {
+  const host = lease.hosts[0];
   if (c.scenario === 'unconfigured') {
-    // Use a fresh pair with no readable deployment TOML.
-    const isolated = await start({ ...process.env, PASEO_E2E_OUTPUT: `${lease.input.output}/unconfigured` }, 'unconfigured');
-    try {
-      lease.hosts.push(...isolated.hosts);
-      await theme(page, isolated.hosts[0].url, c.theme); await navigate(page, 'home');
-      await page.setViewportSize(c.viewport);
-      await capture(page, lease, browser.version(), c);
-    } finally { lease.hosts.splice(2); await isolated.cleanup(); }
+    // Global setup owns this case's dedicated pair with no readable TOML.
+    await theme(page, host.url, c.theme); await navigate(page, 'home');
+    await page.setViewportSize(c.viewport);
+    await capture(page, lease, browser.version(), c);
     return;
   }
-  const host = lease.hosts[0];
   await state(host, c.scenario === 'stale' ? 'available' : c.scenario);
   await configure(host, c.scenario === 'mismatched-repo' ? c.scenario : 'available');
   await theme(page, host.url, c.theme);

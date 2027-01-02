@@ -3,7 +3,11 @@ import { discover } from './helpers/discovery';
 import { afterEach, expect, it, vi } from 'vitest';
 import { mkdtemp, writeFile, rm, readFile, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
+import { ConfigRepository } from '../server/config';
+import { readBoard } from '../server/board';
+import { OverviewReader } from '../server/overview';
+import { createGithubAccount } from '../server/github-account';
 import { GitHubReader } from '../server/github';
 import { RunsReader } from '../server/runs';
 import { BlockersReader } from '../server/blockers';
@@ -12,10 +16,11 @@ import { readFleet } from '../server/fleet';
 import { deflateSync } from 'node:zlib';
 import { approveLaunch, approveNativeLaunch, approveHostFirstLaunch, isolation, environment, stopOwned, boundedWait, sanitize, checkFreshPath, requireListenerOwnership, start, prepareTelemetry, type Identity, installWhenRpcReady, exposePs, cleanupInstallations, finishFailedStart, type InstallationHost } from './e2e/harness';
 import { verifyFixtureRefusal } from './e2e/host-first/proof';
+import { requestBrowserLease, serveBrowserBatches } from './e2e/browser-batches';
 const evidenceUrl = new URL('./e2e/evidence.mjs', import.meta.url);
 const toolUrl = new URL('./e2e/fixtures/tool.mjs', import.meta.url);
-const { default: EvidenceReporter, matrix, requiredTests, validate, sha256, provenance, pngSize } = await import(evidenceUrl.href);
-const { operation } = await import(toolUrl.href);
+const { default: EvidenceReporter, matrix, requiredTests, browserBatches, validate, sha256, provenance, pngSize } = await import(evidenceUrl.href);
+const { operation, boardSearches } = await import(toolUrl.href);
 const { operation: hostFirstOperation, listArgs: hostFirstListArgs } = await import(new URL('./e2e/host-first/fixture.mjs', import.meta.url).href);
 const { hostFirstScreenshots, hostFirstTitles } = await import(new URL('./e2e/host-first/contract.mjs', import.meta.url).href);
 const approved = { PASEO_E2E_ENABLE_TRUSTED_PLUGINS: '1', PASEO_E2E_APPROVAL_URL: 'https://github.com/TrebuchetDynamics/paseo-orbi/issues/12#issuecomment-123', PASEO_E2E_CANDIDATE_REPO: '/candidate', PASEO_E2E_CANDIDATE_SHA: 'a'.repeat(40), PASEO_E2E_OUTPUT: '/owned/.artifacts/paseo-qualification/84360d31' };
@@ -149,6 +154,13 @@ it('strict stand-ins allow only actual ReadPorts GET/show/journal argv and never
   expect(operation('gh', gh, data)).toMatchObject({ allowed: true, code: 0 });
   for (const args of [['auth', 'token'], gh.map(s => s === 'GET' ? 'POST' : s), [...gh, '--jq', '.'], [...gh.slice(0, -1), 'repos/Private/repo/issues'], [...gh.slice(0, -1), 'repos/Example/project/issues?state=open&sort=updated&direction=desc&per_page=100&page=11']]) expect(operation('gh', args, data).allowed).toBe(false);
   for (const command of ['git', 'orbi', 'bash', 'npm']) expect(operation(command, [], data).allowed).toBe(false);
+  for (const { args } of boardSearches) {
+    expect(operation('gh', args, data).allowed).toBe(true);
+    for (const modified of [args.with(4, 'POST'), args.with(12, 'q=is:issue repo:Other/project'), args.with(14, 'per_page=1'), [...args, '--verbose']])
+      expect(operation('gh', modified, data).allowed).toBe(false);
+  }
+  for (const args of [['status --json'], ['config', '--json', '--config', '/other'], ['explain', '999', '--json'], ['notify', 'test']])
+    expect(operation('orbi', args, data).allowed).toBe(false);
   expect(operation('systemctl', ['--user', 'stop', 'orbi-demo@1.service'], data).allowed).toBe(false);
   expect(operation('journalctl', ['--user', '-u', '*'], data).allowed).toBe(false);
   expect(operation('gh', gh, { ...data, scenario: 'unavailable' })).toMatchObject({ allowed: true, code: 1 });
@@ -170,6 +182,15 @@ async function complete(kind = 'browser') {
     artifactUrl: 'https://github.com/TrebuchetDynamics/paseo-orbi/actions/runs/123/artifacts/456', expiresAt: '2026-12-15T00:00:00Z', cleanup: { status: 'pass' }, daemonVersion: '0.15.4', appVersion: '0.15.4', playwrightVersion: '1.65.1', nodeVersion: 'v22.19.0', executionStatus: 'passed',
     tests: requiredTests.map((t: any) => ({ ...t, id: `${t.browser}:${t.title}`, status: 'pass' })), screenshots: [] };
   let cases = matrix;
+  if (kind === 'browser') {
+    manifest.cleanup.batches = [];
+    for (const { id } of browserBatches) {
+      await mkdir(join(root, id));
+      manifest.cleanup.batches.push({ id, status: 'pass' });
+      await writeFile(join(root, id, 'cleanup.json'), JSON.stringify({ status: 'pass', errors: [], batch: { id, pluginSha: manifest.pluginSha, runId: manifest.runId },
+        removals: ['host-a', 'host-b'].map(host => ({ host, state: 'confirmed', operation: 'removed' })) }));
+    }
+  }
   if (kind === 'native') {
     manifest.targets = ['desktop', 'ios', 'android'].map((platform, i) => ({ id: platform, platform, targetClass: i === 0 ? 'physical' : i === 1 ? 'simulator' : 'emulator', osVersion: 'named-test-version', paseoVersion: '0.15.4', status: 'pass' }));
     cases = manifest.targets.flatMap((t: any) => ['home', 'issues', 'services', 'issue-detail'].flatMap(view => ['light', 'dark'].map(theme => ({ id: `${t.id}-${view}-available-${theme}`, view, theme, scenario: 'available', targetId: t.id }))));
@@ -183,12 +204,86 @@ async function complete(kind = 'browser') {
   }
   return { root, manifest };
 }
+it('keeps all browser cases, isolates missing TOML and retires one host pair before issuing the next', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'orbi-batches-')); roots.push(root);
+  const directory = join(root, 'batches'), path = join(directory, 'lease.json');
+  const opened: string[] = [], closed: string[] = [];
+  const stop = await serveBrowserBatches(directory, async ({ id, mode }) => {
+    expect(opened).toEqual(closed);
+    opened.push(id);
+    return { lease: { id, mode }, close: async () => { closed.push(id); } };
+  });
+  let receipts;
+  try {
+    await expect(requestBrowserLease(path, 'chromium', 'not in the matrix')).rejects.toThrow(/Unknown/);
+    const cases = [];
+    for (const { id, browser, mode, titles } of browserBatches) {
+      expect(titles.length).toBeLessThanOrEqual(6);
+      for (const title of titles) {
+        expect(await requestBrowserLease(path, browser, title)).toEqual({ id, mode });
+        expect(mode === 'unconfigured').toBe(title.includes('catalog-unconfigured'));
+        cases.push({ browser, title });
+      }
+    }
+    expect(cases).toEqual(requiredTests);
+    expect(opened).toHaveLength(12);
+    expect(closed).toHaveLength(11);
+  } finally { receipts = await stop(); }
+  expect(closed).toEqual(opened);
+  expect(receipts).toEqual(closed.map(id => ({ id, status: 'pass' })));
+});
+
+it('a failed browser cleanup prevents the next start and cannot be retried into a pass', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'orbi-batch-failure-')); roots.push(root);
+  const directory = join(root, 'batches'), path = join(directory, 'lease.json');
+  const close = vi.fn(async () => { throw new Error('removal unresolved'); });
+  const open = vi.fn(async () => ({ lease: { ready: true }, close }));
+  const stop = await serveBrowserBatches(directory, open);
+  const request = (n: number) => requestBrowserLease(path, browserBatches[n].browser, browserBatches[n].titles[0]);
+  try {
+    await expect(request(0)).resolves.toEqual({ ready: true });
+    await expect(request(1)).rejects.toThrow(/batch failed/);
+  } finally { await expect(stop()).rejects.toThrow(/removal unresolved/); }
+  expect(open).toHaveBeenCalledOnce(); expect(close).toHaveBeenCalledOnce();
+});
+
+it('a worker exiting mid-start still leaves cleanup with global setup', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'orbi-batch-exit-')); roots.push(root);
+  const directory = join(root, 'batches');
+  let finish!: () => void;
+  const started = new Promise<void>(resolve => { finish = resolve; });
+  const close = vi.fn(async () => {});
+  const open = vi.fn(async () => { await started; return { lease: {}, close }; });
+  const stop = await serveBrowserBatches(directory, open);
+  try {
+    await writeFile(join(directory, browserBatches[0].id + '.request'), '');
+    await boundedWait(async () => open.mock.calls.length === 1, 2000);
+  } finally {
+    const stopped = stop();
+    finish(); await stopped;
+  }
+  expect(close).toHaveBeenCalledOnce();
+});
+
+it('a passing browser summary cannot hide a missing or failed pair removal', async () => {
+  const { root, manifest } = await complete();
+  const path = join(root, browserBatches[0].id, 'cleanup.json');
+  const receipt = JSON.parse(await readFile(path, 'utf8'));
+  await writeFile(path, JSON.stringify({ ...receipt, batch: { ...receipt.batch, pluginSha: 'b'.repeat(40) } }));
+  expect((await validate(root, manifest)).errors.join()).toMatch(/incomplete removal/);
+  await writeFile(path, JSON.stringify({ ...receipt, removals: [] }));
+  expect((await validate(root, manifest)).errors.join()).toMatch(/incomplete removal/);
+  await rm(path);
+  expect((await validate(root, manifest)).errors.join()).toMatch(/missing or unsafe cleanup/);
+});
+
 it('evidence manifest requires exactly the 34 browser matrix cases and all functional tests', async () => {
   const { root, manifest } = await complete();
   expect(new Set(matrix.map((c: any) => c.view))).toEqual(new Set(['home', 'issues', 'services', 'issue-detail', 'catalog']));
   expect(matrix).toHaveLength(34); expect(new Set(matrix.map((c: any) => c.id)).size).toBe(34);
   expect(await validate(root, manifest)).toEqual({ status: 'pass', errors: [] });
   for (const mutate of [
+    (m: any) => m.cleanup.batches.pop(), (m: any) => { m.cleanup.batches[0].status = 'fail'; },
     (m: any) => m.screenshots.pop(), (m: any) => m.screenshots.push(m.screenshots[0]), (m: any) => m.tests.pop(),
     (m: any) => { m.tests[0].status = 'skip'; }, (m: any) => { m.tests[0].status = 'fail'; },
     (m: any) => { m.screenshots[0].sha256 = '0'.repeat(64); }, (m: any) => { m.screenshots[0].pixelWidth++; },
@@ -249,7 +344,7 @@ it('reporter retains its owned output after teardown deletes the lease', async (
 it('generated browser telemetry reaches all real adapters with successful/empty/partial/unavailable data and real pagination', async () => {
   const root = await mkdtemp(join(tmpdir(), 'orbi-adapters-unit-')); roots.push(root);
   for (const profile of ['release', 'installed'] as const) {
-    const f = await prepareTelemetry(root, 'host-a', profile);
+    const f = await prepareTelemetry(root, 'host-a', profile, null);
     const repository = await discover(f.data.entry);
     const ports = new ReadPorts(repository);
     let now = Date.now();
@@ -314,7 +409,7 @@ import { createHash } from 'node:crypto';
 import fsPromises, { mkdir, chmod, readdir } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import { createRegistration, type ProcessSpec, identity, ownedProcesses, managementArgs, psArguments, registrationRuntime, release, lease, makeHost, type Host } from './e2e/harness';
+import { createRegistration, discoveryRead, installStandin, type ProcessSpec, identity, ownedProcesses, managementArgs, psArguments, registrationRuntime, release, lease, makeHost, type Host } from './e2e/harness';
 const execFileAsync = promisify(execFileCallback);
 const fixtures = fileURLToPath(new URL('./e2e/fixtures/', import.meta.url));
 const digest = (bytes: Buffer | string) => createHash('sha256').update(bytes).digest('hex');
@@ -643,6 +738,104 @@ it('worker JSON, nonempty terminal lists and legacy marker-only fixture records 
   await expect(ownedProcesses([host], f.root)).rejects.toThrow('Malformed/oversized upstream worker discovery record (contents withheld)');
   await f.registration.close();
 });
+
+type FixtureRead = { entry: string; args: string[]; fixedLocale?: boolean; orbi?: { deployHome: string; configPath?: string } };
+
+// Record exactly what the current adapters ask for. No external process is
+// reachable through this seam. The disposable worker below replays only these
+// synthetic reads through the actual preload and host collector.
+async function boardReads(bin: string, state: string) {
+  const fixture = JSON.parse(await readFile(state, 'utf8'));
+  const lifetime = new AbortController(), config = new ConfigRepository(lifetime.signal);
+  createGithubAccount(Promise.resolve(config.ports), lifetime.signal);
+  const github = new GitHubReader(config, config.ports);
+  const reads: FixtureRead[] = [];
+  const run = vi.spyOn(config.ports['operations'], 'run').mockImplementation(async (command, args, _timeout, options) => {
+    const entry = options?.orbi ? command : join(bin, command);
+    reads.push({ entry, args, fixedLocale: options?.fixedLocale, orbi: options?.orbi && { deployHome: options.orbi.deployHome, configPath: options.orbi.configPath } });
+    const response = operation(basename(entry), args, fixture);
+    if (!response.allowed || response.code) throw new Error('Unexpected board read');
+    return response.body;
+  });
+  try {
+    const board = await readBoard(config);
+    expect(board.services).toMatchObject([{ label: 'project', state: 'stopped', setup: 'ok' }]);
+    const overview = await new OverviewReader(config, github).read();
+    expect(overview.needsYou).toMatchObject([{ number: 43, retryable: false }]);
+    expect(overview.merged).toMatchObject([{ number: 41 }]);
+    expect(overview.repos[0].queued).toBe(1);
+    expect((await github.listIssues('demo', 1)).data?.records[0].number).toBe(42);
+    const detail = await github.getIssue('demo', 42);
+    expect(detail.state).toBe('available');
+    expect(detail.data?.actions).toContain('priority'); // requires a valid config response
+    expect((await github.explain('demo', 42)).state).toBe('available');
+    expect((await config.ports.status.read('demo')).state).toBe('available');
+    expect(reads.filter(r => !operation(basename(r.entry), r.args, fixture).allowed)).toEqual([]);
+    const available = reads.splice(0);
+    const toml = await readFile(fixture.configPath, 'utf8');
+    for (const invalid of ['[', toml.replace('"demo"', '"other"'), null]) {
+      if (invalid === null) await rm(fixture.configPath);
+      else await writeFile(fixture.configPath, invalid);
+      await config.refresh();
+      await new OverviewReader(config, github).read();
+      expect(config.catalog().state).toBe(invalid === null ? 'unconfigured' : 'configured');
+      expect(config.catalog().entries.map(e => e.status)).toEqual(invalid === null ? [] : ['invalid_config']);
+      expect(reads.some(r => r.args[1] === 'show')).toBe(true);
+      expect(reads.splice(0).filter(r => !discoveryRead(basename(r.entry), r.args))).toEqual([]);
+    }
+    await writeFile(fixture.configPath, toml);
+    return available;
+  } finally { run.mockRestore(); lifetime.abort(); await config.ports.dispose(); }
+}
+
+it.each(['board', 'wrong-config', 'wrong-locale', 'wrong-search'])('checks fixture processes before entry for %s', async mode => {
+  const f = await registrationFixture(false, 15000);
+  const { state, calls, orbi, data } = await prepareTelemetry(f.root, 'host-a', 'release', f.registration.directory);
+  const standins = await installStandin(f.root, f.root, 'standard');
+  Object.assign(f.registration.env, { ORBI_E2E_STATE: state, ORBI_E2E_CALLS: calls });
+  const reads: FixtureRead[] = mode === 'board' ? await boardReads(f.root, state)
+    : mode === 'wrong-config' ? [{ entry: orbi.entry, args: ['config', '--json'], orbi: { deployHome: data.deployHome, configPath: '/other' } }]
+    : mode === 'wrong-locale' ? [{ entry: join(f.root, 'gh'), args: ['api', 'user'], fixedLocale: true }]
+    : [{ entry: join(f.root, 'gh'), args: boardSearches[0].args.with(4, 'POST') }];
+  const specs = [...standins, orbi];
+  for (const read of reads) expect(specs.some(s => s.entry === read.entry)).toBe(true);
+  // Keep the synthetic family in one independently captured process group.
+  const roles = ['root', 'supervisor', 'daemon', 'plugin'] as const;
+  await writeFile(f.worker, `
+    const run = require('node:child_process').execFileSync;
+    const next = { root: 'supervisor', supervisor: 'daemon', daemon: 'plugin' }[process.argv[2]];
+    if (next) run(process.execPath, [__filename, next], { stdio: 'inherit' });
+    else for (const { entry, args, orbi, fixedLocale } of ${JSON.stringify(reads)}) {
+      const env = orbi ? { PATH: process.env.PATH, HOME: process.env.HOME, ORBI_CONFIG: orbi.configPath }
+        : fixedLocale ? { ...process.env, LANG: 'C', LC_ALL: 'C', SYSTEMD_COLORS: '0' } : process.env;
+      run(entry, args, { env, cwd: orbi?.deployHome, stdio: 'inherit' });
+    }`);
+  const workerDigest = digest(await readFile(f.worker));
+  for (const role of roles) specs.push({ role, entry: f.worker, digest: workerDigest, args: [role] });
+  await f.registration.configure(specs);
+  const child = spawn(process.execPath, [f.worker, 'root'], { env: f.registration.env, detached: true, stdio: 'ignore' });
+  const children = [{ pid: child.pid, captured: child.pid ? await identity(child.pid) : null }];
+  try {
+    await f.registration.captureRoot(child); f.registration.service();
+    await boundedWait(async () => child.exitCode !== null, 12500);
+    if (mode !== 'board') {
+      const reason = mode === 'wrong-config' ? /Orbi fixture directory\/environment/ :
+        mode === 'wrong-locale' ? /role environment overlay/ : /unrecognized role\/entry\/argv/;
+      await expect(f.registration.collect()).rejects.toThrow(reason);
+      expect(child.exitCode).not.toBe(0);
+      expect(f.registration.ledger.map(c => c.spec.role)).toEqual(roles);
+      expect(await readFile(calls, 'utf8')).toBe('');
+      return;
+    }
+    await f.registration.collect();
+    expect(child.exitCode).toBe(0);
+    const expected = reads.map(read => [basename(read.entry), read.args]);
+    expect(f.registration.ledger.filter(c => c.spec.role === 'fixture').map(c => [basename(c.spec.entry), c.args])).toEqual(expected);
+    expect((await readFile(calls, 'utf8')).trim().split('\n').map(line => {
+      const call = JSON.parse(line); return [call.name, call.args];
+    })).toEqual(expected);
+  } finally { await independentStop(children); await f.registration.close(); }
+}, 20000);
 
 it('contending plugin publishers get distinct immutable slots and retain in-place Node IPC with execArgv empty', async () => {
   const f = await registrationFixture(), children: { pid?: number; captured: Identity | null }[] = [];

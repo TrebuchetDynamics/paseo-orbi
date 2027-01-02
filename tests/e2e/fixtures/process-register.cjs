@@ -55,16 +55,20 @@ function classify(config, entry, args, nodeArgs) {
   return matches[0];
 }
 function register() {
-  const config = JSON.parse(read(process.env.ORBI_PROCESS_CONFIG, 65536));
+  // The generated Orbi command is launched with a minimal environment by
+  // ReadPorts. Its exact --require argument binds it to the host's own copy.
+  const direct = process.execArgv.length === 1 && process.execArgv[0] === `--require=${__filename}`;
+  const config = JSON.parse(read(direct ? path.join(__dirname, 'config.json') : process.env.ORBI_PROCESS_CONFIG, 65536));
   const directory = config.directory;
   try {
     const initial = identity(process.pid), parent = identity(initial.ppid);
     const entry = path.resolve(process.argv[1] ?? '');
     const spec = classify(config, entry, process.argv.slice(2), process.execArgv);
+    if (direct !== Boolean(spec.orbi)) throw Error('wrong fixture preload mode');
     if (hash(fs.readFileSync(entry)) !== spec.digest) throw Error('entry content mismatch');
     // buildSelfNodeCommand strips this runtime control key. Restore before application
     // entry so compiler threads (even execArgv: []) and descendants inherit the gate.
-    if (config.esbuild) process.env.ESBUILD_BINARY_PATH = config.esbuild;
+    if (config.esbuild && !direct) process.env.ESBUILD_BINARY_PATH = config.esbuild;
     const created = now(), deadline = created + 5000;
     const record = { session: config.session, identity: initial, parent, role: spec.role, entry, native: spec.native ?? null, nonce: crypto.randomBytes(16).toString('hex'), created, deadline };
     const bytes = JSON.stringify(record);
