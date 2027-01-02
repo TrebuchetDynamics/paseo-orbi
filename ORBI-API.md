@@ -19,7 +19,7 @@ Commands below use `R` for the discovered `OWNER/REPO`, `N` for an issue number,
 | `attention.list` Needs attention | RPC only | GitHub open issues and reports | Selected deployment |
 | `github.account` Account and budgets | Services | `gh api user` and `gh api rate_limit` | Even without deployments; refresh after signing in |
 | `services.board` Service board | Services | Host inventory and cached deployment discovery | State, setup and Pi selection for every runner family; expired discovery refreshes in the background unless manually refreshed |
-| `services.work` Current work | Services | Host inventory and concurrent `orbi status --json` reads | Held slots, issues and latest activity; a failed read retains worker slots without issues |
+| `services.work` Current work | Services | Host inventory and concurrent `orbi status --json` reads | One row per working slot: issue, latest activity and `read` (`done`, `reading` or `failed`). Answers within 20 s including discovery; `observedAt` is answer time. Missing inventory at the deadline returns `unavailable` with `config/deadline`. Pending reads (including `process_limit`) and failures reuse successes up to 2 minutes old as `done`. Failures still make the result `partial`; late reads populate the cache |
 | `services.inventory` Refresh services | Services | `systemctl --user list-units` and `list-unit-files` | Host inventory, including unlinked units |
 | `fleet.read` Worker status | Service Details | `systemctl --user show` and `orbi status --json` | Linked deployment |
 | `deployments.config` Effective settings | Service Details | `orbi config --json` (read-only, v1) | Linked deployment; also checked before workflow writes |

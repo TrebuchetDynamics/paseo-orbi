@@ -139,7 +139,11 @@ Invalid supported values reject that deployment as `invalid_config`; repair the 
 
 Each runner appears once. The summary counts services, not slots. Failed services come first, then running services, then idle or stopped services with decisions, then the remaining idle, stopped and unknown services. Each group sorts by repository label. Tap a row to inspect its slots and repository association.
 
-The host supplies state and model independently of GitHub and `orbi status`. **Reading issue…** changes to an issue number and title, **No issue reported yet** if none was reported, or **Issue unavailable** if the read failed. Check the deployment’s status command and choose **Refresh**. An incomplete queue or decision read hides only that count. **Check orbi.toml** means the configuration is invalid; **Not set up** means it is missing. For **Setup not read yet**, refresh before changing anything.
+The host supplies state and model independently of GitHub and `orbi status`. Each running service shows its issue number and title when known. After 20 seconds, the board shows what it has, even if some services are still reading. For a slow or failed status check, it can reuse a successful check from the last two minutes. If the whole refresh fails or goes stale, the board keeps the issue already shown for that host.
+
+**Reading issue…** means a check is pending. **No issue reported yet** means the check finished without naming an issue. For **Issue unavailable**, check that deployment’s `orbi status --json` command and choose **Refresh**.
+
+An incomplete queue or decision read hides only that count. **Check orbi.toml** means the configuration is invalid; **Not set up** means it is missing. For **Setup not read yet**, refresh before changing anything.
 
 A partial read may omit services. Only a complete empty check says **No Orbi units found**. After a failed refresh or disconnect, retained rows say **Last seen** and the current summary disappears.
 

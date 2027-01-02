@@ -145,6 +145,9 @@ it('four_views_read_only_journey', async () => {
   expect(host.readShortcut).not.toHaveBeenCalled();
   expect(text().startsWith('Services\nNeeds you\nIssues\n')).toBe(true);
   expect(host.readBoard).toHaveBeenCalledTimes(1);
+  expect(await host.readWork.mock.results[0].value).toMatchObject({ work: [
+    { deploymentId: 'demo', read: 'done' }, { deploymentId: 'second', read: 'failed' },
+  ] });
   expect(host.readInventory).not.toHaveBeenCalled();
   expect(text()).not.toMatch(/Capacity:|Scheduler:|▾|View services|Open on GitHub|Current/);
   expect(text()).toMatch(/project · Running.*#42 Issue 42.*repository · Running.*Issue unavailable/s);

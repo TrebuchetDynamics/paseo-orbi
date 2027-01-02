@@ -46,7 +46,7 @@ export default function contribute(server: PluginServerContext) {
   });
   server.handle(deploymentsConfig, async input => readDeploymentConfig(await repository, (await ports).orbi, input.deploymentId, input.manualRefresh));
   server.handle(servicesBoard, input => readBoard(config, input.manualRefresh));
-  server.handle(servicesWork, async input => readWork(config, await config.services(input.manualRefresh)));
+  server.handle(servicesWork, input => readWork(config, () => config.services(input.manualRefresh)));
   server.handle(servicesInventory, async input => config.services(input.manualRefresh));
   const jobs = new Jobs(config);
   server.handle(deploymentsMilestones, async input => (await ports).milestones(input.deploymentId));

@@ -16,7 +16,8 @@ export const Board = snapshot.extend({ services: z.array(z.strictObject({
 })) });
 export type Board = z.infer<typeof Board>;
 export const Work = snapshot.extend({ work: z.array(z.strictObject({
-  deploymentId: DeploymentId, slot: positive, issue: z.strictObject({ number: positive, title: z.string() }).nullable(),
+  deploymentId: DeploymentId, slot: positive, read: z.enum(['done', 'reading', 'failed']),
+  issue: z.strictObject({ number: positive, title: z.string() }).nullable(),
   activity: z.strictObject({ kind: StatusActivity.shape.kind.unwrap(), at: StatusActivity.shape.at }).nullable(),
 })) });
 export type Work = z.infer<typeof Work>;

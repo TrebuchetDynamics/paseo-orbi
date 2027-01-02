@@ -740,9 +740,9 @@ describe('deployment jobs in Service Details', () => {
     host.readBoard.mockResolvedValue({ ...ok, services: [{ group: 'orbi-demo', deploymentId: 'demo', label: 'luma', repo, state: 'running', setup: 'ok',
       model: { provider: 'openai-codex', model: 'gpt-6.3-astra', thinking: 'high' } }] });
     host.readWork.mockResolvedValue({ ...ok, work: [
-      { deploymentId: 'second', slot: 1, issue: { number: 7, title: 'Other repository' } },
-      { deploymentId: 'demo', slot: 2, issue: { number: 8, title: 'Inactive slot' } },
-      { deploymentId: 'demo', slot: 1, issue: { number: 1058, title: 'Tricorn' } },
+      { deploymentId: 'second', slot: 1, read: 'done', issue: { number: 7, title: 'Other repository' } },
+      { deploymentId: 'demo', slot: 2, read: 'done', issue: { number: 8, title: 'Inactive slot' } },
+      { deploymentId: 'demo', slot: 1, read: 'done', issue: { number: 1058, title: 'Tricorn' } },
     ] });
     host.readOverview.mockResolvedValue({ sections: { needsYou: ok, merged: ok, queued: ok }, repos: [], merged: [],
       needsYou: [1, 2, 3].map(number => ({ number, deploymentId: number === 3 ? 'second' : 'demo', repoLabel: 'luma',

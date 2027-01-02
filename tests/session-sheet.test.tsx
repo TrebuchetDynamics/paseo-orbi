@@ -19,7 +19,7 @@ beforeEach(() => {
   const ok = { state: 'available', observedAt: session.updatedAt, problems: [] };
   host.readCatalog.mockResolvedValue({ state: 'configured', entries: [{ id: deploymentId, label: 'Demo', repo: 'Example/demo', status: 'available' }], problems: [] });
   host.readBoard.mockResolvedValue({ ...ok, services: [{ deploymentId, label: 'Demo', group: 'demo', state: 'idle' }, { deploymentId: null, label: 'Other', group: 'other', state: 'idle' }] });
-  host.readWork.mockResolvedValue({ ...ok, work: [{ deploymentId, issue: { number: 66 } }] });
+  host.readWork.mockResolvedValue({ ...ok, work: [{ deploymentId, read: 'done', issue: { number: 66 } }] });
   host.readOverview.mockRejectedValue(new Error('unavailable'));
   host.readIssue.mockResolvedValue({ ...ok, data: null });
   host.listSessions.mockResolvedValue({ sessions: [session], choices });

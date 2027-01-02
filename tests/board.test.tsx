@@ -65,7 +65,7 @@ const services = Array.from({ length: 15 }, (_, i) => ({
 }));
 beforeEach(() => {
   host.readBoard.mockResolvedValue({ ...ok, services });
-  host.readWork.mockResolvedValue({ ...ok, work: [] });
+  host.readWork.mockReset().mockResolvedValue({ ...ok, work: [] });
   vi.clearAllMocks();
   host.readCatalog.mockResolvedValue({ state: 'configured', entries: [demo], problems: [] });
   host.readOverview.mockResolvedValue(overview);
@@ -97,7 +97,7 @@ it('shows all states and models before work and overview, then links the enriche
   for (const { label, state } of services) expect(page).toContain(`${label} · ${state[0].toUpperCase()}${state.slice(1)}`);
   expect(page.match(/gpt-6.3-astra · high/g)).toHaveLength(15);
   expect(page.match(/Reading issue…/g)).toHaveLength(3);
-  finishWork({ ...ok, work: [{ ...other, slot: 1, issue: { number: 1058, title: 'Tricorn⁸ Julia' } }] });
+  finishWork({ ...ok, work: [{ ...other, slot: 1, read: 'done', issue: { number: 1058, title: 'Tricorn⁸ Julia' } }] });
   await settle();
   expect(text(renderer)).toContain('No issue reported yet');
   await press('fractal-forge · Running, #1058 Tricorn⁸ Julia, gpt-6.3-astra · high');
@@ -148,6 +148,37 @@ it('confirms a short choice before submitting to the originating deployment', as
   expect(text(renderer)).toContain('Answered — Orbi acts at its next check');
   expect(text(renderer)).not.toContain('Use WhisperX');
 });
+it('reports each running service independently on a partial read', async () => {
+  host.readWork.mockResolvedValue({ ...ok, state: 'partial', work: [
+    { ...other, slot: 1, issue: null, read: 'failed' },
+    { deploymentId: 'repo1', slot: 1, issue: null, read: 'reading' },
+    { deploymentId: 'repo2', slot: 1, issue: null, read: 'done' },
+  ] });
+  const { renderer } = await render();
+  expect(text(renderer)).toContain('fractal-forge · Running\nIssue unavailable');
+  expect(text(renderer)).toContain('repo1 · Running\nReading issue…');
+  expect(text(renderer)).toContain('repo2 · Running\nNo issue reported yet');
+});
+
+it('prefers issues over reading over failed and retains an issue across same-host failures', async () => {
+  host.readWork.mockResolvedValueOnce({ ...ok, state: 'partial', work: [
+    { ...other, slot: 1, issue: null, read: 'reading' },
+    { ...other, slot: 2, issue: { number: 1058, title: 'Tricorn' }, read: 'done' },
+    { deploymentId: 'repo1', slot: 1, issue: null, read: 'failed' },
+    { deploymentId: 'repo1', slot: 2, issue: null, read: 'reading' },
+  ] }).mockRejectedValueOnce(new Error('status failed'))
+    .mockResolvedValueOnce({ ...ok, state: 'unavailable', problems: [{ source: 'config', code: 'deadline' }], work: [] });
+  const { renderer, press, switchTo } = await render();
+  expect(text(renderer)).toContain('repo1 · Running\nReading issue…');
+  expect(text(renderer)).toContain('#1058 Tricorn');
+  await press('Refresh');
+  expect(text(renderer)).toContain('#1058 Tricorn');
+  await press('Refresh');
+  expect(text(renderer)).toContain('#1058 Tricorn');
+  await switchTo('host-b');
+  expect(text(renderer)).not.toContain('#1058 Tricorn');
+});
+
 it('distinguishes failed work from an empty read and retries independently', async () => {
   host.readWork.mockRejectedValueOnce(new Error('status failed'));
   const { renderer, press } = await render();
