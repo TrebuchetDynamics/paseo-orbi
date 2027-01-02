@@ -16,9 +16,10 @@ import { readFleet } from '../server/fleet';
 import { deflateSync } from 'node:zlib';
 import { approveLaunch, approveNativeLaunch, approveHostFirstLaunch, isolation, environment, stopOwned, boundedWait, sanitize, checkFreshPath, requireListenerOwnership, start, prepareTelemetry, type Identity, installWhenRpcReady, exposePs, cleanupInstallations, finishFailedStart, type InstallationHost } from './e2e/harness';
 import { verifyFixtureRefusal } from './e2e/host-first/proof';
+import { requestBrowserLease, serveBrowserBatches } from './e2e/browser-batches';
 const evidenceUrl = new URL('./e2e/evidence.mjs', import.meta.url);
 const toolUrl = new URL('./e2e/fixtures/tool.mjs', import.meta.url);
-const { default: EvidenceReporter, matrix, requiredTests, validate, sha256, provenance, pngSize } = await import(evidenceUrl.href);
+const { default: EvidenceReporter, matrix, requiredTests, browserBatches, validate, sha256, provenance, pngSize } = await import(evidenceUrl.href);
 const { operation, boardSearches } = await import(toolUrl.href);
 const { operation: hostFirstOperation, listArgs: hostFirstListArgs } = await import(new URL('./e2e/host-first/fixture.mjs', import.meta.url).href);
 const { hostFirstScreenshots, hostFirstTitles } = await import(new URL('./e2e/host-first/contract.mjs', import.meta.url).href);
@@ -181,6 +182,15 @@ async function complete(kind = 'browser') {
     artifactUrl: 'https://github.com/TrebuchetDynamics/paseo-orbi/actions/runs/123/artifacts/456', expiresAt: '2026-12-15T00:00:00Z', cleanup: { status: 'pass' }, daemonVersion: '0.15.4', appVersion: '0.15.4', playwrightVersion: '1.65.1', nodeVersion: 'v22.19.0', executionStatus: 'passed',
     tests: requiredTests.map((t: any) => ({ ...t, id: `${t.browser}:${t.title}`, status: 'pass' })), screenshots: [] };
   let cases = matrix;
+  if (kind === 'browser') {
+    manifest.cleanup.batches = [];
+    for (const { id } of browserBatches) {
+      await mkdir(join(root, id));
+      manifest.cleanup.batches.push({ id, status: 'pass' });
+      await writeFile(join(root, id, 'cleanup.json'), JSON.stringify({ status: 'pass', errors: [], batch: { id, pluginSha: manifest.pluginSha, runId: manifest.runId },
+        removals: ['host-a', 'host-b'].map(host => ({ host, state: 'confirmed', operation: 'removed' })) }));
+    }
+  }
   if (kind === 'native') {
     manifest.targets = ['desktop', 'ios', 'android'].map((platform, i) => ({ id: platform, platform, targetClass: i === 0 ? 'physical' : i === 1 ? 'simulator' : 'emulator', osVersion: 'named-test-version', paseoVersion: '0.15.4', status: 'pass' }));
     cases = manifest.targets.flatMap((t: any) => ['home', 'issues', 'services', 'issue-detail'].flatMap(view => ['light', 'dark'].map(theme => ({ id: `${t.id}-${view}-available-${theme}`, view, theme, scenario: 'available', targetId: t.id }))));
@@ -194,12 +204,86 @@ async function complete(kind = 'browser') {
   }
   return { root, manifest };
 }
+it('keeps all browser cases, isolates missing TOML and retires one host pair before issuing the next', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'orbi-batches-')); roots.push(root);
+  const directory = join(root, 'batches'), path = join(directory, 'lease.json');
+  const opened: string[] = [], closed: string[] = [];
+  const stop = await serveBrowserBatches(directory, async ({ id, mode }) => {
+    expect(opened).toEqual(closed);
+    opened.push(id);
+    return { lease: { id, mode }, close: async () => { closed.push(id); } };
+  });
+  let receipts;
+  try {
+    await expect(requestBrowserLease(path, 'chromium', 'not in the matrix')).rejects.toThrow(/Unknown/);
+    const cases = [];
+    for (const { id, browser, mode, titles } of browserBatches) {
+      expect(titles.length).toBeLessThanOrEqual(6);
+      for (const title of titles) {
+        expect(await requestBrowserLease(path, browser, title)).toEqual({ id, mode });
+        expect(mode === 'unconfigured').toBe(title.includes('catalog-unconfigured'));
+        cases.push({ browser, title });
+      }
+    }
+    expect(cases).toEqual(requiredTests);
+    expect(opened).toHaveLength(12);
+    expect(closed).toHaveLength(11);
+  } finally { receipts = await stop(); }
+  expect(closed).toEqual(opened);
+  expect(receipts).toEqual(closed.map(id => ({ id, status: 'pass' })));
+});
+
+it('a failed browser cleanup prevents the next start and cannot be retried into a pass', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'orbi-batch-failure-')); roots.push(root);
+  const directory = join(root, 'batches'), path = join(directory, 'lease.json');
+  const close = vi.fn(async () => { throw new Error('removal unresolved'); });
+  const open = vi.fn(async () => ({ lease: { ready: true }, close }));
+  const stop = await serveBrowserBatches(directory, open);
+  const request = (n: number) => requestBrowserLease(path, browserBatches[n].browser, browserBatches[n].titles[0]);
+  try {
+    await expect(request(0)).resolves.toEqual({ ready: true });
+    await expect(request(1)).rejects.toThrow(/batch failed/);
+  } finally { await expect(stop()).rejects.toThrow(/removal unresolved/); }
+  expect(open).toHaveBeenCalledOnce(); expect(close).toHaveBeenCalledOnce();
+});
+
+it('a worker exiting mid-start still leaves cleanup with global setup', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'orbi-batch-exit-')); roots.push(root);
+  const directory = join(root, 'batches');
+  let finish!: () => void;
+  const started = new Promise<void>(resolve => { finish = resolve; });
+  const close = vi.fn(async () => {});
+  const open = vi.fn(async () => { await started; return { lease: {}, close }; });
+  const stop = await serveBrowserBatches(directory, open);
+  try {
+    await writeFile(join(directory, browserBatches[0].id + '.request'), '');
+    await boundedWait(async () => open.mock.calls.length === 1, 2000);
+  } finally {
+    const stopped = stop();
+    finish(); await stopped;
+  }
+  expect(close).toHaveBeenCalledOnce();
+});
+
+it('a passing browser summary cannot hide a missing or failed pair removal', async () => {
+  const { root, manifest } = await complete();
+  const path = join(root, browserBatches[0].id, 'cleanup.json');
+  const receipt = JSON.parse(await readFile(path, 'utf8'));
+  await writeFile(path, JSON.stringify({ ...receipt, batch: { ...receipt.batch, pluginSha: 'b'.repeat(40) } }));
+  expect((await validate(root, manifest)).errors.join()).toMatch(/incomplete removal/);
+  await writeFile(path, JSON.stringify({ ...receipt, removals: [] }));
+  expect((await validate(root, manifest)).errors.join()).toMatch(/incomplete removal/);
+  await rm(path);
+  expect((await validate(root, manifest)).errors.join()).toMatch(/missing or unsafe cleanup/);
+});
+
 it('evidence manifest requires exactly the 34 browser matrix cases and all functional tests', async () => {
   const { root, manifest } = await complete();
   expect(new Set(matrix.map((c: any) => c.view))).toEqual(new Set(['home', 'issues', 'services', 'issue-detail', 'catalog']));
   expect(matrix).toHaveLength(34); expect(new Set(matrix.map((c: any) => c.id)).size).toBe(34);
   expect(await validate(root, manifest)).toEqual({ status: 'pass', errors: [] });
   for (const mutate of [
+    (m: any) => m.cleanup.batches.pop(), (m: any) => { m.cleanup.batches[0].status = 'fail'; },
     (m: any) => m.screenshots.pop(), (m: any) => m.screenshots.push(m.screenshots[0]), (m: any) => m.tests.pop(),
     (m: any) => { m.tests[0].status = 'skip'; }, (m: any) => { m.tests[0].status = 'fail'; },
     (m: any) => { m.screenshots[0].sha256 = '0'.repeat(64); }, (m: any) => { m.screenshots[0].pixelWidth++; },

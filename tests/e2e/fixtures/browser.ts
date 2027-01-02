@@ -2,6 +2,7 @@ import { test as base, expect, type Page, type WebSocketRoute } from '@playwrigh
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { join, dirname } from 'node:path';
 import { command, environment, sanitize, assertListenerOwned, type Identity } from '../harness';
+import { requestBrowserLease } from '../browser-batches';
 import { statusDocument } from '../../helpers/status';
 import { provenance, pngSize, sha256 } from '../evidence.mjs';
 
@@ -25,13 +26,16 @@ export async function configure(host: LeaseHost, kind: string) {
 }
 export const test = base.extend<{ lease: Lease; errors: string[]; network: { blocked: Set<number>; sockets: WebSocketRoute[] } }>({
   network: async ({}, use) => { await use({ blocked: new Set(), sockets: [] }); },
-  lease: async ({}, use) => {
+  lease: async ({}, use, info) => {
     const path = process.env.PASEO_E2E_LEASE;
     if (!path) throw new Error('No owned harness lease; run the approved global setup, never target a default host.');
-    await use(JSON.parse(await readFile(path, 'utf8')));
+    const run = JSON.parse(await readFile(path, 'utf8'));
+    const lease: Lease = run.batched ? await requestBrowserLease(path, info.project.name, info.title) : run;
+    if (lease?.root === undefined || !Array.isArray(lease.hosts) || lease.hosts.length !== 2) throw new Error('Expected both owned fixture hosts');
+    await use(lease);
   },
   browser: async ({ playwright, browserName }, use) => {
-    const lease: Lease = JSON.parse(await readFile(process.env.PASEO_E2E_LEASE!, 'utf8'));
+    const lease: Pick<Lease, 'root'> = JSON.parse(await readFile(process.env.PASEO_E2E_LEASE!, 'utf8'));
     const type = playwright[browserName];
     const env = environment(lease.root, join(lease.root, 'host-a-bin'), join(lease.root, 'browser-home'));
     // WebKit's pinned pw_run.sh needs system utilities; these are browser-only,

@@ -28,6 +28,17 @@ export const requiredTests = [
   ...matrix.map(c => ({ browser: 'chromium', title: `screenshot ${c.id}` })),
   ...['firefox', 'webkit'].flatMap(browser => functionalTitles.filter(t => t.startsWith('[smoke]')).map(title => ({ browser, title }))),
 ];
+// Same mandatory matrix, with an independent registration history for each
+// group. Keep the missing-TOML startup separate even from other catalog cases.
+export const browserBatches = [];
+for (const test of requiredTests) {
+  const mode = test.title.startsWith('screenshot catalog-unconfigured-') ? 'unconfigured' : 'available';
+  const last = browserBatches.at(-1);
+  if (!last || last.browser !== test.browser || last.mode !== mode || last.titles.length === 6) {
+    browserBatches.push({ id: `batch-${browserBatches.length + 1}`, browser: test.browser, mode, titles: [] });
+  }
+  browserBatches.at(-1).titles.push(test.title);
+}
 export const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 export function pngSize(bytes) {
   if (bytes.length < 45 || !bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex')) || bytes.toString('ascii', 12, 16) !== 'IHDR') throw new Error('Invalid PNG');
@@ -88,6 +99,20 @@ export async function validate(directory, manifest) {
   let required = [];
   if (manifest.evidenceKind === 'browser') {
     required = matrix.map(c => c.id);
+    const batches = manifest.cleanup?.batches;
+    require(Array.isArray(batches) && batches.length === browserBatches.length, 'missing browser cleanup receipts');
+    for (const { id } of browserBatches) {
+      try {
+        const file = join(root, id, 'cleanup.json');
+        if (await realpath(file) !== file) throw new Error('noncanonical receipt');
+        const receipt = JSON.parse(await readFile(file, 'utf8'));
+        require(batches?.filter(b => b.id === id && b.status === 'pass').length === 1 &&
+          receipt.batch?.id === id && receipt.batch.pluginSha === manifest.pluginSha && receipt.batch.runId === manifest.runId &&
+          receipt.status === 'pass' && receipt.errors?.length === 0 && receipt.removals?.length === 2 &&
+          ['host-a', 'host-b'].every(alias => receipt.removals.some(r =>
+            r.host === alias && r.state === 'confirmed' && r.operation === 'removed')), `incomplete removal or cleanup: ${id}`);
+      } catch { errors.push(`missing or unsafe cleanup receipt: ${id}`); }
+    }
     require(manifest.executionStatus === 'passed', 'whole browser run must pass, including setup/teardown');
     for (const test of requiredTests) require(manifest.tests?.some(t => t.browser === test.browser && t.title === test.title && t.status === 'pass'), `mandatory test missing/failed: ${test.browser}: ${test.title}`);
     require(manifest.daemonVersion === '0.15.4' && manifest.appVersion === '0.15.4' && manifest.playwrightVersion === '1.65.1' && manifest.nodeVersion === 'v22.19.0', 'pinned browser/runtime versions required');

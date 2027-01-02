@@ -559,7 +559,7 @@ export async function makeHost(root: string, alias: string, profile: 'release' |
       if (remaining <= 0) throw new Error('Fixed host startup/shutdown deadline exceeded');
       return command(process.execPath, [cli, '--host', host, 'plugin', ...args], env, candidate, Math.min(10000, remaining));
     },
-    log: () => sanitize(log, [root, data.root]),
+    log: () => sanitize(log, [root, data.root, candidate]),
   };
   // Cleanup can see the port, removal state, logs and actual spawn reference even
   // when any subsequent initialization fails. A ChildProcess alone grants no lease.
@@ -682,7 +682,9 @@ export function lease(running: { root: string; input: Inputs; hosts: Host[] }) {
 }
 // Ownership-aware teardown shared by both lanes. Extra identities (owned display/app
 // groups) are only ever verified and signalled by proven pid+pgid+start identity.
-export async function release(input: Pick<Inputs, 'output' | 'repo'>, root: string, hosts: Host[], extra: { identities?: Identity[] } = {}) {
+export async function release(input: Pick<Inputs, 'output' | 'repo'>, root: string, hosts: Host[], extra: {
+  identities?: Identity[]; batches?: { id: string; status: 'pass' }[]; batch?: { id: string; pluginSha: string; runId: string };
+} = {}) {
   const extras = extra.identities ?? [], deadline = monotonic() + 15000, phaseErrors: string[] = [];
   for (const host of hosts) {
     host.startup.deadline = Infinity; host.shutdown.deadline = deadline;
@@ -711,7 +713,7 @@ export async function release(input: Pick<Inputs, 'output' | 'repo'>, root: stri
   for (const host of hosts) await host.registration?.close();
   const errors = [...phaseErrors, ...result.errors, ...hosts.flatMap(h => h.registration?.errors.map(error => `${h.alias}: accounting: ${sanitize(error)}`) ?? [])];
   if (monotonic() >= deadline) errors.push('Fixed shutdown deadline exceeded');
-  const report = { status: errors.length ? 'fail' : 'pass', ...result, errors };
+  const report = { status: errors.length ? 'fail' : 'pass', ...result, errors, batches: extra.batches, batch: extra.batch };
   if (errors.length) {
     await writeFile(join(input.output, 'cleanup.json'), sanitize(JSON.stringify(report), [root, input.repo, input.output]));
     throw new Error('Ownership-aware cleanup failed; runtime trees retained for investigation. Inspect cleanup.json for removal and process diagnostics.');
@@ -722,7 +724,7 @@ export async function release(input: Pick<Inputs, 'output' | 'repo'>, root: stri
   return report;
 }
 
-export async function start(env = process.env, mode: 'available' | 'unconfigured' = 'available', lane: 'browser' | 'host-first' = 'browser') {
+async function prepareRun(env: NodeJS.ProcessEnv, lane: 'browser' | 'host-first') {
   let input!: Inputs;
   // Exact approval lane chosen before any effect; default stays the #12 browser lane.
   (lane === 'host-first' ? approveHostFirstLaunch : approveLaunch)(env, value => { input = value; });
@@ -732,29 +734,73 @@ export async function start(env = process.env, mode: 'available' | 'unconfigured
   await mkdir(dirname(input.output), { recursive: true });
   if (await realpath(dirname(input.output)) !== dirname(input.output)) throw new Error('Outside/symlink evidence parent');
   await mkdir(input.output);
-  const root = await mkdtemp(join(await realpath('/tmp'), 'paseo-orbi-e2e-')), hosts: Host[] = [];
+  const root = await mkdtemp(join(await realpath('/tmp'), 'paseo-orbi-e2e-'));
   const cli = resolve('tests/e2e/runtime/node_modules/@getpaseo/cli/bin/paseo');
-  const cleanup = async () => { await release(input, root, hosts); };
   try {
     const isolated = await setupEnvironment(root);
     const { candidate, sha } = await prepareCandidate(input, root, isolated);
     await writeFile(join(input.output, 'receipt.json'), JSON.stringify({ approval: input.approval, candidate: '[EXACT_COMMITTED_ARCHIVE]', evidenceKind: lane === 'host-first' ? 'host-first' : 'browser', pluginSha: sha, dirty: false, nodeVersion: process.version, daemonVersion: '0.15.4', appVersion: '0.15.4', playwrightVersion: '1.65.1', observedAt: new Date().toISOString() }, null, 2));
+    return { input, root, candidate, cli };
+  } catch (error) {
+    return failedRun(error, input, root, async () => { await release(input, root, []); });
+  }
+}
+
+async function failedRun(error: unknown, input: Inputs, root: string, cleanup: () => Promise<void>): Promise<never> {
+  const primary = new Error(sanitize(diagnostic(error), [root, input.repo, input.output]));
+  return finishFailedStart(primary, async () => {
+    try { await writeFile(join(input.output, 'startup.log'), primary.message); }
+    finally { await cleanup(); }
+  });
+}
+
+export async function start(env = process.env, mode: 'available' | 'unconfigured' = 'available', lane: 'browser' | 'host-first' = 'browser') {
+  const { input, root, candidate, cli } = await prepareRun(env, lane);
+  const hosts: Host[] = [];
+  const cleanup = async () => { await release(input, root, hosts); };
+  try {
     await startHosts(hosts, root, candidate, cli, mode, lane);
     return { input, root, hosts, cleanup };
   } catch (error) {
-    const primary = new Error(sanitize(diagnostic(error), [root, input.repo, input.output]));
-    await writeFile(join(input.output, 'startup.log'), primary.message);
-    return finishFailedStart(primary, cleanup);
+    return failedRun(error, input, root, cleanup);
   }
 }
 
 // Playwright invokes global setup only for execution, never for --list/imports.
 export default async function globalSetup() {
-  const running = await start();
-  const path = join(running.root, 'lease.json');
-  await writeFile(path, JSON.stringify(lease(running)));
-  process.env.PASEO_E2E_LEASE = path;
-  return running.cleanup;
+  const { serveBrowserBatches } = await import('./browser-batches');
+  const { input, root, candidate, cli } = await prepareRun(process.env, 'browser');
+  const directory = join(root, 'batches'), path = join(directory, 'lease.json');
+  let stop: Awaited<ReturnType<typeof serveBrowserBatches>> | undefined;
+  const cleanup = async () => {
+    let batches;
+    try { batches = await stop?.(); }
+    catch (error) {
+      // A failed batch may still own processes. Retain the parent tree too.
+      const message = sanitize(diagnostic(error), [root, input.repo, input.output]);
+      await writeFile(join(input.output, 'cleanup.json'), JSON.stringify({ status: 'fail', errors: [message] }));
+      throw new Error(message);
+    }
+    await release(input, root, [], { batches });
+  };
+  try {
+    stop = await serveBrowserBatches(directory, async ({ id, mode }) => {
+      const batch = { ...input, output: join(input.output, id) };
+      await mkdir(batch.output);
+      const owned = await mkdtemp(join(root, id + '-')), hosts: Host[] = [];
+      const close = async () => {
+        await release(batch, owned, hosts, { batch: { id, pluginSha: input.sha, runId: input.output.split('/').at(-1)! } });
+      };
+      try {
+        await setupEnvironment(owned);
+        await startHosts(hosts, owned, candidate, cli, mode);
+        return { lease: lease({ root: owned, input, hosts }), close };
+      } catch (error) { return failedRun(error, batch, root, close); }
+    });
+    await writeFile(path, JSON.stringify({ root, input, batched: true }), { flag: 'wx', mode: 0o600 });
+    process.env.PASEO_E2E_LEASE = path;
+    return cleanup;
+  } catch (error) { return failedRun(error, input, root, cleanup); }
 }
 
 // Separate from the approval-gated daemon lanes: only fixture executables on PATH.
